@@ -239,3 +239,5 @@ workspace/
 infra/terraform/.terraform/
 infra/terraform/*.tfstate
 infra/terraform/*.tfstate.backup
+.DS_Store
+backend/uv.lock
