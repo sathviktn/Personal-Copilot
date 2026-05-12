@@ -36,7 +36,7 @@ Inspired by two approaches combined:
 | Orchestration | LangChain v0.3+ (split packages) | RAG chains, loaders, retrievers |
 | Embeddings | Nomic Embed v2 via Ollama (MLX) | Free, local, private, top MTEB quality on M5 |
 | Vector DB | PostgreSQL + pgvector | One DB for everything; SQL joins; upgrade path to Qdrant |
-| LLM | OpenAI gpt-4o-mini | Cheapest capable model; ~$1-5/month |
+| LLM | qwen3:14b via Ollama (local, free) | Best instruction-following + reasoning at 24GB; 128K context; $0 cost |
 | Testing | Pytest + DeepEval | TDD + LLM-as-judge eval |
 | Frontend | React + TypeScript + Vite | Production-grade; industry standard in AU |
 | Infra | Docker Compose → Kubernetes → Terraform | Phase progression |
