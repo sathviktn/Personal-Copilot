@@ -1,0 +1,35 @@
+# Tech Stack — ADR Summary Table
+
+| # | Decision | Choice | Alternatives Considered | Key Reason |
+|---|---|---|---|---|
+| 001 | Backend language | Python 3.11 | 3.12, Node.js, Go | Best library compat for LangChain, FastAPI, pgvector in 2026 |
+| 002 | Package manager | uv | pip, poetry, conda | 100x faster than pip; lockfile for reproducible installs |
+| 003 | Web framework | FastAPI | Flask, Django, Express | Async-native; built-in Pydantic v2 validation; auto-docs |
+| 004 | LLM orchestration | LangChain v0.3+ | LlamaIndex, Haystack, raw SDK | Ready-made RAG building blocks; best connector ecosystem |
+| 005 | Local model runner | Ollama (MLX) | OpenAI API, HuggingFace, LM Studio | Runs on M5 GPU; zero cost; 100% private; easy model swap |
+| 006 | Embedding model | Nomic Embed v2 | OpenAI text-embedding-3-small, BGE-M3 | Free, local, top-10 MTEB quality, 8K context, runs on CPU |
+| 007 | LLM (generation) | qwen3:14b | llama3.3, gemma3, gpt-4o-mini | Best instruction-following + reasoning locally on 24GB M5 |
+| 008 | Vector store | pgvector (Postgres) | Qdrant, Pinecone, ChromaDB | One DB for everything; SQL joins; clear upgrade path to Qdrant |
+| 009 | Frontend | React + TypeScript + Vite | Streamlit, Gradio, Vue, Next.js | Production-grade; AU market standard; type-safe |
+| 010 | Containers | Docker + Compose (ARM64) | Manual install, Podman | One-command setup; identical env on any machine; native M5 |
+| 011 | Orchestration (Phase 3) | Kubernetes (kind local) | Docker Compose only, Nomad | Proves DevOps skills; StatefulSet, CronJob, Ingress |
+| 012 | IaC (Phase 4) | Terraform | Pulumi, AWS CDK, manual | AU DevOps standard; cloud-agnostic; version-controlled infra |
+| 013 | CI/CD | GitHub Actions | CircleCI, Jenkins, GitLab CI | Free for public repos; native GitHub integration; badges |
+| 014 | Testing | Pytest + DeepEval | unittest, RAGAS, manual | TDD discipline + LLM-as-judge eval = AI Engineer differentiator |
+
+---
+
+## Two Core Principles Behind Every Decision
+
+> **1. Privacy-first, local-first** — personal data never leaves the machine by default.
+> **2. Simple now, upgradeable later** — every component swappable with one config change.
+
+### Planned Upgrade Path
+
+| Current | Phase 6 Upgrade | Trigger |
+|---|---|---|
+| pgvector | Qdrant | When vectors exceed 1M or need higher concurrency |
+| Nomic Embed v2 | BGE-M3 | When retrieval quality needs improvement |
+| qwen3:14b (local) | gpt-4o-mini (OpenAI) | When API cost is acceptable and quality ceiling matters |
+| Docker Compose | Kubernetes | Phase 3 — already planned |
+| Local Terraform | GCP/AWS via Terraform | Phase 4 — already planned |
