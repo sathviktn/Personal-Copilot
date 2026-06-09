@@ -1,52 +1,185 @@
-# 🧠 Personal Copilot
+# Personal Copilot
 
-A local-first AI knowledge assistant that answers questions grounded strictly in your own documents — notes, PDFs, and more. No hallucinations, no cloud lock-in. Built with Python, FastAPI, LangChain, pgvector, and React. Self-hostable via Docker.
+A local-first, Jarvis-style AI assistant that knows everything about *your* documents and answers questions grounded strictly in them. No hallucinations. No data leaves your machine.
 
-![Status](https://img.shields.io/badge/status-in%20development-yellow)
+![Status](https://img.shields.io/badge/phase%201-shipped-brightgreen)
 ![License](https://img.shields.io/badge/license-MIT-blue)
+[![Backend CI](https://github.com/sathviktn/personal-copilot/actions/workflows/ci-backend.yml/badge.svg)](https://github.com/sathviktn/personal-copilot/actions/workflows/ci-backend.yml)
+[![Frontend CI](https://github.com/sathviktn/personal-copilot/actions/workflows/ci-frontend.yml/badge.svg)](https://github.com/sathviktn/personal-copilot/actions/workflows/ci-frontend.yml)
+
+## Non-Technical Summary
+
+Personal Copilot is a private AI assistant for your own files. You point it at a folder of notes, PDFs, and work documents, then ask questions in a chat interface. Instead of guessing from the internet or from generic model memory, it searches your documents, answers from the matching passages, and shows which files it used.
+
+The important part: it runs locally. Your documents stay on your machine, the database is local, and the AI models run through Ollama. Phase 1 is the working foundation: ingest documents, store searchable chunks, retrieve relevant context, answer with citations, and refuse questions that are not supported by your files.
 
 ## What it does
 
-- Point it at a folder of Markdown notes, PDFs, or documents
+- Point it at a folder of Markdown notes and PDFs
 - Ask questions in a chat UI
-- Get answers sourced strictly from your own content (with citations)
-- Everything runs locally — your data never leaves your machine
+- Get answers grounded only in your content, with file-level citations
+- If the answer isn't in your documents, it says so — it will not guess
+
+Everything runs locally on a single machine. The vector store, embeddings, and LLM are all on-device.
+
+## Technical Overview
+
+Phase 1 implements a complete local RAG pipeline:
+
+```text
+Markdown/PDF files
+  -> LocalFolderConnector
+  -> LangChain document loaders
+  -> RecursiveCharacterTextSplitter
+  -> nomic-embed-text embeddings via Ollama
+  -> PostgreSQL + pgvector
+  -> FastAPI retrieval endpoint
+  -> qwen3:14b grounded answer via Ollama
+  -> React chat UI with citations
+```
+
+The backend is intentionally small: a single FastAPI app, one local-folder connector, one ingestion service, one retrieval service, and typed Pydantic request/response schemas. The frontend is a Vite/React TypeScript app with a chat surface, source cards, health polling, and an ingest panel with progress polling.
+
+The grounding rule is enforced in code and prompt: if retrieved context is empty or does not contain the answer, the assistant must return `I don't have that information in your documents.`
+
+## Phase 1 Scope
+
+Included:
+- Local Markdown and PDF ingestion
+- Chunk metadata: file path, page number, chunk index, source type, timestamp
+- Local embeddings and local LLM calls through Ollama
+- pgvector similarity search
+- FastAPI `/health`, `/ingest`, `/ingest/status`, and `/query`
+- React chat UI with citation cards and ingest progress
+- Pytest coverage for parser, chunking, metadata, embeddings, retrieval, and API behavior
+- GitHub Actions for backend and frontend checks
+
+Deferred to Phase 2:
+- LLM Wiki pre-synthesis layer
+- Folder watcher / automatic re-indexing
+- Google Drive connector
+- Backend Dockerfile and single-command full-stack `docker compose up`
 
 ## Tech Stack
 
 | Layer | Technology |
 |---|---|
-| Backend | Python, FastAPI, LangChain |
-| Embeddings | Nomic Embed v2 (local, free) |
-| Vector Store | pgvector (Postgres) |
-| Frontend | React, TypeScript |
-| Infra | Docker, Kubernetes, Terraform |
+| Backend | Python 3.11, FastAPI (async), SQLAlchemy 2.0 + asyncpg |
+| Orchestration | LangChain v0.3 (loaders + LLM clients only — see [ADR-003](docs/adr/adr-003-langchain-scoped.md)) |
+| Embeddings | `nomic-embed-text` (768-dim) via local Ollama |
+| LLM | `qwen3:14b` via local Ollama |
+| Vector store | PostgreSQL 16 + pgvector |
+| Frontend | React 19, TypeScript, Vite, Tailwind v4 |
+| Infra | Docker Compose (Phase 1) → K8s (Phase 3) → Terraform (Phase 4) |
 | CI/CD | GitHub Actions |
+| Tests | pytest (27 tests), ruff, mypy, ESLint, TypeScript build |
 
-## Quick Start
+See [docs/architecture.md](docs/architecture.md) and the [ADRs](docs/adr/) for the why behind each choice.
+
+## Quick Start (Phase 1)
+
+You need four terminals. (Phase 2 will collapse this into `docker compose up`.)
 
 ```bash
-cp .env.example .env
-# Add your OpenAI API key to .env
-docker compose up
+# Terminal 1 — local LLM + embedding daemon
+ollama serve
+# (first run only)
+ollama pull nomic-embed-text
+ollama pull qwen3:14b
+
+# Terminal 2 — Postgres + pgvector
+docker compose -f infra/docker/docker-compose.yml up postgres -d
+
+# Terminal 3 — backend API
+cd backend
+uv sync
+uv run uvicorn app.main:app --reload
+# → http://localhost:8000
+
+# Terminal 4 — frontend
+cd frontend
+npm install
+npm run dev
+# → http://localhost:5173
 ```
 
-Then open `http://localhost:3000`
+Then in the UI:
+1. The health dot top-right of the sidebar should be green (Ollama ✓ DB ✓).
+2. Drop notes / PDFs into `./workspace/` (gitignored).
+3. In **Ingest folder**, enter the absolute path to that folder and click **Ingest**.
+4. Ask a question. Citations appear under each answer.
 
-## Project Status
+## Environment Variables
 
-| Phase | Description | Status |
+Copy `.env.example` to `.env` at the repo root. The backend reads from both `./.env` and `./backend/.env`.
+
+| Variable | Default | Notes |
 |---|---|---|
-| 1 | Core RAG app + Docker + CI | 🔄 In progress |
-| 2 | Folder watcher + Drive connector | ⏳ Planned |
-| 3 | Kubernetes deployment | ⏳ Planned |
-| 4 | Terraform + LLM observability | ⏳ Planned |
+| `DATABASE_URL` | `postgresql://copilot:copilot@localhost:5432/copilot` | Async driver coerced at runtime |
+| `OLLAMA_BASE_URL` | `http://localhost:11434` | Where Ollama serves |
+| `EMBEDDING_MODEL` | `nomic-embed-text` | 768-dim; must match across ingest + query |
+| `LLM_MODEL` | `qwen3:14b` | Any local Ollama model with strong instruction-following |
+| `CHUNK_SIZE` | `400` | Tokens per chunk |
+| `CHUNK_OVERLAP` | `50` | Chunk overlap |
+| `DOCS_FOLDER` | `./workspace` | Convenience default for the ingest panel |
+| `VITE_API_URL` | `http://localhost:8000` | Frontend API base URL |
+| `VITE_DEFAULT_FOLDER` | `/absolute/path/to/workspace` | Optional ingest-panel prefill |
+| `LOG_LEVEL` | `INFO` | |
+
+Keep `.env` private. Personal documents belong in `workspace/`, which is gitignored.
+
+## Project Layout
+
+```
+backend/        FastAPI app + async SQLAlchemy + tests
+frontend/       React + Vite + Tailwind chat UI
+infra/docker/   docker-compose.yml (postgres for now)
+docs/           architecture, api, ingestion-pipeline, ADRs 001–005
+workspace/      your notes (gitignored)
+```
+
+## API
+
+Three endpoints — see [docs/api.md](docs/api.md) for full request/response shapes.
+
+- `GET  /health` — liveness + Ollama + DB probe
+- `POST /ingest` — `{folder_path, source_type}` → background re-index
+- `POST /query`  — `{question, top_k}` → `{answer, sources[]}`
+
+## GitHub Actions
+
+CI runs backend lint/typecheck/tests and frontend lint/typecheck/build. The default backend workflow does **not** pull `qwen3:14b` in GitHub Actions; Ollama-dependent tests are written to skip when the local daemon is unavailable. Run the full end-to-end suite locally before a release by starting Ollama and Postgres first.
+
+## GitHub Pages
+
+Phase 1 is a local-first app that needs FastAPI, Ollama, and Postgres on the user's machine, so GitHub Pages cannot host the working assistant by itself. For Phase 1, use GitHub Pages only for project documentation or a static portfolio/demo page. The live app should be run locally with the quickstart above.
+
+## Phase Roadmap
+
+| Phase | What ships | Status |
+|---|---|---|
+| **1** | TDD ingestion + RAG + FastAPI + React + Docker + CI | ✅ **shipped** |
+| 2 | LLM Wiki pre-synthesis layer, folder watcher (watchdog), Google Drive connector, single `docker compose up` start | 🔜 next |
+| 3 | Kubernetes (local kind cluster) — StatefulSet for Postgres, CronJob for re-ingest, Ingress | ⏳ planned |
+| 4 | Terraform IaC + DeepEval golden-set evals + LLM observability | ⏳ planned |
+| 5 | Voice interface (Whisper STT + ElevenLabs TTS) — Jarvis UX | ⏳ planned |
+| 6 | Upgrades: Qdrant swap, BGE-M3 embeddings, hosted demo deploy | ⏳ planned |
+
+### Phase 2 preview
+
+The Phase 1 build is intentionally small. Phase 2 layers on:
+- A **Karpathy-style LLM Wiki** — the LLM pre-reads the corpus and writes cross-linked Markdown pages stored in a separate pgvector namespace; queries hit the wiki first and fall back to raw RAG. Better cross-document reasoning, slower to compile.
+- A **folder watcher** (watchdog) that re-ingests on file change so the user never thinks about indexing.
+- A second **`SourceConnector`** implementation (Google Drive) — at which point `connectors/base.py` finally earns its keep.
 
 ## Docs
 
-- [Architecture](docs/architecture.md)
-- [Setup Guide](docs/setup.md)
-- [ADRs](docs/adr/)
+- [Architecture](docs/architecture.md) — overall system layout
+- [API reference](docs/api.md) — endpoint shapes and curl examples
+- [Ingestion pipeline](docs/ingestion-pipeline.md) — chunker, embedder, transactional re-ingest
+- [Connectors](docs/connectors.md) — current and planned source connectors
+- [Development guide](docs/development-guide.md) — env vars, `uv` workflow, `make` targets
+- [ADRs](docs/adr/) — the five Phase 1 decision records
 
 ## License
 

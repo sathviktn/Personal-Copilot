@@ -181,6 +181,14 @@ LOG_LEVEL=INFO
 - No bare `except:` — always catch specific exceptions
 - Log errors with `logging` module, not `print()`
 
+### Comments & Documentation (project-specific override)
+This project deliberately overrides Claude Code's default "no comments unless WHY is non-obvious" rule. Treat documentation as a deliverable — the repo is a public portfolio piece, and a senior engineer reading any file should not have to re-derive intent from the call graph.
+
+- **Every module** has a top-of-file docstring (Python) or JSDoc block (TypeScript) explaining the module's role, the two or three load-bearing decisions, and any cross-file dependencies worth knowing.
+- **Every public function, method, class, and Pydantic/TypeScript interface** has a docstring/JSDoc. Python uses Google-style `Args:` / `Returns:` when the signature isn't self-evident. TypeScript uses `/** … */` on interfaces, props types, and exported functions.
+- **Inline comments** (`#` / `//`) on non-obvious lines: clever expressions, defensive clamps, workarounds for library quirks, ADR cross-references, and any place a reader might reasonably ask "why this way?".
+- The "explain WHY not WHAT" spirit still applies — name things well, don't narrate trivial control flow, and keep comments truthful as the code evolves.
+
 ### Commits (Conventional Commits — mandatory)
 - `feat:` new feature
 - `fix:` bug fix
@@ -287,12 +295,50 @@ cd frontend && npm run dev
 
 ## Current Status
 
-- [x] Repo created, folder structure in place
-- [x] CLAUDE.md written
-- [x] README.md written
-- [x] .env.example created
-- [x] .gitignore configured
-- [ ] pyproject.toml + uv venv set up
-- [ ] docker-compose.yml written
-- [ ] GitHub Actions CI configured
-- [ ] Phase 1 building started
+### Phase 1 Progress
+- [x] Repo scaffold
+- [x] pyproject.toml + uv venv
+- [x] docker-compose.yml
+- [x] GitHub Actions CI (backend + frontend)
+- [x] conftest.py (lazy `require_ollama` + `require_db` fixtures)
+- [x] test_parser.py
+- [x] test_chunking.py
+- [x] test_embedding.py
+- [x] test_metadata.py
+- [x] test_retrieval.py
+- [x] test_api.py
+- [x] core/config.py
+- [x] core/database.py
+- [x] models/chunk.py (ORM) + models/schemas.py (Pydantic API models)
+- [ ] connectors/base.py (deferred — only one connector in Phase 1, no abstract base needed yet)
+- [x] connectors/local_folder.py
+- [x] services/ingestion.py (chunk_documents, get_embeddings, IngestService)
+- [x] services/retrieval.py (RetrievalService over pgvector cosine distance)
+- [x] services/rag_chain.py (inlined into main.py for Phase 1 — strict-grounding prompt is ~12 lines)
+- [x] api/routes.py (inlined into main.py for Phase 1)
+- [x] main.py (FastAPI app with /health, /ingest, /query; lifespan runs init_db)
+- [ ] backend/Dockerfile
+- [x] frontend/src/api/client.ts (typed fetch wrapper; `api.health/ingest/query/sources`; `ApiError`; `npm run typecheck` clean)
+- [x] frontend/src/components/SourceCard.tsx (basename + path + `% match` badge; button when `onClick` present)
+- [x] frontend/src/components/ChatMessage.tsx (user vs assistant bubble; `react-markdown` for assistant; SourceCard grid below)
+- [x] frontend/src/components/IngestPanel.tsx (folder-path input + source-type chips + submit; spinner + success/error states)
+- [x] frontend/src/App.tsx (two-pane shell; health polling; chat list + input; loading placeholder; auto-scroll; inline error messages)
+- [x] frontend/index.html (title = "Personal Copilot")
+- [ ] backend/Dockerfile (deferred to Phase 2 — `uv run uvicorn` works for Phase 1 quickstart)
+- [ ] docker-compose.yml final (deferred to Phase 2 — `docker compose up postgres` + local uvicorn/vite is the Phase 1 quickstart)
+- [x] All tests passing (27/27 green; full suite ~70s, dominated by qwen3:14b LLM calls)
+- [x] All docs/ complete for Phase 1 (architecture, ingestion-pipeline, connectors, api, development-guide, ADRs 001–005)
+- [x] Phase 1 Definition of Done met — full RAG path works end-to-end (Ollama + pgvector + FastAPI + React); 27/27 tests green; ADRs written; README quickstart documents the four-terminal local-dev flow
+
+### Phase 1.1 UX Polish (post-ship)
+- [x] Native folder picker in `IngestPanel` (`<input type="file" webkitdirectory>`) with editable absolute-path field below
+- [x] Per-file progress callback in `IngestService.ingest_folder` (`Callable[[str, int, int], None]`, `"scanned"` sentinel)
+- [x] `_ingest_status` module-global + `GET /ingest/status` polling endpoint
+- [x] `api.ingestStatus()` + `IngestStatus` / `IngestState` types on the frontend
+- [x] Progress-bar UI with state-conditional colours, Lucide icons, 1 s polling, 10-minute safety timeout
+- [x] Comprehensive docstring + inline-comment pass across the 13 source files (commenting rule flipped in the Coding Standards section above)
+
+### Next File To Build
+**None — Phase 1 is shipped.** 🎉 Backend Dockerfile + single-command `docker compose up` are deferred to Phase 2, where they pair naturally with the LLM Wiki compile job + watchdog re-indexer.
+
+Phase 2 starts with: (a) folder-watcher service that re-ingests on file change, (b) `services/wiki_compiler.py` for the LLM-Wiki pre-synthesis pass, (c) `connectors/base.py` + Google Drive connector — at which point the abstract base class finally earns its keep.

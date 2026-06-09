@@ -1,0 +1,96 @@
+"""pgvector-backed retrieval over the ``ChunkRecord`` table.
+
+Given a natural-language question, this service:
+
+1. Embeds the question with the same Ollama model used at ingest time
+   (via the shared :func:`get_embeddings` factory — see ADR-004 on why
+   query and document embeddings MUST come from the same model).
+2. Runs a cosine-distance ``ORDER BY embedding <=> :q LIMIT k`` against
+   the ``chunks`` table.
+3. Returns the top-k rows as LangChain ``Document`` objects with
+   citation metadata attached.
+
+The query is hand-rolled SQLAlchemy rather than a LangChain ``PGVector``
+wrapper — see ADR-003 for the full reasoning. The short version is that
+the wrapper would force the langchain_pg_embedding schema and turn our
+typed metadata columns into a JSONB blob, killing the btree index on
+``file_path`` and the cheap per-file deletes that depend on it.
+
+Cosine *distance* in pgvector is what the ``<=>`` operator returns,
+lower-is-better. The frontend wants similarity (higher-is-better), so
+we compute ``score = 1 - distance``. Values land in ``[-1, 1]`` with 1
+meaning identical and 0 meaning orthogonal.
+"""
+
+from langchain_core.documents import Document
+from sqlalchemy import select
+
+from app.core.database import AsyncSessionLocal
+from app.models.chunk import ChunkRecord
+from app.services.ingestion import get_embeddings
+
+
+class RetrievalService:
+    """Top-k cosine retrieval over the ``chunks`` table."""
+
+    def __init__(self) -> None:
+        # Cache the embeddings client on the instance. The client is
+        # cheap to construct, but reusing it lets ``langchain_ollama``
+        # reuse its HTTP connection pool across queries.
+        self._embeddings = get_embeddings()
+
+    async def retrieve(self, question: str, top_k: int = 5) -> list[Document]:
+        """Embed ``question`` and return the ``top_k`` most-similar chunks.
+
+        Args:
+            question: Natural-language query string.
+            top_k: Number of chunks to return. Bounded 1..50 at the API
+                layer (:class:`~app.models.schemas.QueryRequest`).
+
+        Returns:
+            Up to ``top_k`` LangChain ``Document``s, ordered by
+            descending similarity. Each carries ``score``, ``file_path``,
+            ``chunk_index``, ``page_number``, and ``source_type`` in
+            ``metadata``.
+        """
+        # One round-trip to Ollama for the query vector. Cheap relative
+        # to the SQL roundtrip on Phase 1 hardware.
+        query_vec = self._embeddings.embed_query(question)
+
+        # ``cosine_distance`` is provided by ``pgvector.sqlalchemy``;
+        # it compiles down to the ``<=>`` operator at SQL time. We label
+        # it so we can both order by it AND pull it back in the result
+        # set without re-computing.
+        distance = ChunkRecord.embedding.cosine_distance(query_vec)
+
+        stmt = (
+            select(ChunkRecord, distance.label("distance"))
+            .order_by(distance)
+            .limit(top_k)
+        )
+
+        async with AsyncSessionLocal() as session:
+            result = await session.execute(stmt)
+            # ``.all()`` materialises the rows so the session can close
+            # cleanly before we walk them — important because NullPool
+            # would otherwise hold the connection open past return.
+            rows = result.all()
+
+        # Map ORM rows + distance pairs into the LangChain ``Document``
+        # shape the API layer expects. The conversion is cheap; doing
+        # it here rather than at the route boundary keeps the ORM type
+        # out of ``main.py``.
+        return [
+            Document(
+                page_content=chunk.content,
+                metadata={
+                    # Similarity, not distance — what the UI shows.
+                    "score": 1.0 - float(dist),
+                    "file_path": chunk.file_path,
+                    "chunk_index": chunk.chunk_index,
+                    "page_number": chunk.page_number,
+                    "source_type": chunk.source_type,
+                },
+            )
+            for chunk, dist in rows
+        ]

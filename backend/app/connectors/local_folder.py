@@ -1,0 +1,101 @@
+"""Local-folder source connector.
+
+A connector's job is to enumerate documents from one source (a local
+folder, a Google Drive root, a Slack channel, …) and yield them as
+LangChain ``Document`` objects. The ingestion service is connector-
+agnostic — it sees a stream of ``Document`` instances and doesn't care
+where they came from.
+
+Phase 1 ships only :class:`LocalFolderConnector`. Phase 2 adds a Google
+Drive variant and at that point an abstract base class
+(``connectors/base.py``) starts to earn its keep; until then, duck-typing
+on ``list_documents`` is enough.
+"""
+
+from collections.abc import Iterable
+from pathlib import Path
+
+from langchain_community.document_loaders import PyPDFLoader, TextLoader
+from langchain_core.documents import Document
+
+
+class LocalFolderConnector:
+    """Recursively reads ``.md`` and ``.pdf`` files from a folder tree.
+
+    Folders whose name starts with ``.`` (``.obsidian``, ``.trash``, etc.)
+    are skipped at every level — these are tool-private directories
+    that almost always contain noise rather than user content.
+
+    The ``metadata["source"]`` on every yielded ``Document`` is rewritten
+    to the path **relative to the vault root** (e.g. ``"about-me/bio.md"``)
+    rather than the absolute path. Two reasons: (1) citations should be
+    portable across machines, and (2) the ``file_path`` column on
+    ``ChunkRecord`` is bounded at 1024 chars and absolute paths on macOS
+    can blow through that on deep trees.
+    """
+
+    def __init__(self, root_path: Path) -> None:
+        # ``resolve()`` makes the path absolute and follows symlinks once
+        # at construction time, so subsequent ``relative_to`` calls are
+        # well-defined regardless of how the caller passed the path.
+        self.root_path = Path(root_path).resolve()
+
+    def list_documents(self) -> Iterable[Document]:
+        """Yield every supported document under the root, in walk order.
+
+        Each yielded ``Document`` carries ``metadata["source"]`` set to
+        the vault-relative path. PDF loaders may emit *multiple* documents
+        per file (one per page) — the ingestion service groups them by
+        ``source`` to reset ``chunk_index`` per file.
+        """
+        for file_path in self._iter_files():
+            loader = self._loader_for(file_path)
+            # Unsupported extension — skip silently rather than raise.
+            # New extensions land via _loader_for, not error handling.
+            if loader is None:
+                continue
+            relative = str(file_path.relative_to(self.root_path))
+            for doc in loader.load():
+                # Stamp the relative path so downstream code is filesystem-
+                # independent. Loaders default ``source`` to the absolute
+                # path; we overwrite it.
+                doc.metadata["source"] = relative
+                yield doc
+
+    def _iter_files(self) -> Iterable[Path]:
+        """Walk ``self.root_path`` and yield files, skipping dot-folders.
+
+        ``rglob("*")`` walks the whole tree; we filter to regular files
+        and reject any path whose *parent* chain contains a name starting
+        with ``.``. The file's own name is allowed to start with ``.``
+        in principle, but no supported loader handles dotfiles anyway.
+        """
+        for path in self.root_path.rglob("*"):
+            if not path.is_file():
+                continue
+            # Parts of the relative path *excluding* the filename. We
+            # check every directory component because a top-level
+            # ``.git`` excludes everything beneath it.
+            rel_parts = path.relative_to(self.root_path).parts[:-1]
+            if any(part.startswith(".") for part in rel_parts):
+                continue
+            yield path
+
+    @staticmethod
+    def _loader_for(path: Path):
+        """Return a LangChain loader instance for the given file, or None.
+
+        Returning ``None`` is how ``list_documents`` discovers and
+        ignores unsupported file types. Adding a new format means adding
+        a branch here — the rest of the pipeline is loader-agnostic.
+        """
+        suffix = path.suffix.lower()
+        if suffix == ".md":
+            # Explicit UTF-8 encoding because LangChain's default
+            # behaviour on Windows is locale-dependent and silently
+            # mangles non-ASCII Markdown.
+            return TextLoader(str(path), encoding="utf-8")
+        if suffix == ".pdf":
+            # PyPDFLoader handles per-page splitting and encrypted PDFs.
+            return PyPDFLoader(str(path))
+        return None

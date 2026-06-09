@@ -4,7 +4,7 @@ on:
   push:
     paths: ["frontend/**", ".github/workflows/ci-frontend.yml"]
   pull_request:
-    paths: ["frontend/**"]
+    paths: ["frontend/**", ".github/workflows/ci-frontend.yml"]
 
 jobs:
   test:
@@ -29,3 +29,9 @@ jobs:
       - name: Type check
         working-directory: frontend
         run: npm run typecheck
+
+      - name: Build
+        working-directory: frontend
+        env:
+          VITE_API_URL: http://localhost:8000
+        run: npm run build

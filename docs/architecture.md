@@ -1,4 +1,30 @@
-# Tech Stack — ADR Summary Table
+# Architecture
+
+Personal Copilot is a local-first retrieval-augmented generation system. Phase 1 keeps the architecture deliberately narrow: one local document source, one vector database, one FastAPI backend, and one React frontend. The goal is to prove the full private RAG loop end-to-end before adding automation, cloud connectors, or orchestration complexity.
+
+## Phase 1 System Flow
+
+```text
+workspace/
+  -> LocalFolderConnector
+  -> Markdown/PDF loaders
+  -> chunk_documents()
+  -> OllamaEmbeddings(nomic-embed-text)
+  -> ChunkRecord rows in PostgreSQL + pgvector
+  -> RetrievalService cosine search
+  -> ChatOllama(qwen3:14b) with strict grounding prompt
+  -> FastAPI QueryResponse
+  -> React chat UI with citations
+```
+
+## Load-Bearing Decisions
+
+- **Privacy first:** documents, embeddings, vector search, and generation all run locally by default.
+- **Typed storage:** pgvector rows use explicit metadata columns instead of an opaque JSON blob so ingestion, retrieval, and future source summaries remain easy to query.
+- **Small Phase 1 surface:** local folders only, no auth, no cloud, no multi-user mode, and no hosted live demo. The app is designed for one local user and a portfolio-quality engineering story.
+- **Grounding over fluency:** the assistant refuses unsupported questions instead of filling gaps with model knowledge.
+
+## Tech Stack — ADR Summary Table
 
 | # | Decision | Choice | Alternatives Considered | Key Reason |
 |---|---|---|---|---|

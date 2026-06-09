@@ -1,0 +1,87 @@
+"""ORM model for an embedded document chunk stored in pgvector.
+
+A row in the ``chunks`` table represents one slice of one document — a
+``RecursiveCharacterTextSplitter`` slice, typically ~512 tokens of text —
+together with its 768-dim embedding vector and the metadata needed to
+attribute the chunk back to its source file at query time.
+
+The columns are intentionally typed (not stored in a generic JSONB blob)
+because they're queried directly during ingest and retrieval:
+
+* ``file_path`` is the join key for per-file delete-then-reinsert during
+  re-ingestion. The btree index on it is what makes
+  ``DELETE WHERE file_path = ANY(...)`` cheap.
+* ``page_number`` is surfaced in citations on the frontend so the user
+  can jump to the exact PDF page.
+* ``indexed_at`` will gate the Phase 2 watchdog's "is this file stale?"
+  decision.
+* ``embedding`` is the vector we actually rank by. The ``vector(768)``
+  width must match the embedding model's output (see ADR-001 and
+  ``settings.embed_model``).
+"""
+
+from datetime import datetime
+from uuid import UUID, uuid4
+
+from pgvector.sqlalchemy import Vector
+from sqlalchemy import DateTime, Integer, String, Text
+from sqlalchemy.dialects.postgresql import UUID as PGUUID
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.core.database import Base
+
+
+class ChunkRecord(Base):
+    """One embedded chunk of one document.
+
+    Idempotent re-ingestion relies on the ``(file_path)`` index: the
+    ingestion service deletes every existing row whose ``file_path`` is
+    in the touched set, then inserts the freshly chunked rows, all in
+    one transaction. This guarantees the corpus and the row set are
+    always consistent — there is no half-state where some chunks are
+    stale and some are fresh.
+    """
+
+    __tablename__ = "chunks"
+
+    # Surrogate primary key. UUIDs avoid the "what file/chunk did row 42
+    # come from?" ambiguity that integer PKs invite, and let new rows be
+    # generated client-side without a round-trip to the DB.
+    id: Mapped[UUID] = mapped_column(
+        PGUUID(as_uuid=True), primary_key=True, default=uuid4
+    )
+
+    # Path relative to the workspace root (e.g. ``about-me/bio.md``).
+    # Indexed for fast per-file deletes during re-ingestion.
+    file_path: Mapped[str] = mapped_column(String(1024), nullable=False, index=True)
+
+    # 1-indexed page number. Always 1 for non-paginated formats (Markdown,
+    # plain text). PyPDFLoader emits 0-indexed pages, which the ingestion
+    # service converts to 1-indexed for human-friendly citations.
+    page_number: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+
+    # 0-indexed chunk number within a single file. Restarts at 0 for each
+    # file so a re-ingest that produces fewer chunks doesn't leave gaps.
+    chunk_index: Mapped[int] = mapped_column(Integer, nullable=False)
+
+    # ``"local"`` / ``"drive"`` / ``"slack"``. Indexed implicitly by being
+    # short and selective; if cardinality grows past three a btree index
+    # will earn its keep.
+    source_type: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="local"
+    )
+
+    # When this row was last (re-)written. Timezone-aware so the watchdog
+    # can compare against ``os.stat().st_mtime`` deterministically.
+    indexed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+
+    # Raw chunk text. ``Text`` rather than a sized ``String`` because chunk
+    # size is a *target*, not a hard ceiling — a paragraph that the
+    # splitter declines to break can be larger than ``settings.chunk_size``.
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+
+    # 768-dim embedding. Must match the embedding model's output dimension;
+    # changing models requires a schema migration AND a corpus re-ingest.
+    embedding: Mapped[list[float]] = mapped_column(Vector(768), nullable=False)

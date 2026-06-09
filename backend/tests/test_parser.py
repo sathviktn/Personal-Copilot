@@ -1,0 +1,115 @@
+"""Tests for document parsing via LocalFolderConnector.
+
+Covers Markdown + PDF extraction, hidden-folder skipping, and metadata
+preservation. The connector is built on LangChain's TextLoader and
+PyPDFLoader under the hood.
+"""
+
+from pathlib import Path
+
+import pytest
+
+
+def _build_minimal_pdf(text: str) -> bytes:
+    """Build a tiny valid single-page PDF containing the given text.
+
+    Hand-rolled to avoid adding a PDF-writing dependency just for tests.
+    Verified against pypdf's text extraction.
+    """
+    content_stream = f"BT /F1 24 Tf 100 700 Td ({text}) Tj ET".encode()
+    obj4 = (
+        b"<</Length "
+        + str(len(content_stream)).encode()
+        + b">>\nstream\n"
+        + content_stream
+        + b"\nendstream"
+    )
+    objects = [
+        b"<</Type /Catalog /Pages 2 0 R>>",
+        b"<</Type /Pages /Kids [3 0 R] /Count 1>>",
+        b"<</Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+        b"/Contents 4 0 R /Resources <</Font <</F1 5 0 R>>>>>>",
+        obj4,
+        b"<</Type /Font /Subtype /Type1 /BaseFont /Helvetica>>",
+    ]
+    out = bytearray(b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n")
+    offsets: list[int] = []
+    for i, obj in enumerate(objects, 1):
+        offsets.append(len(out))
+        out += f"{i} 0 obj\n".encode() + obj + b"\nendobj\n"
+    xref_pos = len(out)
+    out += f"xref\n0 {len(objects) + 1}\n".encode()
+    out += b"0000000000 65535 f \n"
+    for off in offsets:
+        out += f"{off:010d} 00000 n \n".encode()
+    out += (
+        f"trailer\n<</Size {len(objects) + 1} /Root 1 0 R>>\n"
+        f"startxref\n{xref_pos}\n%%EOF\n"
+    ).encode()
+    return bytes(out)
+
+
+@pytest.fixture
+def vault(tmp_path: Path) -> Path:
+    """Temporary document vault with a Markdown file, a PDF, and a hidden folder."""
+    (tmp_path / "notes.md").write_text(
+        "# Notes\n\nThis is the body of the markdown note.\n"
+    )
+    (tmp_path / "report.pdf").write_bytes(_build_minimal_pdf("Hello PDF World"))
+
+    obsidian = tmp_path / ".obsidian"
+    obsidian.mkdir()
+    (obsidian / "workspace.md").write_text("internal obsidian state")
+
+    return tmp_path
+
+
+def test_markdown_loads_as_string(vault: Path) -> None:
+    from app.connectors.local_folder import LocalFolderConnector
+
+    connector = LocalFolderConnector(root_path=vault)
+    md_docs = [
+        d for d in connector.list_documents() if d.metadata["source"].endswith(".md")
+    ]
+
+    assert len(md_docs) == 1
+    assert isinstance(md_docs[0].page_content, str)
+    assert "body of the markdown note" in md_docs[0].page_content
+
+
+def test_pdf_loads_as_string(vault: Path) -> None:
+    from app.connectors.local_folder import LocalFolderConnector
+
+    connector = LocalFolderConnector(root_path=vault)
+    pdf_docs = [
+        d for d in connector.list_documents() if d.metadata["source"].endswith(".pdf")
+    ]
+
+    assert len(pdf_docs) >= 1
+    combined = "".join(d.page_content for d in pdf_docs)
+    assert isinstance(combined, str)
+    assert "Hello PDF World" in combined
+
+
+def test_obsidian_hidden_folders_skipped(vault: Path) -> None:
+    from app.connectors.local_folder import LocalFolderConnector
+
+    connector = LocalFolderConnector(root_path=vault)
+    sources = [d.metadata["source"] for d in connector.list_documents()]
+
+    assert sources, "expected at least one document to be discovered"
+    assert not any(".obsidian" in s for s in sources), (
+        f"hidden .obsidian folder should be skipped, got: {sources}"
+    )
+
+
+def test_file_metadata_preserved(vault: Path) -> None:
+    from app.connectors.local_folder import LocalFolderConnector
+
+    connector = LocalFolderConnector(root_path=vault)
+    md_docs = [
+        d for d in connector.list_documents() if d.metadata["source"].endswith(".md")
+    ]
+
+    assert len(md_docs) == 1
+    assert md_docs[0].metadata["source"] == "notes.md"

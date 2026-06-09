@@ -4,7 +4,7 @@ on:
   push:
     paths: ["backend/**", ".github/workflows/ci-backend.yml"]
   pull_request:
-    paths: ["backend/**"]
+    paths: ["backend/**", ".github/workflows/ci-backend.yml"]
 
 jobs:
   test:
@@ -47,11 +47,11 @@ jobs:
         working-directory: backend
         env:
           DATABASE_URL: postgresql://copilot:copilot@localhost:5432/copilot_test
-          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           OLLAMA_BASE_URL: http://localhost:11434
           DOCS_FOLDER: ./workspace
           CHUNK_SIZE: "400"
           CHUNK_OVERLAP: "50"
           EMBEDDING_MODEL: nomic-embed-text
-          LLM_MODEL: gpt-4o-mini
+          LLM_MODEL: qwen3:14b
+          LLM_PROVIDER: ollama
         run: uv run pytest tests/ -v
