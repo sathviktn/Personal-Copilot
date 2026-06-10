@@ -14,7 +14,7 @@
  *
  * The Markdown renderer here is deliberately permissive (no custom
  * remark/rehype plugins) — the system prompt constrains the model
- * enough that we don't need a sanitisation layer for Phase 1.
+ * enough that we don't need a separate sanitisation layer here.
  */
 import ReactMarkdown from "react-markdown";
 import { Bot } from "lucide-react";

@@ -2,16 +2,15 @@
 
 The end-to-end flow is:
 
-    connector → chunk_documents → get_embeddings → IngestService.ingest_folder
+    connector → chunk_documents → get_embeddings → IngestService.ingest_source
                                                    → pgvector
 
 Re-indexing semantics: ``ingest_folder`` deletes every existing row for
 each file it sees, then re-inserts the freshly chunked rows in a single
 transaction. The whole operation is idempotent — running it twice on an
-unchanged corpus yields the same row count and the same content. The
-"compute the hash and skip unchanged files" optimisation is deliberately
-deferred to Phase 2; it needs a ``file_hash`` column on ``ChunkRecord``
-that Phase 1 doesn't ship.
+unchanged corpus yields the same row count and the same content. Phase 2
+also stamps ``file_hash`` and ``namespace`` so raw and wiki rows can live
+in the same table while future optimisations can skip unchanged files.
 
 Progress reporting: ``ingest_folder`` accepts an optional callback that
 fires after the connector scan and once per file as embeddings are
@@ -20,6 +19,7 @@ frontend's polling loop. The embedding pass is the slow one (one Ollama
 round-trip per file), so per-file granularity is what the user sees.
 """
 
+import hashlib
 from collections.abc import Callable, Iterable
 from datetime import datetime, timezone
 from pathlib import Path
@@ -29,10 +29,11 @@ from langchain_ollama import OllamaEmbeddings
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from sqlalchemy import delete
 
-from app.connectors.local_folder import LocalFolderConnector
+from app.connectors.base import connector_from_source
 from app.core.config import settings
 from app.core.database import AsyncSessionLocal
 from app.models.chunk import ChunkRecord
+from app.models.schemas import LocalSourceConfig, SourceConfig
 
 # Progress callback signature: ``(file_path, files_done, files_total)``.
 # When ``file_path`` is the literal string "scanned", this is the
@@ -44,6 +45,7 @@ ProgressCallback = Callable[[str, int, int], None]
 def chunk_documents(
     documents: Iterable[Document],
     source_type: str = "local",
+    namespace: str = "raw",
 ) -> list[Document]:
     """Split documents into chunks and enrich each chunk's metadata.
 
@@ -59,8 +61,9 @@ def chunk_documents(
             from a connector. Each must carry ``metadata["source"]``
             (the vault-relative path); the local-folder connector
             guarantees this.
-        source_type: One of ``"local"`` / ``"drive"`` / ``"slack"``.
-            Stamped onto every chunk for future per-source filtering.
+        source_type: Connector identifier such as ``"local"`` or
+            ``"google_drive"``. Stamped onto every chunk for future
+            per-source filtering.
 
     Returns:
         A flat list of chunk ``Document``s, each enriched with
@@ -72,8 +75,8 @@ def chunk_documents(
         chunk_overlap=settings.chunk_overlap,
     )
     # Single timestamp for the whole ingest run — all chunks from this
-    # invocation share an ``indexed_at`` so the watchdog can later
-    # compare them as a group.
+    # invocation share an ``indexed_at`` so the watcher can later compare
+    # them as a group.
     indexed_at = datetime.now(timezone.utc)
 
     # Group by source file. The local-folder connector emits multiple
@@ -87,6 +90,7 @@ def chunk_documents(
     chunks: list[Document] = []
     for src, docs_for_file in by_file.items():
         idx = 0
+        file_hash = _hash_documents(docs_for_file)
         for doc in docs_for_file:
             # PyPDFLoader sets ``metadata["page"]`` as 0-indexed; convert
             # to 1-indexed for citation. Non-PDF loaders don't set it,
@@ -103,9 +107,20 @@ def chunk_documents(
                 chunk.metadata["chunk_index"] = idx
                 chunk.metadata["indexed_at"] = indexed_at
                 chunk.metadata["source_type"] = source_type
+                chunk.metadata["namespace"] = namespace
+                chunk.metadata["file_hash"] = file_hash
                 chunks.append(chunk)
                 idx += 1
     return chunks
+
+
+def _hash_documents(documents: Iterable[Document]) -> str:
+    """Return a stable SHA-256 hash for one logical source file/page set."""
+    digest = hashlib.sha256()
+    for doc in documents:
+        digest.update(doc.page_content.encode("utf-8"))
+        digest.update(b"\0")
+    return digest.hexdigest()
 
 
 def get_embeddings() -> OllamaEmbeddings:
@@ -140,7 +155,8 @@ class IngestService:
 
         Args:
             folder_path: Absolute or relative path to the vault root.
-            source_type: ``"local"`` for now.
+            source_type: Connector identifier stamped onto chunk
+                metadata. Defaults to ``"local"``.
             progress: Optional callback called once with
                 ``(file_path="scanned", 0, total_files)`` after the
                 connector scan, then once per file as that file's
@@ -150,11 +166,44 @@ class IngestService:
             ``{"status": "ok", "documents": <distinct files>,
             "chunks": <total rows written>}``.
         """
-        connector = LocalFolderConnector(root_path=Path(folder_path))
+        source = LocalSourceConfig(folder_path=str(folder_path))
+        return await self.ingest_source(
+            source,
+            source_type=source_type,
+            progress=progress,
+        )
+
+    async def ingest_source(
+        self,
+        source: SourceConfig,
+        source_type: str | None = None,
+        namespace: str = "raw",
+        progress: ProgressCallback | None = None,
+    ) -> dict:
+        """Re-ingest every supported document from a typed source config."""
+        connector = connector_from_source(source)
+        effective_source_type = source_type or source.type
         # Materialise the document stream — we need a count for progress
         # reporting and we'll iterate it more than once below.
         documents = list(connector.list_documents())
-        chunks = chunk_documents(documents, source_type=source_type)
+        chunks = chunk_documents(
+            documents,
+            source_type=effective_source_type,
+            namespace=namespace,
+        )
+        return await self.ingest_documents(
+            chunks,
+            namespace=namespace,
+            progress=progress,
+        )
+
+    async def ingest_documents(
+        self,
+        chunks: list[Document],
+        namespace: str = "raw",
+        progress: ProgressCallback | None = None,
+    ) -> dict:
+        """Embed and persist already-chunked documents in one namespace."""
 
         # Group chunks back by source file so we can embed per-file and
         # emit per-file progress. ``chunk_documents`` already groups
@@ -176,11 +225,16 @@ class IngestService:
             return {"status": "ok", "documents": 0, "chunks": 0}
 
         embeddings = get_embeddings()
+        # Service-level tests and scripts can call ingestion outside the
+        # FastAPI lifespan, so bootstrap/upgrade the local schema here too.
+        from app.core.database import init_db
+
+        await init_db()
 
         # Embed per file rather than one giant batch. Slightly more
         # network round-trips, dramatically better progress reporting
         # (one event per file = the user sees the percentage climb).
-        # At Phase 1 traffic this is the correct trade.
+        # At local single-user traffic this is the correct trade.
         embedded: list[tuple[Document, list[float]]] = []
         for done_idx, (file_path, file_chunks) in enumerate(by_file.items(), 1):
             vectors = embeddings.embed_documents(
@@ -200,18 +254,21 @@ class IngestService:
             async with session.begin():
                 await session.execute(
                     delete(ChunkRecord).where(
-                        ChunkRecord.file_path.in_(file_paths)
+                        ChunkRecord.namespace == namespace,
+                        ChunkRecord.file_path.in_(file_paths),
                     )
                 )
                 # ``add_all`` is a generator over (chunk, vector) pairs.
                 # SQLAlchemy batches the INSERTs internally — no need to
-                # chunk this ourselves at Phase 1 scale.
+                # chunk this ourselves at local project scale.
                 session.add_all(
                     ChunkRecord(
                         file_path=chunk.metadata["file_path"],
                         page_number=chunk.metadata["page_number"],
                         chunk_index=chunk.metadata["chunk_index"],
                         source_type=chunk.metadata["source_type"],
+                        namespace=chunk.metadata["namespace"],
+                        file_hash=chunk.metadata["file_hash"],
                         indexed_at=chunk.metadata["indexed_at"],
                         content=chunk.page_content,
                         embedding=vector,

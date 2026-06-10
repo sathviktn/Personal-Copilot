@@ -10,10 +10,9 @@
  *      string verbatim to `Path(folder_path)`, which resolves relative
  *      to wherever uvicorn is running.
  *
- *   2. **Source type** — chip selector. Only `local` is enabled in
- *      Phase 1; `drive` / `slack` are disabled with a "coming soon"
- *      tooltip so the affordance exists in the UI before the backend
- *      ships them.
+ *   2. **Source type** — chip selector. `local` is active in Phase 2
+ *      core; `google_drive` is visible but disabled until Phase 2.x
+ *      adds OAuth and token handling.
  *
  * After submit, the panel polls `GET /ingest/status` every 1 s and
  * renders a progress bar. The bar's fill colour conveys state at a
@@ -36,11 +35,10 @@ interface IngestPanelProps {
 }
 
 /**
- * Narrow `source_type` to its non-undefined union (`"local" |
- * "drive" | "slack"`). The API client marks it optional; the UI
- * always sets it explicitly.
+ * Narrow the source union to the discriminated `type` field used by the
+ * API request schema.
  */
-type SourceType = NonNullable<IngestRequest["source_type"]>;
+type SourceType = IngestRequest["source"]["type"];
 
 /**
  * Selectable source types. `enabled: false` rows are rendered as
@@ -48,8 +46,7 @@ type SourceType = NonNullable<IngestRequest["source_type"]>;
  */
 const SOURCE_TYPES: { value: SourceType; label: string; enabled: boolean }[] = [
   { value: "local", label: "Local folder", enabled: true },
-  { value: "drive", label: "Google Drive", enabled: false },
-  { value: "slack", label: "Slack", enabled: false },
+  { value: "google_drive", label: "Google Drive", enabled: false },
 ];
 
 /** How often to poll `GET /ingest/status` while a job is running. */
@@ -186,7 +183,12 @@ export function IngestPanel({ onIngestComplete }: IngestPanelProps) {
       error: null,
     });
     try {
-      await api.ingest({ folder_path: trimmed, source_type: sourceType });
+      await api.ingest({
+        source:
+          sourceType === "local"
+            ? { type: "local", folder_path: trimmed }
+            : { type: "google_drive", folder_id: trimmed },
+      });
       startPolling();
     } catch (err) {
       // POST itself failed (network, 4xx). Walk back to idle so the
@@ -263,7 +265,7 @@ export function IngestPanel({ onIngestComplete }: IngestPanelProps) {
                 key={opt.value}
                 type="button"
                 // `title` doubles as the disabled-chip tooltip — hover
-                // surfaces "Coming soon" on the drive/slack options.
+                // surfaces "Coming soon" on the disabled Drive option.
                 title={opt.enabled ? undefined : "Coming soon"}
                 disabled={!opt.enabled || running}
                 onClick={() => setSourceType(opt.value)}

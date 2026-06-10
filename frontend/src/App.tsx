@@ -10,7 +10,7 @@
  *     textarea + send button at the bottom. Enter sends; Shift+Enter
  *     inserts a newline.
  *
- * State lives here rather than in a context — Phase 1 has exactly one
+ * State lives here rather than in a context. The app still has one
  * chat session and no auth, so prop drilling stays trivial.
  */
 import { useEffect, useRef, useState } from "react";
@@ -19,6 +19,7 @@ import { api, ApiError } from "./api/client";
 import type { HealthResponse, QuerySource } from "./api/client";
 import { ChatMessage } from "./components/ChatMessage";
 import { IngestPanel } from "./components/IngestPanel";
+import { Phase2Controls } from "./components/Phase2Controls";
 
 /** One entry in the chat transcript. */
 type Message = {
@@ -184,9 +185,10 @@ function App() {
         </div>
 
         <IngestPanel />
+        <Phase2Controls />
 
         <div className="mt-auto text-[11px] text-neutral-400">
-          Local-first · Phase 1
+          Local-first · Phase 2
         </div>
       </aside>
 

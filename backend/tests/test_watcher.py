@@ -1,0 +1,63 @@
+"""Tests for the opt-in local folder watcher service."""
+
+from pathlib import Path
+
+
+async def test_watcher_start_stop_status(tmp_path: Path) -> None:
+    """Watcher status moves through idle -> running -> idle."""
+    from app.services.watcher import WatcherService
+
+    service = WatcherService(folder_path=tmp_path, on_change=lambda _: None)
+
+    assert service.status().state == "idle"
+    service.start()
+    assert service.status().state == "running"
+    service.stop()
+    assert service.status().state == "idle"
+
+
+async def test_watcher_debounces_supported_file_changes(tmp_path: Path) -> None:
+    """Supported file changes trigger exactly one debounced callback."""
+    from app.services.watcher import WatcherService
+
+    changed: list[Path] = []
+    service = WatcherService(
+        folder_path=tmp_path,
+        on_change=lambda path: changed.append(path),
+        debounce_seconds=0,
+    )
+    note = tmp_path / "notes.md"
+    note.write_text("# Note", encoding="utf-8")
+
+    await service.handle_path_changed(note)
+    await service.handle_path_changed(tmp_path / "ignored.txt")
+
+    assert changed == [note]
+    assert service.status().last_event_path == str(note)
+
+
+async def test_watcher_poll_once_detects_changed_supported_files(
+    tmp_path: Path,
+) -> None:
+    """Polling snapshots mtimes and dispatches supported file changes."""
+    from app.services.watcher import WatcherService
+
+    changed: list[Path] = []
+    service = WatcherService(
+        folder_path=tmp_path,
+        on_change=lambda path: changed.append(path),
+        debounce_seconds=0,
+    )
+    note = tmp_path / "notes.md"
+    ignored = tmp_path / "ignored.txt"
+    note.write_text("# Before", encoding="utf-8")
+    ignored.write_text("before", encoding="utf-8")
+
+    service.start()
+    note.write_text("# After", encoding="utf-8")
+    ignored.write_text("after", encoding="utf-8")
+
+    await service.poll_once()
+
+    assert changed == [note]
+    assert service.status().last_event_path == str(note)

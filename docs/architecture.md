@@ -1,17 +1,19 @@
 # Architecture
 
-Personal Copilot is a local-first retrieval-augmented generation system. Phase 1 keeps the architecture deliberately narrow: one local document source, one vector database, one FastAPI backend, and one React frontend. The goal is to prove the full private RAG loop end-to-end before adding automation, cloud connectors, or orchestration complexity.
+Personal Copilot is a local-first retrieval-augmented generation system. Phase 2 keeps the architecture local and private while adding an LLM Wiki layer, opt-in folder watcher, connector abstraction, and single-command Docker startup.
 
-## Phase 1 System Flow
+## Phase 2 Core Flow
 
 ```text
 workspace/
-  -> LocalFolderConnector
+  -> SourceConnector / LocalFolderConnector
   -> Markdown/PDF loaders
   -> chunk_documents()
   -> OllamaEmbeddings(nomic-embed-text)
-  -> ChunkRecord rows in PostgreSQL + pgvector
-  -> RetrievalService cosine search
+  -> ChunkRecord(namespace="raw") rows in PostgreSQL + pgvector
+  -> optional WikiCompiler
+  -> ChunkRecord(namespace="wiki") rows in PostgreSQL + pgvector
+  -> RagService wiki-first/raw-fallback search
   -> ChatOllama(qwen3:14b) with strict grounding prompt
   -> FastAPI QueryResponse
   -> React chat UI with citations
@@ -21,8 +23,9 @@ workspace/
 
 - **Privacy first:** documents, embeddings, vector search, and generation all run locally by default.
 - **Typed storage:** pgvector rows use explicit metadata columns instead of an opaque JSON blob so ingestion, retrieval, and future source summaries remain easy to query.
-- **Small Phase 1 surface:** local folders only, no auth, no cloud, no multi-user mode, and no hosted live demo. The app is designed for one local user and a portfolio-quality engineering story.
+- **Small Phase 2 surface:** local folders only, no auth, no cloud, no multi-user mode, and no hosted live demo. Google Drive is typed but disabled until OAuth lands.
 - **Grounding over fluency:** the assistant refuses unsupported questions instead of filling gaps with model knowledge.
+- **Namespace separation:** raw and wiki chunks share one table but are separated by `namespace`, which keeps retrieval reusable and migration to a future vector store simple.
 
 ## Tech Stack — ADR Summary Table
 

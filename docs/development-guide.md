@@ -1,9 +1,9 @@
 # Development Guide
-> Last Updated: 2026-05-17
+> Last Updated: 2026-06-09
 > Status: Active
 
 ## Overview
-How to run the Personal Copilot backend test suite, lint, and dev server on a local M5 MacBook.
+How to run the Personal Copilot test suite, lint checks, dev server, and Phase 2 Docker stack on a local M5 MacBook.
 
 ## Environment Variables
 
@@ -23,6 +23,10 @@ Pydantic Settings is **case-insensitive** and uses `AliasChoices` for repo-frien
 ## Run commands
 
 ```bash
+# Full local stack (Ollama still runs on the host)
+ollama serve
+docker compose -f infra/docker/docker-compose.yml up --build
+
 # Tests (full suite — DB tests auto-skip if Postgres isn't up)
 cd backend && uv run pytest tests/ -v
 
@@ -37,6 +41,9 @@ cd backend && uv run uvicorn app.main:app --reload
 
 # Start Postgres + pgvector
 docker compose -f infra/docker/docker-compose.yml up postgres -d
+
+# Reset local DB after schema changes
+make reset-db
 
 # Start Ollama (if not running)
 ollama serve &

@@ -46,6 +46,37 @@ def test_ingest_endpoint_accepts_folder(require_db, client: TestClient) -> None:
     assert resp.json().get("status") == "started"
 
 
+def test_ingest_endpoint_accepts_typed_local_source(
+    require_db, client: TestClient
+) -> None:
+    """POST /ingest accepts the Phase 2 discriminated source payload."""
+    vault = Path(__file__).resolve().parents[2] / "workspace"
+
+    resp = client.post(
+        "/ingest",
+        json={"source": {"type": "local", "folder_path": str(vault)}},
+    )
+
+    assert resp.status_code in (200, 202)
+    assert resp.json().get("status") == "started"
+
+
+def test_wiki_status_endpoint(client: TestClient) -> None:
+    """GET /wiki/status exposes compiler state without requiring Ollama."""
+    resp = client.get("/wiki/status")
+
+    assert resp.status_code == 200
+    assert resp.json()["state"] in {"idle", "running", "done", "error"}
+
+
+def test_watcher_status_endpoint(client: TestClient) -> None:
+    """GET /watcher/status exposes opt-in watcher state."""
+    resp = client.get("/watcher/status")
+
+    assert resp.status_code == 200
+    assert resp.json()["state"] in {"idle", "running", "error"}
+
+
 def test_query_endpoint_returns_answer(
     require_ollama, seeded_db, client: TestClient
 ) -> None:
@@ -74,6 +105,7 @@ def test_query_grounded_answer(
     assert any(
         s.get("file_path", "").endswith((".md", ".pdf")) for s in body["sources"]
     )
+    assert all("namespace" in s for s in body["sources"])
 
 
 def test_query_unknown_returns_not_found_message(

@@ -126,3 +126,20 @@ async def init_db() -> None:
         # ``run_sync`` is required because ``Base.metadata.create_all`` is a
         # sync API; SQLAlchemy gives us a sync ``Connection`` view here.
         await conn.run_sync(Base.metadata.create_all)
+        # Phase 2 is still local-first/pre-production, so we avoid a full
+        # Alembic migration stack. These idempotent ALTERs keep existing
+        # Phase 1 dev databases usable after pulling the branch.
+        await conn.execute(
+            text(
+                "ALTER TABLE chunks "
+                "ADD COLUMN IF NOT EXISTS namespace VARCHAR(32) NOT NULL "
+                "DEFAULT 'raw'"
+            )
+        )
+        await conn.execute(
+            text(
+                "ALTER TABLE chunks "
+                "ADD COLUMN IF NOT EXISTS file_hash VARCHAR(64) NOT NULL "
+                "DEFAULT ''"
+            )
+        )

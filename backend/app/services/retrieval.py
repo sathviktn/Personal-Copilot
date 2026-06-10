@@ -39,7 +39,12 @@ class RetrievalService:
         # reuse its HTTP connection pool across queries.
         self._embeddings = get_embeddings()
 
-    async def retrieve(self, question: str, top_k: int = 5) -> list[Document]:
+    async def retrieve(
+        self,
+        question: str,
+        top_k: int = 5,
+        namespace: str | None = None,
+    ) -> list[Document]:
         """Embed ``question`` and return the ``top_k`` most-similar chunks.
 
         Args:
@@ -68,6 +73,8 @@ class RetrievalService:
             .order_by(distance)
             .limit(top_k)
         )
+        if namespace is not None:
+            stmt = stmt.where(ChunkRecord.namespace == namespace)
 
         async with AsyncSessionLocal() as session:
             result = await session.execute(stmt)
@@ -90,6 +97,7 @@ class RetrievalService:
                     "chunk_index": chunk.chunk_index,
                     "page_number": chunk.page_number,
                     "source_type": chunk.source_type,
+                    "namespace": chunk.namespace,
                 },
             )
             for chunk, dist in rows

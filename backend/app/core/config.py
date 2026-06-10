@@ -97,6 +97,14 @@ class Settings(BaseSettings):
         ),
     )
 
+    # Default local document root used by watcher/wiki endpoints when the
+    # caller does not supply a path. The frontend still sends explicit
+    # absolute paths for ingestion because browsers cannot reveal them.
+    docs_folder: str = Field(
+        default="./workspace",
+        validation_alias=AliasChoices("DOCS_FOLDER", "docs_folder"),
+    )
+
 
 # Module-level singleton. Importing ``settings`` from anywhere in the app
 # triggers ``.env`` parsing at most once per process.

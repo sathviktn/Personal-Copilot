@@ -1,17 +1,14 @@
 # API Reference
-> Last Updated: 2026-05-18
+> Last Updated: 2026-06-10
 > Status: Active
 
 ## Overview
-The Personal Copilot backend exposes three endpoints over JSON HTTP. All paths are relative to `http://localhost:8000` in local dev. CORS is open to the React dev server (Phase 1 — locked down in Phase 4).
+The Personal Copilot backend exposes local-first RAG, LLM Wiki, and watcher endpoints over JSON HTTP. All paths are relative to `http://localhost:8000` in local dev.
 
 ## `GET /health`
 
 Liveness + dependency probe. Always returns `200`; the body's bool fields say what's actually up.
 
-```http
-GET /health
-```
 ```json
 {
   "status": "ok",
@@ -21,63 +18,96 @@ GET /health
 }
 ```
 
-| Field | Meaning |
-|---|---|
-| `status` | Always `"ok"` if the API process is responding |
-| `version` | App version string |
-| `ollama` | `true` if `GET {OLLAMA_BASE_URL}` returned 200 within 2 s |
-| `db` | `true` if `SELECT 1` succeeded on the async engine |
-
-```bash
-curl http://localhost:8000/health
-```
-
 ## `POST /ingest`
 
-Queues a vault re-index. Returns immediately; the actual work runs as a FastAPI `BackgroundTask`. Re-ingestion is idempotent — `IngestService` deletes existing rows per `file_path` then re-inserts.
+Queues a raw document re-index. Returns immediately; the actual work runs as a FastAPI `BackgroundTask`.
 
-```http
-POST /ingest
-Content-Type: application/json
-
+```json
 {
-  "folder_path": "/abs/path/to/workspace",
-  "source_type": "local"
+  "source": {
+    "type": "local",
+    "folder_path": "/abs/path/to/workspace"
+  }
 }
 ```
+
 ```json
 {"status": "started"}
 ```
 
-| Field | Type | Default | Notes |
-|---|---|---|---|
-| `folder_path` | string | required | Absolute path on the host running the API |
-| `source_type` | string | `"local"` | One of `"local"`, `"drive"`, `"slack"` |
+Phase 1 payloads such as `{"folder_path": "/abs/path", "source_type": "local"}` remain supported for compatibility. Google Drive is typed in the schema but disabled until Phase 2.x adds OAuth.
 
 ```bash
 curl -X POST http://localhost:8000/ingest \
   -H 'content-type: application/json' \
-  -d '{"folder_path": "./workspace"}'
+  -d '{"source": {"type": "local", "folder_path": "./workspace"}}'
 ```
+
+## `POST /wiki/compile`
+
+Queues a manual LLM Wiki compile over currently indexed raw chunks. The compiler stores generated pages as `namespace="wiki"` chunks in pgvector.
+
+```json
+{"status": "started", "pages": 0, "chunks": 0}
+```
+
+## `GET /wiki/status`
+
+Returns the wiki compiler lifecycle state.
+
+```json
+{
+  "state": "done",
+  "pages": 4,
+  "chunks": 12,
+  "last_compiled_at": "2026-06-09T12:00:00+00:00",
+  "error": null
+}
+```
+
+## Watcher Endpoints
+
+The folder watcher is opt-in and watches the configured `DOCS_FOLDER`.
+
+```http
+POST /watcher/start
+POST /watcher/stop
+GET  /watcher/status
+```
+
+```json
+{
+  "state": "running",
+  "folder_path": "./workspace",
+  "last_event_path": "workspace/about-me/bio.md",
+  "error": null
+}
+```
+
+Watcher events re-ingest raw documents only. Run `POST /wiki/compile` manually after file changes settle.
 
 ## `POST /query`
 
-Embeds the question, retrieves `top_k` most-similar chunks from pgvector, and asks the local LLM (qwen3:14b) to answer **using only the retrieved context**. If the answer isn't in context, returns the exact refusal sentence.
+Embeds the question, retrieves wiki chunks first, and asks the local LLM (`qwen3:14b`) to answer using only retrieved context. If the wiki layer is empty or refuses, the API falls back to raw chunks. If the answer still is not in context, it returns the exact refusal sentence.
 
-```http
-POST /query
-Content-Type: application/json
-
+```json
 {
   "question": "What are Sat's skills?",
   "top_k": 5
 }
 ```
+
 ```json
 {
   "answer": "Sat's skills include Python, TypeScript, React, FastAPI, ...",
   "sources": [
-    {"file_path": "about-me/bio.md"}
+    {
+      "file_path": "about-me/bio.md",
+      "namespace": "raw",
+      "page_number": 1,
+      "chunk_index": 0,
+      "score": 0.82
+    }
   ]
 }
 ```
@@ -85,17 +115,10 @@ Content-Type: application/json
 | Field | Type | Default | Constraints |
 |---|---|---|---|
 | `question` | string | required | |
-| `top_k` | int | `5` | `1 ≤ top_k ≤ 50` |
-
-**Refusal behaviour:** if retrieval returns zero rows the API short-circuits and returns the refusal string directly; otherwise the LLM is instructed to emit the refusal verbatim when the context doesn't contain the answer.
-
-```bash
-curl -X POST http://localhost:8000/query \
-  -H 'content-type: application/json' \
-  -d '{"question": "What is Sat'\''s current project?", "top_k": 5}'
-```
+| `top_k` | int | `5` | `1 <= top_k <= 50` |
 
 ## Related
 - [Architecture](architecture.md)
 - [Ingestion Pipeline](ingestion-pipeline.md)
+- [Wiki Compiler](wiki-compiler.md)
 - [Development Guide](development-guide.md)

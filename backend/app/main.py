@@ -1,62 +1,50 @@
 """Personal Copilot FastAPI entrypoint.
 
-Wires the three Phase 1 endpoints — ``/health``, ``/ingest``,
-``/query`` — and the polling companion ``/ingest/status``. The app's
-lifespan handler runs :func:`~app.core.database.init_db` on startup so
-that pgvector is installed and tables exist before the first request.
+Wires the Phase 2 API surface: health, ingest progress, wiki compile,
+watcher controls, and grounded query. The app's lifespan handler runs
+:func:`~app.core.database.init_db` on startup so pgvector is installed
+and tables exist before the first request.
 
-The strict-grounding system prompt is defined here as a module constant
-rather than living in its own file because (a) Phase 1's whole RAG
-"chain" is a dozen lines and (b) the refusal sentence is the
-load-bearing piece of the project's no-hallucination guarantee — keeping
-it next to the route that uses it makes that contract obvious.
+Query behavior delegates to :class:`app.services.rag_service.RagService`
+so the strict-grounding contract is isolated and testable: retrieve wiki
+chunks first, fall back to raw chunks, and refuse when the answer is not
+in the indexed context.
 """
 
+import asyncio
 import logging
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
+from pathlib import Path
 
 import httpx
 from fastapi import BackgroundTasks, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from langchain_core.messages import HumanMessage, SystemMessage
-from langchain_ollama import ChatOllama
+from langchain_core.documents import Document
 from sqlalchemy import text
 
 from app.core.config import settings
 from app.core.database import AsyncSessionLocal, init_db
+from app.models.chunk import ChunkRecord
 from app.models.schemas import (
     HealthResponse,
     IngestRequest,
     QueryRequest,
     QueryResponse,
-    QuerySource,
+    WatcherStatusResponse,
+    WikiCompileResponse,
+    WikiStatusResponse,
 )
 from app.services.ingestion import IngestService
-from app.services.retrieval import RetrievalService
+from app.services.rag_service import REFUSAL, RagService
+from app.services.watcher import WatcherService
+from app.services.wiki_compiler import WikiCompiler
 
 logger = logging.getLogger(__name__)
 
 # Surfaced in ``/health`` so the frontend can warn when API and UI fall
 # out of sync after a deploy. Bump on every breaking schema change.
 VERSION = "0.1.0"
-
-# The exact sentence the LLM must emit when retrieval comes up empty or
-# the retrieved context doesn't contain the answer. Tested verbatim in
-# ``test_api.py::test_query_refuses_off_topic``; do not edit casually.
-REFUSAL = "I don't have that information in your documents."
-
-# System prompt for the RAG chain. ``/no_think`` is a qwen3-specific
-# directive that suppresses its reasoning trace; if/when the LLM is
-# swapped, this prefix needs to be revisited along with the rest of the
-# prompt.
-SYSTEM_PROMPT = (
-    "/no_think\n"
-    "You are a personal knowledge assistant for the user.\n"
-    "Answer using ONLY the provided context. Do not use outside knowledge.\n"
-    "If the answer is not in the context, respond with EXACTLY this sentence "
-    "and nothing else:\n"
-    f'"{REFUSAL}"'
-)
 
 
 @asynccontextmanager
@@ -72,8 +60,8 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="Personal Copilot API", version=VERSION, lifespan=lifespan)
 
-# CORS for the Vite dev server. Phase 1 is local-only; Phase 4 swaps
-# this for an allow-list driven by ``settings``.
+# CORS for the Vite dev server. The app is still local-only; a hosted
+# deployment will replace this with a settings-driven allow-list.
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
@@ -133,10 +121,9 @@ async def health() -> HealthResponse:
     )
 
 
-# Module-global ingestion status. Single-user Phase 1 lets us get away
-# with a mutable global; Phase 2's multi-user mode (if it ever comes)
-# will need a per-job ID keyed dict. The frontend polls
-# ``/ingest/status`` every 1 s while a job is running.
+# Module-global ingestion status. Single-user local operation lets us
+# use one mutable status object; multi-user mode would need per-job IDs.
+# The frontend polls ``/ingest/status`` every 1 s while a job is running.
 _ingest_status: dict = {
     "state": "idle",
     "progress": 0,
@@ -188,7 +175,7 @@ def _on_progress(file_path: str, done: int, total: int) -> None:
         _ingest_status["progress"] = 5 + int((done / total) * 90)
 
 
-async def _run_ingest(folder_path: str, source_type: str) -> None:
+async def _run_ingest(req: IngestRequest) -> None:
     """Background-task wrapper around :meth:`IngestService.ingest_folder`.
 
     Maintains the global ``_ingest_status`` dict end-to-end. The wrapper
@@ -198,9 +185,7 @@ async def _run_ingest(folder_path: str, source_type: str) -> None:
     """
     _reset_ingest_status()
     try:
-        result = await IngestService().ingest_folder(
-            folder_path, source_type, progress=_on_progress
-        )
+        result = await IngestService().ingest_source(req.source, progress=_on_progress)
         # Authoritative final counts come from the service return value
         # (the callback only knows about files, not the final chunk
         # total). Setting progress=100 here is what flips the UI to its
@@ -218,7 +203,7 @@ async def _run_ingest(folder_path: str, source_type: str) -> None:
         # no way for the user to see what went wrong. We log the
         # traceback AND surface the short ``str(exc)`` on the polling
         # endpoint so the UI can show it inline.
-        logger.exception("ingest_folder failed for %s", folder_path)
+        logger.exception("ingest failed for %s", req.source)
         _ingest_status["state"] = "error"
         _ingest_status["error"] = str(exc)
 
@@ -231,7 +216,7 @@ async def ingest(req: IngestRequest, background: BackgroundTasks) -> dict:
     doesn't block on a multi-minute ingest. The frontend then polls
     ``/ingest/status`` for progress.
     """
-    background.add_task(_run_ingest, req.folder_path, req.source_type)
+    background.add_task(_run_ingest, req)
     return {"status": "started"}
 
 
@@ -246,6 +231,130 @@ async def ingest_status() -> dict:
     return dict(_ingest_status)
 
 
+_wiki_status: dict = {
+    "state": "idle",
+    "pages": 0,
+    "chunks": 0,
+    "last_compiled_at": None,
+    "error": None,
+}
+
+
+async def _raw_documents_from_db() -> list[Document]:
+    """Load raw chunk rows as documents for wiki compilation."""
+    from sqlalchemy import select
+
+    async with AsyncSessionLocal() as session:
+        rows = (
+            await session.execute(
+                select(ChunkRecord).where(ChunkRecord.namespace == "raw")
+            )
+        ).scalars().all()
+    return [
+        Document(
+            page_content=row.content,
+            metadata={
+                "file_path": row.file_path,
+                "source": row.file_path,
+                "page_number": row.page_number,
+            },
+        )
+        for row in rows
+    ]
+
+
+async def _run_wiki_compile() -> None:
+    """Background wiki compile task over currently indexed raw chunks."""
+    _wiki_status.update(state="running", error=None)
+    try:
+        result = await WikiCompiler().compile_and_store(await _raw_documents_from_db())
+        _wiki_status.update(
+            state="done",
+            pages=result["pages"],
+            chunks=result["chunks"],
+            last_compiled_at=datetime.now(timezone.utc).isoformat(),
+        )
+    except Exception as exc:
+        logger.exception("wiki compile failed")
+        _wiki_status["state"] = "error"
+        _wiki_status["error"] = str(exc)
+
+
+@app.post("/wiki/compile", response_model=WikiCompileResponse)
+async def compile_wiki(background: BackgroundTasks) -> WikiCompileResponse:
+    """Kick off a manual LLM Wiki compile over indexed raw chunks."""
+    background.add_task(_run_wiki_compile)
+    return WikiCompileResponse(status="started")
+
+
+@app.get("/wiki/status", response_model=WikiStatusResponse)
+async def wiki_status() -> WikiStatusResponse:
+    """Return current wiki compiler state."""
+    return WikiStatusResponse(**_wiki_status)
+
+
+_watcher: WatcherService | None = None
+_watcher_task: asyncio.Task | None = None
+WATCHER_POLL_SECONDS = 2.0
+
+
+async def _watcher_ingest(_: Path) -> None:
+    """Re-ingest the configured docs folder after a watcher event."""
+    await IngestService().ingest_folder(settings.docs_folder)
+
+
+async def _watcher_loop() -> None:
+    """Poll the configured watcher until it is stopped or cancelled."""
+    if _watcher is None:
+        return
+    try:
+        while _watcher.status().state == "running":
+            await _watcher.poll_once()
+            await asyncio.sleep(WATCHER_POLL_SECONDS)
+    except asyncio.CancelledError:
+        raise
+    except Exception:
+        logger.exception("watcher polling failed")
+
+
+@app.post("/watcher/start", response_model=WatcherStatusResponse)
+async def watcher_start() -> WatcherStatusResponse:
+    """Start the opt-in local watcher polling loop."""
+    global _watcher, _watcher_task
+    if _watcher is None:
+        _watcher = WatcherService(
+            folder_path=Path(settings.docs_folder),
+            on_change=_watcher_ingest,
+        )
+    status = _watcher.start()
+    if _watcher_task is None or _watcher_task.done():
+        _watcher_task = asyncio.create_task(_watcher_loop())
+    return WatcherStatusResponse(**status.__dict__)
+
+
+@app.post("/watcher/stop", response_model=WatcherStatusResponse)
+async def watcher_stop() -> WatcherStatusResponse:
+    """Stop the opt-in local watcher polling loop."""
+    global _watcher, _watcher_task
+    if _watcher is None:
+        _watcher = WatcherService(
+            folder_path=Path(settings.docs_folder),
+            on_change=_watcher_ingest,
+        )
+    status = _watcher.stop()
+    if _watcher_task is not None and not _watcher_task.done():
+        _watcher_task.cancel()
+    return WatcherStatusResponse(**status.__dict__)
+
+
+@app.get("/watcher/status", response_model=WatcherStatusResponse)
+async def watcher_status() -> WatcherStatusResponse:
+    """Return current watcher state."""
+    if _watcher is None:
+        return WatcherStatusResponse(state="idle", folder_path=settings.docs_folder)
+    return WatcherStatusResponse(**_watcher.status().__dict__)
+
+
 @app.post("/query", response_model=QueryResponse)
 async def query(req: QueryRequest) -> QueryResponse:
     """Retrieve top-k chunks, format the prompt, call the LLM.
@@ -255,39 +364,4 @@ async def query(req: QueryRequest) -> QueryResponse:
     grounding rule is enforced *both* by the system prompt AND by this
     early return.
     """
-    results = await RetrievalService().retrieve(req.question, top_k=req.top_k)
-
-    # Zero-results path: the LLM never sees this question. Cheaper, and
-    # removes one whole class of "model decided to hallucinate" failure.
-    if not results:
-        return QueryResponse(answer=REFUSAL, sources=[])
-
-    # Numbered context blocks. The "[N]" prefix gives the LLM a stable
-    # way to cite back into the context if we ever want to extract
-    # span-level citations (Phase 3 work — currently unused).
-    context_blocks = [
-        f"[{i}] (source: {doc.metadata.get('file_path', 'unknown')})\n"
-        f"{doc.page_content}"
-        for i, doc in enumerate(results, 1)
-    ]
-    context = "\n\n".join(context_blocks)
-    user_prompt = f"Context:\n{context}\n\nQuestion: {req.question}"
-
-    # ``temperature=0`` is critical for grounded RAG — every degree of
-    # creativity is a degree closer to fabrication. Don't ship a tunable
-    # for this; lock it.
-    llm = ChatOllama(
-        model=settings.llm_model,
-        base_url=settings.ollama_base_url,
-        temperature=0,
-    )
-    response = await llm.ainvoke(
-        [SystemMessage(content=SYSTEM_PROMPT), HumanMessage(content=user_prompt)]
-    )
-    answer = str(response.content).strip()
-
-    sources = [
-        QuerySource(file_path=doc.metadata.get("file_path", "unknown"))
-        for doc in results
-    ]
-    return QueryResponse(answer=answer, sources=sources)
+    return await RagService(refusal=REFUSAL).query(req.question, top_k=req.top_k)

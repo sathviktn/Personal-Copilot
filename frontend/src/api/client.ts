@@ -40,15 +40,22 @@ export interface HealthResponse {
   db: boolean;
 }
 
-/** Request body of `POST /ingest`. */
-export interface IngestRequest {
+/** Typed local-folder source config. */
+export interface LocalSourceConfig {
+  type: "local";
   /** Absolute filesystem path on the host running the API. */
   folder_path: string;
-  /**
-   * Which source connector to use. Only "local" is implemented in
-   * Phase 1; the others are reserved.
-   */
-  source_type?: "local" | "drive" | "slack";
+}
+
+/** Typed Google Drive source config. Declared, but disabled in UI. */
+export interface GoogleDriveSourceConfig {
+  type: "google_drive";
+  folder_id: string;
+}
+
+/** Request body of `POST /ingest`. */
+export interface IngestRequest {
+  source: LocalSourceConfig | GoogleDriveSourceConfig;
 }
 
 /** Response body of `POST /ingest`. Background tasks return immediately. */
@@ -74,6 +81,7 @@ export interface QueryRequest {
  */
 export interface QuerySource {
   file_path: string;
+  namespace?: "raw" | "wiki" | string;
   page_number?: number | null;
   chunk_index?: number | null;
   /** Cosine similarity in [-1, 1]; 1 = identical. */
@@ -109,6 +117,30 @@ export interface IngestStatus {
   /** Total chunks written (only meaningful once state === "done"). */
   chunks: number;
   /** Short error message; null on success. */
+  error: string | null;
+}
+
+/** Response body of `POST /wiki/compile`. */
+export interface WikiCompileResponse {
+  status: string;
+  pages: number;
+  chunks: number;
+}
+
+/** Response body of `GET /wiki/status`. */
+export interface WikiStatus {
+  state: "idle" | "running" | "done" | "error";
+  pages: number;
+  chunks: number;
+  last_compiled_at: string | null;
+  error: string | null;
+}
+
+/** Response body of `GET /watcher/status` and watcher mutations. */
+export interface WatcherStatus {
+  state: "idle" | "running" | "error";
+  folder_path: string | null;
+  last_event_path: string | null;
   error: string | null;
 }
 
@@ -188,4 +220,22 @@ export const api = {
 
   /** Poll for ingest progress. Frontend hits this once per second. */
   ingestStatus: () => request<IngestStatus>("/ingest/status"),
+
+  /** Start a manual LLM Wiki compile in the background. */
+  compileWiki: () =>
+    request<WikiCompileResponse>("/wiki/compile", { method: "POST" }),
+
+  /** Poll current LLM Wiki compiler status. */
+  wikiStatus: () => request<WikiStatus>("/wiki/status"),
+
+  /** Start the opt-in local folder watcher. */
+  startWatcher: () =>
+    request<WatcherStatus>("/watcher/start", { method: "POST" }),
+
+  /** Stop the opt-in local folder watcher. */
+  stopWatcher: () =>
+    request<WatcherStatus>("/watcher/stop", { method: "POST" }),
+
+  /** Poll current watcher status. */
+  watcherStatus: () => request<WatcherStatus>("/watcher/status"),
 };
