@@ -1,0 +1,64 @@
+"""Tests for the Phase 2 LLM Wiki compiler.
+
+The compiler is tested with a fake LLM so the structure and prompts are
+deterministic. Live model quality is covered by manual evals later; unit
+tests here protect the contract.
+"""
+
+from langchain_core.documents import Document
+
+
+class FakeWikiLLM:
+    """Small async fake that records prompts and returns wiki markdown."""
+
+    def __init__(self) -> None:
+        self.prompts: list[str] = []
+
+    async def ainvoke(self, prompt: str) -> str:
+        self.prompts.append(prompt)
+        return (
+            "# Profile\n\n"
+            "## Summary\nSat builds a local-first personal copilot.\n\n"
+            "## Key Facts\n- Uses private RAG.\n\n"
+            "## Source References\n- about-me/bio.md\n"
+        )
+
+
+async def test_wiki_compiler_generates_namespaced_pages() -> None:
+    """Compiled wiki pages are LangChain Documents in namespace='wiki'."""
+    from app.services.wiki_compiler import WikiCompiler
+
+    fake_llm = FakeWikiLLM()
+    compiler = WikiCompiler(llm=fake_llm)
+    raw_docs = [
+        Document(
+            page_content="Sat builds Personal Copilot with FastAPI and React.",
+            metadata={"file_path": "about-me/bio.md", "source": "about-me/bio.md"},
+        )
+    ]
+
+    pages = await compiler.generate_pages(raw_docs)
+
+    assert len(pages) == 2
+    assert pages[0].metadata["namespace"] == "wiki"
+    assert pages[0].metadata["source_type"] == "wiki"
+    assert pages[0].metadata["file_path"].startswith("wiki/")
+    assert "Personal Copilot" in fake_llm.prompts[0]
+
+
+async def test_wiki_compiler_adds_corpus_index_page() -> None:
+    """Compilation always emits a stable corpus index page."""
+    from app.services.wiki_compiler import WikiCompiler
+
+    pages = await WikiCompiler(llm=FakeWikiLLM()).generate_pages(
+        [
+            Document(
+                page_content="Project notes",
+                metadata={"file_path": "projects/copilot.md"},
+            )
+        ]
+    )
+
+    index = pages[-1]
+    assert index.metadata["file_path"] == "wiki/index.md"
+    assert "projects/copilot.md" in index.page_content

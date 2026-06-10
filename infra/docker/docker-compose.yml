@@ -1,5 +1,6 @@
 services:
   postgres:
+    platform: linux/arm64
     image: pgvector/pgvector:pg16
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-copilot}
@@ -16,11 +17,16 @@ services:
       retries: 5
 
   backend:
+    platform: linux/arm64
     build:
       context: ../../backend
       dockerfile: Dockerfile
     env_file:
       - ../../.env
+    environment:
+      DATABASE_URL: postgresql://copilot:copilot@postgres:5432/copilot
+      OLLAMA_BASE_URL: http://host.docker.internal:11434
+      DOCS_FOLDER: /workspace
     ports:
       - "8000:8000"
     depends_on:
@@ -28,18 +34,16 @@ services:
         condition: service_healthy
     volumes:
       - ../../workspace:/workspace
-    develop:
-      watch:
-        - action: sync
-          path: ../../backend
-          target: /app
 
   frontend:
+    platform: linux/arm64
     build:
       context: ../../frontend
       dockerfile: Dockerfile
+      args:
+        VITE_API_URL: http://localhost:8000
     ports:
-      - "3000:3000"
+      - "3000:80"
     depends_on:
       - backend
 

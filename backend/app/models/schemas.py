@@ -11,22 +11,52 @@ When adding a field, also update:
 * ``frontend/src/api/client.ts`` — the TypeScript mirror
 """
 
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, model_validator
+
+
+class LocalSourceConfig(BaseModel):
+    """Typed config for the local-folder connector."""
+
+    type: Literal["local"] = "local"
+    folder_path: str
+
+
+class GoogleDriveSourceConfig(BaseModel):
+    """Typed config for the planned Google Drive connector.
+
+    Phase 2 defines the public shape but intentionally keeps connector
+    construction disabled until OAuth/token storage lands in Phase 2.x.
+    """
+
+    type: Literal["google_drive"] = "google_drive"
+    folder_id: str
+
+
+SourceConfig = Annotated[
+    LocalSourceConfig | GoogleDriveSourceConfig,
+    Field(discriminator="type"),
+]
 
 
 class IngestRequest(BaseModel):
     """Body of ``POST /ingest``."""
 
-    # Absolute path on the host running the API. Browsers can't see
-    # absolute paths, so the frontend's IngestPanel asks the user to
-    # type/correct this themselves.
-    folder_path: str
+    source: SourceConfig
 
-    # Which connector to use. Phase 1 only ships ``"local"``; the others
-    # are reserved for Phase 2 to keep the contract stable.
-    source_type: str = "local"
+    @model_validator(mode="before")
+    @classmethod
+    def coerce_legacy_local_payload(cls, data):
+        """Keep legacy `{folder_path, source_type}` clients working."""
+        if isinstance(data, dict) and "source" not in data and "folder_path" in data:
+            source_type = data.get("source_type", "local")
+            if source_type == "local":
+                data = {
+                    **data,
+                    "source": {"type": "local", "folder_path": data["folder_path"]},
+                }
+        return data
 
 
 class IngestResponse(BaseModel):
@@ -48,44 +78,24 @@ class QueryRequest(BaseModel):
 
     # The user's natural-language question. No length cap server-side;
     # context-window limits are enforced implicitly by retrieval.
-    question: str = Field(min_length=1)
+    question: str
 
-    # Retrieval depth mode. The backend maps each mode to a fixed top_k,
-    # num_ctx, and answer-style instruction so the frontend only needs one
-    # knob. "fast" optimises for speed, "high" for depth.
-    mode: Literal["fast", "medium", "high"] = "medium"
-
-    # Explicit top_k override kept for API backwards compatibility and
-    # test fixtures. When ``mode`` is set the per-mode default takes
-    # precedence; this field is only honoured if mode is omitted entirely.
-    top_k: int = Field(default=10, ge=1, le=50)
-
-    # Recent chat/artifact hints from the frontend. These are used only
-    # to improve retrieval for vague follow-ups like "who is that person?";
-    # final answers must still come from retrieved document chunks.
-    conversation_context: str | None = None
-    artifact_files: list[str] = Field(default_factory=list)
-
-    @field_validator("question")
-    @classmethod
-    def _reject_blank_question(cls, value: str) -> str:
-        """Reject whitespace-only questions before expensive model calls."""
-        stripped = value.strip()
-        if not stripped:
-            raise ValueError("question must not be blank")
-        return stripped
+    # Number of chunks to retrieve and feed to the LLM. Lower bound 1
+    # (zero would always trigger the refusal path); upper bound 50 caps
+    # context size at well under qwen3:14b's 128k window even with long
+    # chunks.
+    top_k: int = Field(default=5, ge=1, le=50)
 
 
 class QuerySource(BaseModel):
     """One citation entry in a query response.
 
-    Only ``file_path`` is currently surfaced. ``page_number`` /
-    ``chunk_index`` / ``score`` will follow once the frontend has a
-    place to show them; the backend already has them on
-    :class:`~app.models.chunk.ChunkRecord`.
+    Phase 2 includes the namespace and optional row metadata so the UI
+    can distinguish wiki citations from raw document citations.
     """
 
     file_path: str
+    namespace: str = "raw"
     page_number: int | None = None
     chunk_index: int | None = None
     score: float | None = None
@@ -114,3 +124,30 @@ class HealthResponse(BaseModel):
     version: str
     ollama: bool
     db: bool
+
+
+class WikiCompileResponse(BaseModel):
+    """Response from `POST /wiki/compile`."""
+
+    status: str
+    pages: int = 0
+    chunks: int = 0
+
+
+class WikiStatusResponse(BaseModel):
+    """Snapshot of the current wiki compiler lifecycle state."""
+
+    state: str
+    pages: int
+    chunks: int
+    last_compiled_at: str | None = None
+    error: str | None = None
+
+
+class WatcherStatusResponse(BaseModel):
+    """Snapshot of the opt-in folder watcher state."""
+
+    state: str
+    folder_path: str | None = None
+    last_event_path: str | None = None
+    error: str | None = None

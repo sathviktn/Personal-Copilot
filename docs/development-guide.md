@@ -1,9 +1,9 @@
 # Development Guide
-> Last Updated: 2026-05-17
+> Last Updated: 2026-06-09
 > Status: Active
 
 ## Overview
-How to run the Personal Copilot backend test suite, lint, and dev server on a local M5 MacBook.
+How to run the Personal Copilot test suite, lint checks, dev server, and Phase 2 Docker stack on a local M5 MacBook.
 
 ## Environment Variables
 
@@ -23,14 +23,9 @@ Pydantic Settings is **case-insensitive** and uses `AliasChoices` for repo-frien
 ## Run commands
 
 ```bash
-# Terminal 1: local model daemon
+# Full local stack (Ollama still runs on the host)
 ollama serve
-
-# Terminal 2: backend checks, Postgres, FastAPI logs
-cd backend && make dev
-
-# Terminal 3: frontend checks and Vite logs
-cd frontend && make dev
+docker compose -f infra/docker/docker-compose.yml up --build
 
 # Tests (full suite — DB tests auto-skip if Postgres isn't up)
 cd backend && uv run pytest tests/ -v
@@ -47,16 +42,12 @@ cd backend && uv run uvicorn app.main:app --reload
 # Start Postgres + pgvector
 docker compose -f infra/docker/docker-compose.yml up postgres -d
 
+# Reset local DB after schema changes
+make reset-db
+
 # Start Ollama (if not running)
 ollama serve &
 ```
-
-`backend && make dev` expects Ollama to already be reachable at
-`http://127.0.0.1:11434`, starts Postgres through Docker Compose, runs backend
-lint/tests, and then launches FastAPI. `frontend && make dev` runs frontend
-install/lint/typecheck/build and then launches Vite. Keep them in separate
-terminals so backend and frontend logs do not overlap. From the repo root, use
-`make dev-be` and `make dev-fe` for the same split workflow.
 
 ## Related
 - [Architecture](architecture.md)

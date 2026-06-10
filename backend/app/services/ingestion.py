@@ -2,16 +2,15 @@
 
 The end-to-end flow is:
 
-    connector → chunk_documents → get_embeddings → IngestService.ingest_folder
+    connector → chunk_documents → get_embeddings → IngestService.ingest_source
                                                    → pgvector
 
-Re-indexing semantics: ``ingest_folder`` processes files independently.
-For each successful file it deletes that file's existing rows and inserts
-the freshly chunked rows in one transaction. The whole folder operation
-is idempotent for successful files, while corrupt files are skipped and
-reported instead of aborting the folder. The "compute the hash and skip
-unchanged files" optimisation is deliberately deferred to Phase 2; it
-needs a ``file_hash`` column on ``ChunkRecord`` that Phase 1 doesn't ship.
+Re-indexing semantics: ``ingest_folder`` deletes every existing row for
+each file it sees, then re-inserts the freshly chunked rows in a single
+transaction. The whole operation is idempotent — running it twice on an
+unchanged corpus yields the same row count and the same content. Phase 2
+also stamps ``file_hash`` and ``namespace`` so raw and wiki rows can live
+in the same table while future optimisations can skip unchanged files.
 
 Progress reporting: ``ingest_folder`` accepts an optional callback that
 fires after the connector scan and once per file as embeddings are
@@ -20,8 +19,7 @@ frontend's polling loop. The embedding pass is the slow one (one Ollama
 round-trip per file), so per-file granularity is what the user sees.
 """
 
-import asyncio
-import logging
+import hashlib
 from collections.abc import Callable, Iterable
 from datetime import datetime, timezone
 from pathlib import Path
@@ -31,75 +29,54 @@ from langchain_ollama import OllamaEmbeddings
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from sqlalchemy import delete
 
-from app.connectors.local_folder import LocalFolderConnector
+from app.connectors.base import connector_from_source
 from app.core.config import settings
 from app.core.database import AsyncSessionLocal
 from app.models.chunk import ChunkRecord
-
-logger = logging.getLogger(__name__)
+from app.models.schemas import LocalSourceConfig, SourceConfig
 
 # Progress callback signature: ``(file_path, files_done, files_total)``.
 # When ``file_path`` is the literal string "scanned", this is the
 # post-scan event and ``files_done`` is 0; otherwise it's a real path
 # and ``files_done`` is 1..files_total.
 ProgressCallback = Callable[[str, int, int], None]
-EMBEDDING_BATCH_SIZE = 32
-
-
-def _sanitize_chunk_text(text: str) -> str:
-    """Remove characters that PostgreSQL text columns cannot store.
-
-    PDF extraction can emit embedded NUL bytes from malformed streams or
-    copied binary separators. PostgreSQL rejects NUL in both ``TEXT`` and
-    ``VARCHAR`` with ``CharacterNotInRepertoireError``, so strip it before
-    the text reaches embedding or insertion.
-    """
-    return text.replace("\x00", "")
 
 
 def chunk_documents(
     documents: Iterable[Document],
     source_type: str = "local",
-    chunk_size: int | None = None,
-    chunk_overlap: int | None = None,
+    namespace: str = "raw",
 ) -> list[Document]:
     """Split documents into chunks and enrich each chunk's metadata.
 
-    Chunking parameters fall back to ``settings`` when not provided so
-    callers that don't care about tuning (e.g. tests) stay simple.
-    Per-request overrides let the frontend pass user-configured values
-    from the Settings page without restarting the server.
+    The splitter uses ``settings.chunk_size`` and
+    ``settings.chunk_overlap`` so chunking parameters are tunable from
+    the env without touching code. Chunks are grouped by source file
+    before numbering so ``chunk_index`` restarts at 0 for each file —
+    important when re-ingesting, since otherwise indices would drift
+    forever and never line up across runs.
 
     Args:
         documents: Iterable of LangChain ``Document`` objects, typically
             from a connector. Each must carry ``metadata["source"]``
             (the vault-relative path); the local-folder connector
             guarantees this.
-        source_type: One of ``"local"`` / ``"drive"`` / ``"slack"``.
-            Stamped onto every chunk for future per-source filtering.
-        chunk_size: Character budget per chunk. Overrides ``settings.chunk_size``
-            when provided; LangChain's splitter uses ``len`` by default.
-        chunk_overlap: Character overlap between adjacent chunks. Overrides
-            ``settings.chunk_overlap`` when provided.
+        source_type: Connector identifier such as ``"local"`` or
+            ``"google_drive"``. Stamped onto every chunk for future
+            per-source filtering.
 
     Returns:
         A flat list of chunk ``Document``s, each enriched with
         ``file_path``, ``page_number`` (1-indexed), ``chunk_index``
         (0-indexed per file), ``indexed_at`` (UTC), and ``source_type``.
     """
-    effective_size = chunk_size if chunk_size is not None else settings.chunk_size
-    effective_overlap = (
-        chunk_overlap if chunk_overlap is not None else settings.chunk_overlap
-    )
-    if effective_overlap >= effective_size:
-        raise ValueError("chunk_overlap must be smaller than chunk_size")
     splitter = RecursiveCharacterTextSplitter(
-        chunk_size=effective_size,
-        chunk_overlap=effective_overlap,
+        chunk_size=settings.chunk_size,
+        chunk_overlap=settings.chunk_overlap,
     )
     # Single timestamp for the whole ingest run — all chunks from this
-    # invocation share an ``indexed_at`` so the watchdog can later
-    # compare them as a group.
+    # invocation share an ``indexed_at`` so the watcher can later compare
+    # them as a group.
     indexed_at = datetime.now(timezone.utc)
 
     # Group by source file. The local-folder connector emits multiple
@@ -113,6 +90,7 @@ def chunk_documents(
     chunks: list[Document] = []
     for src, docs_for_file in by_file.items():
         idx = 0
+        file_hash = _hash_documents(docs_for_file)
         for doc in docs_for_file:
             # PyPDFLoader sets ``metadata["page"]`` as 0-indexed; convert
             # to 1-indexed for citation. Non-PDF loaders don't set it,
@@ -120,7 +98,6 @@ def chunk_documents(
             page = doc.metadata.get("page")
             page_number = page + 1 if isinstance(page, int) else 1
             for chunk in splitter.split_documents([doc]):
-                chunk.page_content = _sanitize_chunk_text(chunk.page_content)
                 # Stamp the metadata that downstream code (ORM mapping,
                 # citations) keys off. All five fields are required by
                 # ``ChunkRecord``; missing any of them would raise on
@@ -130,9 +107,20 @@ def chunk_documents(
                 chunk.metadata["chunk_index"] = idx
                 chunk.metadata["indexed_at"] = indexed_at
                 chunk.metadata["source_type"] = source_type
+                chunk.metadata["namespace"] = namespace
+                chunk.metadata["file_hash"] = file_hash
                 chunks.append(chunk)
                 idx += 1
     return chunks
+
+
+def _hash_documents(documents: Iterable[Document]) -> str:
+    """Return a stable SHA-256 hash for one logical source file/page set."""
+    digest = hashlib.sha256()
+    for doc in documents:
+        digest.update(doc.page_content.encode("utf-8"))
+        digest.update(b"\0")
+    return digest.hexdigest()
 
 
 def get_embeddings() -> OllamaEmbeddings:
@@ -149,135 +137,83 @@ def get_embeddings() -> OllamaEmbeddings:
     )
 
 
-async def _embed_chunks_batched(
-    chunks: list[Document],
-    embeddings: OllamaEmbeddings,
-    batch_size: int = EMBEDDING_BATCH_SIZE,
-) -> list[list[float]]:
-    """Embed chunks in bounded batches so large PDFs do not overwhelm Ollama."""
-    vectors: list[list[float]] = []
-    for index in range(0, len(chunks), batch_size):
-        batch = chunks[index : index + batch_size]
-        batch_vectors = await embeddings.aembed_documents(
-            [chunk.page_content for chunk in batch]
-        )
-        vectors.extend(batch_vectors)
-    return vectors
-
-
 class IngestService:
     """End-to-end folder ingestion: connector → chunk → embed → pgvector."""
-
-    async def _ingest_file(
-        self,
-        file_path: Path,
-        connector: LocalFolderConnector,
-        embeddings: OllamaEmbeddings,
-        source_type: str,
-        chunk_size: int | None = None,
-        chunk_overlap: int | None = None,
-    ) -> dict:
-        """Load, chunk, embed, and store one file.
-
-        Keeping each file isolated lets the UI show a useful artifact
-        list: one bad PDF should produce a red row for that file, not
-        fail the whole folder and hide which file caused the problem.
-        """
-        relative_path = file_path.relative_to(connector.root_path).as_posix()
-        try:
-            documents = await asyncio.to_thread(connector.load_file, file_path)
-            chunks = chunk_documents(
-                documents,
-                source_type=source_type,
-                chunk_size=chunk_size,
-                chunk_overlap=chunk_overlap,
-            )
-            if not chunks:
-                async with AsyncSessionLocal() as session:
-                    async with session.begin():
-                        await session.execute(
-                            delete(ChunkRecord).where(
-                                ChunkRecord.file_path == relative_path
-                            )
-                        )
-                return {
-                    "file_path": relative_path,
-                    "status": "ingested",
-                    "chunks": 0,
-                    "error": None,
-                }
-            vectors = await _embed_chunks_batched(chunks, embeddings)
-            async with AsyncSessionLocal() as session:
-                async with session.begin():
-                    await session.execute(
-                        delete(ChunkRecord).where(
-                            ChunkRecord.file_path == relative_path
-                        )
-                    )
-                    session.add_all(
-                        ChunkRecord(
-                            file_path=chunk.metadata["file_path"],
-                            page_number=chunk.metadata["page_number"],
-                            chunk_index=chunk.metadata["chunk_index"],
-                            source_type=chunk.metadata["source_type"],
-                            indexed_at=chunk.metadata["indexed_at"],
-                            content=chunk.page_content,
-                            embedding=vector,
-                        )
-                        for chunk, vector in zip(chunks, vectors, strict=True)
-                    )
-            logger.info(
-                "ingested file %s with %s chunks", relative_path, len(chunks)
-            )
-            return {
-                "file_path": relative_path,
-                "status": "ingested",
-                "chunks": len(chunks),
-                "error": None,
-            }
-        except Exception as exc:
-            logger.exception("failed to ingest file %s", relative_path)
-            return {
-                "file_path": relative_path,
-                "status": "failed",
-                "chunks": 0,
-                "error": str(exc),
-            }
 
     async def ingest_folder(
         self,
         folder_path: Path | str,
         source_type: str = "local",
         progress: ProgressCallback | None = None,
-        chunk_size: int | None = None,
-        chunk_overlap: int | None = None,
     ) -> dict:
         """Re-ingest every supported file under ``folder_path``.
 
-        Each file is loaded, chunked, embedded, and written independently.
-        A bad PDF or loader failure returns a failed file artifact and the
-        next file continues. Within a successful file, its old rows are
-        deleted and fresh rows are inserted in one transaction.
+        The operation is one transaction at the database level — either
+        every touched file's rows are atomically replaced, or none are.
+        Partial progress (some files reindexed, some still stale) is
+        impossible by construction.
 
         Args:
             folder_path: Absolute or relative path to the vault root.
-            source_type: ``"local"`` for now.
+            source_type: Connector identifier stamped onto chunk
+                metadata. Defaults to ``"local"``.
             progress: Optional callback called once with
                 ``(file_path="scanned", 0, total_files)`` after the
                 connector scan, then once per file as that file's
                 embeddings complete.
-            chunk_size: Per-request override for character budget per chunk.
-                Falls back to ``settings.chunk_size`` when ``None``.
-            chunk_overlap: Per-request override for chunk overlap.
-                Falls back to ``settings.chunk_overlap`` when ``None``.
 
         Returns:
-            ``{"status": "ok"|"partial", "documents": <successful files>,
-            "chunks": <total rows written>, "files": [...]}``.
+            ``{"status": "ok", "documents": <distinct files>,
+            "chunks": <total rows written>}``.
         """
-        connector = LocalFolderConnector(root_path=Path(folder_path))
-        files = await asyncio.to_thread(list, connector.iter_supported_files())
-        total_files = len(files)
+        source = LocalSourceConfig(folder_path=str(folder_path))
+        return await self.ingest_source(
+            source,
+            source_type=source_type,
+            progress=progress,
+        )
+
+    async def ingest_source(
+        self,
+        source: SourceConfig,
+        source_type: str | None = None,
+        namespace: str = "raw",
+        progress: ProgressCallback | None = None,
+    ) -> dict:
+        """Re-ingest every supported document from a typed source config."""
+        connector = connector_from_source(source)
+        effective_source_type = source_type or source.type
+        # Materialise the document stream — we need a count for progress
+        # reporting and we'll iterate it more than once below.
+        documents = list(connector.list_documents())
+        chunks = chunk_documents(
+            documents,
+            source_type=effective_source_type,
+            namespace=namespace,
+        )
+        return await self.ingest_documents(
+            chunks,
+            namespace=namespace,
+            progress=progress,
+        )
+
+    async def ingest_documents(
+        self,
+        chunks: list[Document],
+        namespace: str = "raw",
+        progress: ProgressCallback | None = None,
+    ) -> dict:
+        """Embed and persist already-chunked documents in one namespace."""
+
+        # Group chunks back by source file so we can embed per-file and
+        # emit per-file progress. ``chunk_documents`` already groups
+        # internally for ``chunk_index`` numbering, but it returns a flat
+        # list; we re-group here.
+        by_file: dict[str, list[Document]] = {}
+        for chunk in chunks:
+            by_file.setdefault(chunk.metadata["file_path"], []).append(chunk)
+
+        total_files = len(by_file)
         # Post-scan event: tells the caller "we found N files" so the
         # progress bar can jump from 0 to 5% immediately.
         if progress is not None:
@@ -285,42 +221,63 @@ class IngestService:
 
         # Empty workspace — nothing to do. Bail before the embedding
         # round-trip so we don't waste an Ollama call on zero inputs.
-        if not files:
-            return {"status": "ok", "documents": 0, "chunks": 0, "files": []}
+        if not chunks:
+            return {"status": "ok", "documents": 0, "chunks": 0}
 
         embeddings = get_embeddings()
-        semaphore = asyncio.Semaphore(settings.ingest_concurrency)
-        counter_lock = asyncio.Lock()
-        completed_count = 0
+        # Service-level tests and scripts can call ingestion outside the
+        # FastAPI lifespan, so bootstrap/upgrade the local schema here too.
+        from app.core.database import init_db
 
-        async def ingest_with_limit(file_path: Path) -> dict:
-            """Ingest one file while respecting the folder-level concurrency cap."""
-            nonlocal completed_count
-            async with semaphore:
-                result = await self._ingest_file(
-                    file_path=file_path,
-                    connector=connector,
-                    embeddings=embeddings,
-                    source_type=source_type,
-                    chunk_size=chunk_size,
-                    chunk_overlap=chunk_overlap,
-                )
-            async with counter_lock:
-                completed_count += 1
-                done_idx = completed_count
+        await init_db()
+
+        # Embed per file rather than one giant batch. Slightly more
+        # network round-trips, dramatically better progress reporting
+        # (one event per file = the user sees the percentage climb).
+        # At local single-user traffic this is the correct trade.
+        embedded: list[tuple[Document, list[float]]] = []
+        for done_idx, (file_path, file_chunks) in enumerate(by_file.items(), 1):
+            vectors = embeddings.embed_documents(
+                [c.page_content for c in file_chunks]
+            )
+            embedded.extend(zip(file_chunks, vectors))
             if progress is not None:
-                progress(result["file_path"], done_idx, total_files)
-            return result
+                progress(file_path, done_idx, total_files)
 
-        file_results = await asyncio.gather(
-            *(ingest_with_limit(file_path) for file_path in files)
-        )
+        file_paths = set(by_file.keys())
 
-        ingested = [item for item in file_results if item["status"] == "ingested"]
-        status = "ok" if len(ingested) == len(file_results) else "partial"
+        # Single transaction: delete all rows for every touched file,
+        # then insert the fresh ones. The IN-list is sized at most by
+        # ``total_files`` (not by chunk count), and ``file_path`` is
+        # btree-indexed, so the delete is cheap.
+        async with AsyncSessionLocal() as session:
+            async with session.begin():
+                await session.execute(
+                    delete(ChunkRecord).where(
+                        ChunkRecord.namespace == namespace,
+                        ChunkRecord.file_path.in_(file_paths),
+                    )
+                )
+                # ``add_all`` is a generator over (chunk, vector) pairs.
+                # SQLAlchemy batches the INSERTs internally — no need to
+                # chunk this ourselves at local project scale.
+                session.add_all(
+                    ChunkRecord(
+                        file_path=chunk.metadata["file_path"],
+                        page_number=chunk.metadata["page_number"],
+                        chunk_index=chunk.metadata["chunk_index"],
+                        source_type=chunk.metadata["source_type"],
+                        namespace=chunk.metadata["namespace"],
+                        file_hash=chunk.metadata["file_hash"],
+                        indexed_at=chunk.metadata["indexed_at"],
+                        content=chunk.page_content,
+                        embedding=vector,
+                    )
+                    for chunk, vector in embedded
+                )
+
         return {
-            "status": status,
-            "documents": len(ingested),
-            "chunks": sum(item["chunks"] for item in ingested),
-            "files": file_results,
+            "status": "ok",
+            "documents": len(file_paths),
+            "chunks": len(chunks),
         }

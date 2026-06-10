@@ -6,10 +6,10 @@ LangChain ``Document`` objects. The ingestion service is connector-
 agnostic — it sees a stream of ``Document`` instances and doesn't care
 where they came from.
 
-Phase 1 ships only :class:`LocalFolderConnector`. Phase 2 adds a Google
-Drive variant and at that point an abstract base class
-(``connectors/base.py``) starts to earn its keep; until then, duck-typing
-on ``list_documents`` is enough.
+Phase 2 keeps :class:`LocalFolderConnector` as the only active
+connector. ``connectors/base.py`` defines the connector boundary and a
+typed Google Drive stub, but real Drive ingestion stays disabled until
+OAuth and token persistence are implemented.
 """
 
 import os
