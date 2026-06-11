@@ -39,7 +39,7 @@ class RetrievalService:
         # reuse its HTTP connection pool across queries.
         self._embeddings = get_embeddings()
 
-    async def retrieve(self, question: str, top_k: int = 5) -> list[Document]:
+    async def retrieve(self, question: str, top_k: int = 10) -> list[Document]:
         """Embed ``question`` and return the ``top_k`` most-similar chunks.
 
         Args:

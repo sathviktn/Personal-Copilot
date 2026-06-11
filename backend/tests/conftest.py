@@ -6,8 +6,43 @@ fixture, not at conftest-import time. This prevents a transient probe
 failure during pytest startup from permanently skipping the suite.
 """
 
+import asyncio
+import os
+from urllib.parse import urlparse
+
 import httpx
 import pytest
+from sqlalchemy import delete
+
+TEST_DATABASE_URL = "postgresql://copilot:copilot@localhost:5432/copilot_test"
+
+# Tests must not read/write the dev corpus. Set this before any app module
+# imports `settings`, because Pydantic gives environment variables precedence
+# over the repo-root `.env` file.
+os.environ["DATABASE_URL"] = TEST_DATABASE_URL
+
+
+def _ensure_test_database() -> None:
+    """Create the dedicated test database if the local Postgres is reachable."""
+    import psycopg2
+    from psycopg2 import sql
+
+    parsed = urlparse(TEST_DATABASE_URL)
+    test_db = parsed.path.lstrip("/")
+    maintenance_dsn = TEST_DATABASE_URL.replace(f"/{test_db}", "/postgres", 1)
+
+    conn = psycopg2.connect(maintenance_dsn, connect_timeout=2)
+    conn.autocommit = True
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SELECT 1 FROM pg_database WHERE datname = %s", (test_db,))
+            if cur.fetchone() is None:
+                create_db = sql.SQL("CREATE DATABASE {}").format(
+                    sql.Identifier(test_db)
+                )
+                cur.execute(create_db)
+    finally:
+        conn.close()
 
 
 @pytest.fixture(scope="session")
@@ -30,9 +65,20 @@ def require_db() -> None:
         pytest.skip(f"PostgreSQL not available: psycopg2 import failed ({exc})")
 
     try:
+        _ensure_test_database()
+    except Exception as exc:
+        pytest.skip(f"PostgreSQL not available: cannot create test DB ({exc})")
+
+    try:
         from app.core.config import settings
+        from app.core.database import init_db
     except ImportError as exc:
         pytest.skip(f"PostgreSQL not available: cannot import settings ({exc})")
+
+    try:
+        asyncio.run(init_db())
+    except Exception as exc:
+        pytest.skip(f"PostgreSQL not available: cannot initialise schema ({exc})")
 
     try:
         conn = psycopg2.connect(settings.postgres_dsn, connect_timeout=2)
@@ -46,3 +92,13 @@ def require_db() -> None:
         pytest.skip(f"PostgreSQL not available: {exc}")
     finally:
         conn.close()
+
+
+async def reset_chunks_table() -> None:
+    """Delete chunk rows in the dedicated test DB before seeding fixtures."""
+    from app.core.database import AsyncSessionLocal
+    from app.models.chunk import ChunkRecord
+
+    async with AsyncSessionLocal() as session:
+        async with session.begin():
+            await session.execute(delete(ChunkRecord))

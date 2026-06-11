@@ -17,6 +17,7 @@ dependencies = [
     "pydantic-settings>=2.0",
     "asyncpg>=0.31.0",
     "greenlet>=3.5.0",
+    "python-multipart>=0.0.32",
 ]
 
 [dependency-groups]

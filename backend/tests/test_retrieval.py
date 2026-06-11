@@ -13,10 +13,13 @@ import pytest_asyncio
 @pytest_asyncio.fixture
 async def seeded_retrieval():
     """Ingest a known document into a clean test DB and yield a retriever."""
+    from conftest import reset_chunks_table
+
     from app.services.ingestion import IngestService  # noqa: I001
     from app.services.retrieval import RetrievalService
 
     vault = Path(__file__).resolve().parents[2] / "workspace"
+    await reset_chunks_table()
     await IngestService().ingest_folder(folder_path=vault, source_type="local")
     return RetrievalService()
 

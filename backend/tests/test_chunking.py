@@ -80,3 +80,18 @@ def test_empty_doc_returns_no_chunks() -> None:
     chunks = chunk_documents([doc])
 
     assert chunks == []
+
+
+def test_nul_bytes_removed_before_database_insert() -> None:
+    """Postgres text columns reject NUL bytes emitted by some PDF extractors."""
+    from app.services.ingestion import chunk_documents
+
+    doc = Document(
+        page_content="safe prefix\x00unsafe separator\x00safe suffix",
+        metadata={"source": "nul-byte.pdf"},
+    )
+
+    chunks = chunk_documents([doc])
+
+    assert chunks
+    assert all("\x00" not in chunk.page_content for chunk in chunks)

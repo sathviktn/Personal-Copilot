@@ -1,111 +1,157 @@
 /**
- * Folder-ingestion form for the left sidebar.
+ * Browser-folder ingestion panel.
  *
- * Two input rows:
- *
- *   1. **Absolute path** — text input pre-filled from the
- *      `VITE_DEFAULT_FOLDER` env var (set in `.env`). The browser
- *      file-picker API cannot return absolute paths, so the user must
- *      type or confirm the full path here. The backend passes this
- *      string verbatim to `Path(folder_path)`, which resolves relative
- *      to wherever uvicorn is running.
- *
- *   2. **Source type** — chip selector. Only `local` is enabled in
- *      Phase 1; `drive` / `slack` are disabled with a "coming soon"
- *      tooltip so the affordance exists in the UI before the backend
- *      ships them.
- *
- * After submit, the panel polls `GET /ingest/status` every 1 s and
- * renders a progress bar. The bar's fill colour conveys state at a
- * glance: green-pulse while running, solid green at done, red on
- * error. A safety timeout stops polling after 10 minutes so a hung
- * backend doesn't poll forever.
+ * Phase 1 now treats the browser picker as the primary local ingest
+ * path: the user clicks one button, chooses a folder, and the frontend
+ * uploads the selected files with their folder-relative paths. The
+ * backend reconstructs those paths in a temporary directory and returns
+ * per-file artifact rows so users can see exactly what indexed and what
+ * failed.
  */
-import { useEffect, useRef, useState } from "react";
-import { CheckCircle2, Loader2, XCircle } from "lucide-react";
+import {
+  forwardRef,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useRef,
+  useState,
+} from "react";
+import {
+  CheckCircle2,
+  FolderOpen,
+  Loader2,
+  UploadCloud,
+  XCircle,
+} from "lucide-react";
 import { api, ApiError } from "../api/client";
-import type { IngestRequest, IngestStatus } from "../api/client";
+import type { IngestFileResult, IngestStatus } from "../api/client";
 
 /** Props for {@link IngestPanel}. */
 interface IngestPanelProps {
   /**
-   * Fired once when ingestion finishes successfully. The parent uses
-   * this to refresh any state that should react to a completed index.
+   * Fired once when ingestion finishes. The active conversation stores
+   * the returned artifacts in its right-hand artifact panel.
    */
-  onIngestComplete?: () => void;
+  onIngestComplete?: (status: IngestStatus) => void;
+  /** Show the built-in folder button. Composer uses the ref instead. */
+  showButton?: boolean;
+  /** Token budget per chunk. Falls back to server default when undefined. */
+  chunkSize?: number;
+  /** Token overlap between adjacent chunks. Falls back to server default when undefined. */
+  chunkOverlap?: number;
 }
 
-/**
- * Narrow `source_type` to its non-undefined union (`"local" |
- * "drive" | "slack"`). The API client marks it optional; the UI
- * always sets it explicitly.
- */
-type SourceType = NonNullable<IngestRequest["source_type"]>;
+/** Imperative handle used by the chat composer ingest button. */
+export interface IngestPanelHandle {
+  /** Open the native browser folder picker for the active chat. */
+  openPicker: () => void;
+}
 
-/**
- * Selectable source types. `enabled: false` rows are rendered as
- * disabled chips with a tooltip so the user can see what's coming.
- */
-const SOURCE_TYPES: { value: SourceType; label: string; enabled: boolean }[] = [
-  { value: "local", label: "Local folder", enabled: true },
-  { value: "drive", label: "Google Drive", enabled: false },
-  { value: "slack", label: "Slack", enabled: false },
-];
+/** File input with Chromium's folder-picking extension. */
+type DirectoryInput = HTMLInputElement & {
+  webkitdirectory: boolean;
+  directory: boolean;
+};
 
 /** How often to poll `GET /ingest/status` while a job is running. */
 const POLL_INTERVAL_MS = 1000;
 /** Safety cap so a hung backend doesn't poll forever. */
 const POLL_TIMEOUT_MS = 10 * 60 * 1000;
 
-/** Truncate `s` to at most `n` characters, appending `…` if cut. */
-function truncate(s: string, n: number): string {
-  return s.length > n ? s.slice(0, n - 1) + "…" : s;
+/** Return the display name for a browser-picked folder selection. */
+function folderLabel(files: File[]): string {
+  const first = files[0] as File & { webkitRelativePath?: string };
+  const relative = first.webkitRelativePath;
+  if (!relative) return "Selected folder";
+  return relative.split("/")[0] || "Selected folder";
+}
+
+/** Split file artifacts into successful and failed groups. */
+function grouped(files: IngestFileResult[]) {
+  return {
+    ingested: files.filter((file) => file.status === "ingested"),
+    failed: files.filter((file) => file.status === "failed"),
+  };
+}
+
+/** Render a compact scrollable file-result list. */
+function FileResultList({
+  title,
+  files,
+  tone,
+}: {
+  title: string;
+  files: IngestFileResult[];
+  tone: "success" | "danger";
+}) {
+  const Icon = tone === "success" ? CheckCircle2 : XCircle;
+  const iconClass = tone === "success" ? "text-emerald-600" : "text-red-600";
+
+  return (
+    <section className="min-h-0">
+      <div className="mb-2 flex items-center justify-between">
+        <h3 className="text-xs font-semibold text-neutral-700">{title}</h3>
+        <span className="rounded-full bg-neutral-100 px-2 py-0.5 text-[11px] text-neutral-500">
+          {files.length}
+        </span>
+      </div>
+      <div className="max-h-36 space-y-1 overflow-y-auto rounded-md border border-neutral-200 bg-neutral-50 p-2">
+        {files.length === 0 ? (
+          <p className="text-xs text-neutral-400">No files</p>
+        ) : (
+          files.map((file) => (
+            <div
+              key={`${file.status}-${file.file_path}`}
+              className="flex items-start gap-2 rounded bg-white px-2 py-1.5 text-xs"
+            >
+              <Icon size={14} className={`mt-0.5 shrink-0 ${iconClass}`} />
+              <div className="min-w-0 flex-1">
+                <div className="truncate font-medium text-neutral-800">
+                  {file.file_path}
+                </div>
+                {file.error ? (
+                  <div className="truncate text-[11px] text-red-600">
+                    {file.error}
+                  </div>
+                ) : (
+                  <div className="text-[11px] text-neutral-400">
+                    {file.chunks} chunks
+                  </div>
+                )}
+              </div>
+            </div>
+          ))
+        )}
+      </div>
+    </section>
+  );
 }
 
 /**
- * Render the ingest panel.
+ * Render the active-chat ingest control.
  *
- * Owns its own folder/path/source/status state — the only state that
- * crosses the parent boundary is the `onIngestComplete` callback,
- * which lets the parent refresh data after a successful ingest.
+ * The visible button always triggers the native folder picker. The hidden
+ * input is reset after every selection so picking the same folder twice
+ * still fires `onChange`.
  */
-export function IngestPanel({ onIngestComplete }: IngestPanelProps) {
-  // The absolute path the user wants to ingest. Pre-filled from the
-  // VITE_DEFAULT_FOLDER env var so the app works out-of-the-box with
-  // the standard workspace layout; freely editable before each submit.
-  const [folderPath, setFolderPath] = useState<string>(
-    import.meta.env.VITE_DEFAULT_FOLDER ?? "",
-  );
-  // Selected source connector.
-  const [sourceType, setSourceType] = useState<SourceType>("local");
-  // Error from the *initial* POST /ingest call (separate from the
-  // polled-status error which lives in `status.error`).
+export const IngestPanel = forwardRef<IngestPanelHandle, IngestPanelProps>(
+  function IngestPanel({ onIngestComplete, showButton = true, chunkSize, chunkOverlap }, ref) {
+  const inputRef = useRef<DirectoryInput | null>(null);
+  const pollRef = useRef<number | null>(null);
+  const pollStartRef = useRef<number>(0);
+  const completeFiredRef = useRef(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
-  // Mirror of GET /ingest/status. Initialised to the idle shape so the
-  // progress-bar block can branch on `state !== "idle"` cleanly.
   const [status, setStatus] = useState<IngestStatus>({
     state: "idle",
     progress: 0,
+    folder_label: null,
     documents: 0,
     documents_done: 0,
     chunks: 0,
+    files: [],
     error: null,
   });
 
-  // setInterval handle so we can clear it from anywhere. `null` when
-  // no poll is currently scheduled.
-  const pollRef = useRef<number | null>(null);
-  // Wall-clock timestamp when the current poll loop started. Used to
-  // enforce POLL_TIMEOUT_MS.
-  const pollStartRef = useRef<number>(0);
-  // Guard so `onIngestComplete` fires at most once per ingest, even
-  // if the poll reads `state === "done"` more than once before the
-  // interval clears.
-  const completeFiredRef = useRef(false);
-
-  // Unmount cleanup: kill any in-flight poll so we don't setState on
-  // an unmounted component (and don't keep polling after the user
-  // navigates away).
   useEffect(() => {
     return () => {
       if (pollRef.current !== null) {
@@ -114,7 +160,6 @@ export function IngestPanel({ onIngestComplete }: IngestPanelProps) {
     };
   }, []);
 
-  /** Clear the active poll interval, if any. Safe to call repeatedly. */
   function stopPolling() {
     if (pollRef.current !== null) {
       window.clearInterval(pollRef.current);
@@ -122,19 +167,18 @@ export function IngestPanel({ onIngestComplete }: IngestPanelProps) {
     }
   }
 
-  /**
-   * Start a 1-Hz poll of `/ingest/status`. Stops itself when the
-   * server reports `done`/`error`, or after `POLL_TIMEOUT_MS`.
-   */
+  const openPicker = useCallback(() => {
+    if (status.state === "running") return;
+    inputRef.current?.click();
+  }, [status.state]);
+
+  useImperativeHandle(ref, () => ({ openPicker }), [openPicker]);
+
   function startPolling() {
-    // Clear any previous loop first; double-polling would race on
-    // setState and waste backend calls.
     stopPolling();
     pollStartRef.current = Date.now();
     completeFiredRef.current = false;
     pollRef.current = window.setInterval(async () => {
-      // Safety cap — surface a synthetic error rather than letting
-      // the interval run unbounded.
       if (Date.now() - pollStartRef.current > POLL_TIMEOUT_MS) {
         stopPolling();
         setStatus((s) => ({
@@ -145,52 +189,43 @@ export function IngestPanel({ onIngestComplete }: IngestPanelProps) {
         return;
       }
       try {
-        const s = await api.ingestStatus();
-        setStatus(s);
-        if (s.state === "done" || s.state === "error") {
+        const next = await api.ingestStatus();
+        setStatus(next);
+        if (next.state === "done" || next.state === "error") {
           stopPolling();
-          // Fire the completion callback exactly once on success.
-          if (s.state === "done" && !completeFiredRef.current) {
+          if (!completeFiredRef.current) {
             completeFiredRef.current = true;
-            onIngestComplete?.();
+            onIngestComplete?.(next);
           }
         }
       } catch {
-        // Backend hiccups (transient 502 from a reverse proxy, etc.)
-        // are normal during a long ingest. Swallow the error and try
-        // again on the next tick rather than tearing the loop down.
+        // Polling is intentionally tolerant while the backend reloads.
       }
     }, POLL_INTERVAL_MS);
   }
 
-  /**
-   * Submit handler. Validates input, POSTs to /ingest, then hands off
-   * to the polling loop. Per-submit errors (the POST itself failing)
-   * are surfaced separately from per-poll errors (which come from
-   * the backend's reported state).
-   */
-  async function handleSubmit(e: React.FormEvent) {
-    e.preventDefault();
-    const trimmed = folderPath.trim();
-    // Block double-submits while the previous job is still running.
-    if (!trimmed || status.state === "running") return;
+  async function handleFilesSelected(e: React.ChangeEvent<HTMLInputElement>) {
+    const files = Array.from(e.target.files ?? []);
+    e.target.value = "";
+    if (files.length === 0 || status.state === "running") return;
+
+    const label = folderLabel(files);
     setSubmitError(null);
-    // Optimistically flip to running so the progress bar appears
-    // immediately, before the network round-trip resolves.
     setStatus({
       state: "running",
       progress: 0,
-      documents: 0,
+      folder_label: label,
+      documents: files.length,
       documents_done: 0,
       chunks: 0,
+      files: [],
       error: null,
     });
+
     try {
-      await api.ingest({ folder_path: trimmed, source_type: sourceType });
+      await api.ingestUpload(files, label, chunkSize, chunkOverlap);
       startPolling();
     } catch (err) {
-      // POST itself failed (network, 4xx). Walk back to idle so the
-      // user can retry without a stuck progress bar.
       const message =
         err instanceof ApiError
           ? err.message
@@ -198,142 +233,78 @@ export function IngestPanel({ onIngestComplete }: IngestPanelProps) {
             ? err.message
             : "Ingestion failed";
       setSubmitError(message);
-      setStatus((s) => ({ ...s, state: "idle" }));
+      setStatus((s) => ({ ...s, state: "error", error: message }));
     }
   }
 
   const running = status.state === "running";
-  // Submit is allowed when the path is non-empty AND no job is
-  // currently running.
-  const canSubmit = folderPath.trim().length > 0 && !running;
-
-  // Map status state → progress-bar fill colour. `animate-pulse` on
-  // the running state gives the bar a subtle shimmer so the user
-  // sees activity even between progress updates.
+  const { ingested, failed } = grouped(status.files);
   const fillColour =
     status.state === "error"
       ? "bg-red-500"
       : status.state === "done"
-        ? "bg-green-500"
+        ? "bg-emerald-500"
         : status.state === "running"
-          ? "bg-green-500 animate-pulse"
+          ? "bg-emerald-500"
           : "bg-transparent";
 
   return (
-    <form
-      onSubmit={handleSubmit}
-      className="space-y-3 rounded-lg border border-neutral-200 bg-white p-4 shadow-sm"
-    >
-      <div>
-        <label
-          htmlFor="folder-path"
-          className="mb-1 block text-xs font-medium text-neutral-600"
-        >
-          Folder path
-        </label>
-        <input
-          id="folder-path"
-          type="text"
-          value={folderPath}
-          onChange={(e) => setFolderPath(e.target.value)}
-          placeholder="/absolute/path/to/workspace"
+    <div className="space-y-3">
+      <input
+        ref={inputRef}
+        type="file"
+        multiple
+        className="hidden"
+        // React does not type Chromium's directory picker attributes.
+        referrerPolicy="no-referrer"
+        onChange={handleFilesSelected}
+        {...{ webkitdirectory: "", directory: "" }}
+      />
+
+      {showButton && (
+        <button
+          type="button"
+          onClick={openPicker}
           disabled={running}
-          className="w-full rounded-md border border-neutral-300 px-3 py-2 font-mono text-xs focus:border-neutral-500 focus:outline-none disabled:bg-neutral-50"
-        />
-        {/* Remind the user to use an absolute path — relative paths
-            resolve against the backend's CWD, which is rarely what
-            the user intends. Set VITE_DEFAULT_FOLDER in .env to avoid
-            typing this on every restart. */}
-        <p className="mt-1 text-[11px] text-neutral-400">
-          Must be an absolute path on the machine running the backend.
-          Set <span className="font-mono">VITE_DEFAULT_FOLDER</span> in{" "}
-          <span className="font-mono">.env</span> to pre-fill.
-        </p>
-      </div>
-
-      <div>
-        <label className="mb-1 block text-xs font-medium text-neutral-600">
-          Source type
-        </label>
-        <div className="flex flex-wrap gap-2">
-          {SOURCE_TYPES.map((opt) => {
-            const active = sourceType === opt.value;
-            return (
-              <button
-                key={opt.value}
-                type="button"
-                // `title` doubles as the disabled-chip tooltip — hover
-                // surfaces "Coming soon" on the drive/slack options.
-                title={opt.enabled ? undefined : "Coming soon"}
-                disabled={!opt.enabled || running}
-                onClick={() => setSourceType(opt.value)}
-                className={
-                  active
-                    ? "rounded-md border border-neutral-900 bg-neutral-900 px-3 py-1.5 text-xs text-white"
-                    : "rounded-md border border-neutral-300 bg-white px-3 py-1.5 text-xs text-neutral-700 hover:border-neutral-400 disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:border-neutral-300"
-                }
-              >
-                {opt.label}
-                {!opt.enabled && (
-                  <span className="ml-1 text-[10px] text-neutral-400">
-                    (soon)
-                  </span>
-                )}
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      <button
-        type="submit"
-        disabled={!canSubmit}
-        className="inline-flex items-center gap-2 rounded-md bg-neutral-900 px-4 py-2 text-sm text-white hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-50"
-      >
-        {running && <Loader2 size={14} className="animate-spin" />}
-        {running ? "Ingesting…" : "Ingest"}
-      </button>
-
-      {submitError && (
-        <p className="text-xs text-red-700">{submitError}</p>
+          className="flex w-full items-center justify-center gap-2 rounded-md bg-neutral-900 px-3 py-2 text-sm font-medium text-white hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          {running ? (
+            <Loader2 size={16} className="animate-spin" />
+          ) : (
+            <FolderOpen size={16} />
+          )}
+          {running ? "Ingesting folder" : "Choose Folder"}
+        </button>
       )}
 
-      {/* Progress block. Hidden while idle so the panel stays compact
-          until the user actually kicks off a job. */}
+      {submitError && <p className="text-xs text-red-700">{submitError}</p>}
+
       {status.state !== "idle" && (
-        <div className="space-y-1.5">
-          {/* Track + fill. Width is clamped to [0, 100] defensively in
-              case the backend ever reports an out-of-range progress. */}
+        <div className="space-y-3 rounded-lg border border-neutral-200 bg-white p-3">
+          <div className="flex items-center gap-2 text-xs text-neutral-600">
+            <UploadCloud size={14} />
+            <span className="min-w-0 truncate">
+              {status.folder_label ?? "Selected folder"}
+            </span>
+          </div>
+
           <div className="h-2 w-full overflow-hidden rounded-full bg-neutral-200">
             <div
               className={`h-full rounded-full transition-all duration-300 ${fillColour}`}
               style={{ width: `${Math.min(100, Math.max(0, status.progress))}%` }}
             />
           </div>
-          {status.state === "running" && (
-            <div className="flex items-center gap-1.5 text-xs text-green-700">
-              <Loader2 size={12} className="animate-spin" />
-              <span>
-                {status.documents_done}/{status.documents || "?"} files
-              </span>
-            </div>
-          )}
-          {status.state === "done" && (
-            <div className="flex items-center gap-1.5 text-xs text-green-700">
-              <CheckCircle2 size={12} />
-              <span>
-                {status.documents} files · {status.chunks} chunks
-              </span>
-            </div>
-          )}
-          {status.state === "error" && (
-            <div className="flex items-center gap-1.5 text-xs text-red-700">
-              <XCircle size={12} />
-              <span>{truncate(status.error ?? "Ingestion failed", 60)}</span>
-            </div>
-          )}
+
+          <div className="text-xs text-neutral-500">
+            {running
+              ? `${status.documents_done}/${status.documents || "?"} files scanned`
+              : `${status.documents} files · ${status.chunks} chunks`}
+          </div>
+
+          <FileResultList title="Ingested" files={ingested} tone="success" />
+          <FileResultList title="Failed" files={failed} tone="danger" />
         </div>
       )}
-    </form>
+    </div>
   );
-}
+});

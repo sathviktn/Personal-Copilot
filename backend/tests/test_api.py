@@ -14,6 +14,13 @@ import pytest_asyncio
 from fastapi.testclient import TestClient
 
 
+class FakeEmbeddings:
+    """Deterministic embedding stub for API tests that exercise ingestion."""
+
+    def embed_documents(self, texts: list[str]) -> list[list[float]]:
+        return [[0.01] * 768 for _ in texts]
+
+
 @pytest.fixture
 def client() -> TestClient:
     from app.main import app
@@ -23,9 +30,12 @@ def client() -> TestClient:
 
 @pytest_asyncio.fixture(scope="session")
 async def seeded_db(require_db):
+    from conftest import reset_chunks_table
+
     from app.services.ingestion import IngestService
 
     vault = Path(__file__).resolve().parents[2] / "workspace"
+    await reset_chunks_table()
     await IngestService().ingest_folder(folder_path=str(vault), source_type="local")
 
 
@@ -46,6 +56,36 @@ def test_ingest_endpoint_accepts_folder(require_db, client: TestClient) -> None:
     assert resp.json().get("status") == "started"
 
 
+def test_ingest_upload_accepts_folder_files(
+    require_db, client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """POST /ingest/upload accepts browser-picked folder files."""
+    import app.services.ingestion as ingestion_module
+
+    monkeypatch.setattr(ingestion_module, "get_embeddings", lambda: FakeEmbeddings())
+    files = [
+        (
+            "files",
+            (
+                "notes.md",
+                b"# Upload Notes\n\nSat works on local RAG.",
+                "text/markdown",
+            ),
+        )
+    ]
+    data = {"folder_label": "picked-folder", "relative_paths": "notes.md"}
+
+    resp = client.post("/ingest/upload", data=data, files=files)
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["status"] == "started"
+    status = client.get("/ingest/status").json()
+    assert status["folder_label"] == "picked-folder"
+    assert status["files"][0]["file_path"] == "notes.md"
+    assert status["files"][0]["status"] == "ingested"
+
+
 def test_query_endpoint_returns_answer(
     require_ollama, seeded_db, client: TestClient
 ) -> None:
@@ -58,6 +98,34 @@ def test_query_endpoint_returns_answer(
     body = resp.json()
     assert "answer" in body and isinstance(body["answer"], str)
     assert "sources" in body and isinstance(body["sources"], list)
+
+
+def test_query_greeting_returns_conversational_reply(client: TestClient) -> None:
+    """Small talk should be fast and not require document retrieval."""
+    resp = client.post("/query", json={"question": "hi there"})
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["answer"] == "Hi, how can I help you?"
+    assert body["sources"] == []
+
+
+def test_query_retrieval_text_includes_chat_and_artifact_context() -> None:
+    """Vague follow-ups get file/chat context before embedding retrieval."""
+    from app.main import _build_retrieval_query
+    from app.models.schemas import QueryRequest
+
+    req = QueryRequest(
+        question="who is that person?",
+        conversation_context="User was looking at an OT FCA report.",
+        artifact_files=["Kian Shivanna's OT FCA report.pdf"],
+    )
+
+    retrieval_query = _build_retrieval_query(req)
+
+    assert "who is that person?" in retrieval_query
+    assert "OT FCA report" in retrieval_query
+    assert "Kian Shivanna's OT FCA report.pdf" in retrieval_query
 
 
 def test_query_grounded_answer(

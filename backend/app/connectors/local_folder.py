@@ -49,18 +49,36 @@ class LocalFolderConnector:
         ``source`` to reset ``chunk_index`` per file.
         """
         for file_path in self._iter_files():
-            loader = self._loader_for(file_path)
-            # Unsupported extension — skip silently rather than raise.
-            # New extensions land via _loader_for, not error handling.
-            if loader is None:
-                continue
-            relative = str(file_path.relative_to(self.root_path))
-            for doc in loader.load():
-                # Stamp the relative path so downstream code is filesystem-
-                # independent. Loaders default ``source`` to the absolute
-                # path; we overwrite it.
-                doc.metadata["source"] = relative
-                yield doc
+            yield from self.load_file(file_path)
+
+    def iter_supported_files(self) -> Iterable[Path]:
+        """Yield files that have a loader, preserving the connector walk order."""
+        for file_path in self._iter_files():
+            if self._loader_for(file_path) is not None:
+                yield file_path
+
+    def load_file(self, file_path: Path) -> list[Document]:
+        """Load one supported file and stamp vault-relative metadata.
+
+        Args:
+            file_path: Absolute or root-relative path to a supported file.
+
+        Returns:
+            Loaded LangChain documents, with ``metadata["source"]`` set to
+            the path relative to ``self.root_path``.
+        """
+        resolved = Path(file_path).resolve()
+        loader = self._loader_for(resolved)
+        if loader is None:
+            return []
+        relative = str(resolved.relative_to(self.root_path))
+        documents = loader.load()
+        for doc in documents:
+            # Stamp the relative path so downstream code is filesystem-
+            # independent. Loaders default ``source`` to the absolute
+            # path; we overwrite it.
+            doc.metadata["source"] = relative
+        return documents
 
     def _iter_files(self) -> Iterable[Path]:
         """Walk ``self.root_path`` and yield files, skipping dot-folders.

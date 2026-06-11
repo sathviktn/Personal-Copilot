@@ -27,7 +27,8 @@ Everything runs locally on a single machine. The vector store, embeddings, and L
 Phase 1 implements a complete local RAG pipeline:
 
 ```text
-Markdown/PDF files
+Browser folder picker or local folder path
+  -> Markdown/PDF files
   -> LocalFolderConnector
   -> LangChain document loaders
   -> RecursiveCharacterTextSplitter
@@ -38,19 +39,23 @@ Markdown/PDF files
   -> React chat UI with citations
 ```
 
-The backend is intentionally small: a single FastAPI app, one local-folder connector, one ingestion service, one retrieval service, and typed Pydantic request/response schemas. The frontend is a Vite/React TypeScript app with a chat surface, source cards, health polling, and an ingest panel with progress polling.
+The backend is intentionally small: a single FastAPI app, one local-folder connector, one ingestion service, one retrieval service, and typed Pydantic request/response schemas. The frontend is a Vite/React TypeScript app with a conversation rail, chat composer, per-chat artifacts panel, folder-picker ingest, health polling, and query depth controls.
 
 The grounding rule is enforced in code and prompt: if retrieved context is empty or does not contain the answer, the assistant must return `I don't have that information in your documents.`
 
 ## Phase 1 Scope
 
 Included:
-- Local Markdown and PDF ingestion
+- Local Markdown and PDF ingestion from host paths and browser folder uploads
+- Per-file ingest reporting, with successful and failed artifacts shown in the UI
 - Chunk metadata: file path, page number, chunk index, source type, timestamp
 - Local embeddings and local LLM calls through Ollama
 - pgvector similarity search
-- FastAPI `/health`, `/ingest`, `/ingest/status`, and `/query`
-- React chat UI with citation cards and ingest progress
+- FastAPI `/health`, `/ingest`, `/ingest/upload`, `/ingest/status`, and `/query`
+- React chat UI with conversation list, citation cards, artifacts panel, ingest progress, and settings for ingest chunk size/overlap
+- Query modes for fast, medium, and high-context answers
+- Greeting fast path for simple chat openers without paying the RAG/LLM cost
+- Split backend/frontend dev commands so logs and failures stay isolated
 - Pytest coverage for parser, chunking, metadata, embeddings, retrieval, and API behavior
 - GitHub Actions for backend and frontend checks
 
@@ -58,6 +63,7 @@ Deferred to Phase 2:
 - LLM Wiki pre-synthesis layer
 - Folder watcher / automatic re-indexing
 - Google Drive connector
+- Durable conversation persistence in PostgreSQL
 - Backend Dockerfile and single-command full-stack `docker compose up`
 
 ## Tech Stack
@@ -72,13 +78,13 @@ Deferred to Phase 2:
 | Frontend | React 19, TypeScript, Vite, Tailwind v4 |
 | Infra | Docker Compose (Phase 1) → K8s (Phase 3) → Terraform (Phase 4) |
 | CI/CD | GitHub Actions |
-| Tests | pytest (27 tests), ruff, mypy, ESLint, TypeScript build |
+| Tests | pytest, ruff, mypy, ESLint, TypeScript build |
 
 See [docs/architecture.md](docs/architecture.md) and the [ADRs](docs/adr/) for the why behind each choice.
 
 ## Quick Start (Phase 1)
 
-You need four terminals. (Phase 2 will collapse this into `docker compose up`.)
+Run backend and frontend in separate terminals so logs stay readable:
 
 ```bash
 # Terminal 1 — local LLM + embedding daemon
@@ -87,16 +93,43 @@ ollama serve
 ollama pull nomic-embed-text
 ollama pull qwen3:14b
 
-# Terminal 2 — Postgres + pgvector
+# Terminal 2 — backend checks, Postgres, FastAPI
+cd backend
+make dev
+
+# Terminal 3 — frontend checks, Vite
+cd frontend
+make dev
+```
+
+From the repo root, the equivalent commands are `make dev-be` and
+`make dev-fe`.
+
+`backend && make dev` runs:
+- `docker compose -f infra/docker/docker-compose.yml up postgres -d`
+- `cd backend && uv sync && uv run ruff check . && uv run pytest tests/ -v`
+- `cd backend && uv run uvicorn app.main:app --reload`
+
+`frontend && make dev` runs:
+- `cd frontend && npm install && npm run lint && npm run typecheck && npm run build`
+- `cd frontend && npm run dev`
+
+If you prefer the manual four-terminal flow:
+
+```bash
+# Terminal 1
+ollama serve
+
+# Terminal 2
 docker compose -f infra/docker/docker-compose.yml up postgres -d
 
-# Terminal 3 — backend API
+# Terminal 3
 cd backend
 uv sync
 uv run uvicorn app.main:app --reload
 # → http://localhost:8000
 
-# Terminal 4 — frontend
+# Terminal 4
 cd frontend
 npm install
 npm run dev
@@ -104,10 +137,11 @@ npm run dev
 ```
 
 Then in the UI:
-1. The health dot top-right of the sidebar should be green (Ollama ✓ DB ✓).
-2. Drop notes / PDFs into `./workspace/` (gitignored).
-3. In **Ingest folder**, enter the absolute path to that folder and click **Ingest**.
-4. Ask a question. Citations appear under each answer.
+1. The health dot in the left rail should be green.
+2. Open a chat and click the folder button to the left of the message input, or use **Choose Folder** in the right artifacts panel.
+3. Pick a folder from the native browser folder picker.
+4. Ingested and failed files appear in the right artifacts panel for that chat.
+5. Ask a question. Retrieval searches the shared local knowledge base, with the active chat's recent messages and artifacts used as retrieval hints.
 
 ## Environment Variables
 
@@ -121,9 +155,7 @@ Copy `.env.example` to `.env` at the repo root. The backend reads from both `./.
 | `LLM_MODEL` | `qwen3:14b` | Any local Ollama model with strong instruction-following |
 | `CHUNK_SIZE` | `400` | Tokens per chunk |
 | `CHUNK_OVERLAP` | `50` | Chunk overlap |
-| `DOCS_FOLDER` | `./workspace` | Convenience default for the ingest panel |
 | `VITE_API_URL` | `http://localhost:8000` | Frontend API base URL |
-| `VITE_DEFAULT_FOLDER` | `/absolute/path/to/workspace` | Optional ingest-panel prefill |
 | `LOG_LEVEL` | `INFO` | |
 
 Keep `.env` private. Personal documents belong in `workspace/`, which is gitignored.
@@ -140,11 +172,13 @@ workspace/      your notes (gitignored)
 
 ## API
 
-Three endpoints — see [docs/api.md](docs/api.md) for full request/response shapes.
+Core endpoints — see [docs/api.md](docs/api.md) for full request/response shapes.
 
 - `GET  /health` — liveness + Ollama + DB probe
 - `POST /ingest` — `{folder_path, source_type}` → background re-index
-- `POST /query`  — `{question, top_k}` → `{answer, sources[]}`
+- `POST /ingest/upload` — browser folder-picker upload ingest
+- `GET  /ingest/status` — progress plus per-file artifact rows
+- `POST /query`  — `{question, mode, conversation_context, artifact_files}` → `{answer, sources[]}`
 
 ## GitHub Actions
 
@@ -158,8 +192,8 @@ Phase 1 is a local-first app that needs FastAPI, Ollama, and Postgres on the use
 
 | Phase | What ships | Status |
 |---|---|---|
-| **1** | TDD ingestion + RAG + FastAPI + React + Docker + CI | ✅ **shipped** |
-| 2 | LLM Wiki pre-synthesis layer, folder watcher (watchdog), Google Drive connector, single `docker compose up` start | 🔜 next |
+| **1** | TDD ingestion + RAG + FastAPI + React + Docker + CI + chat/ingest UX polish | ✅ **shipped** |
+| 2 | LLM Wiki pre-synthesis layer, folder watcher (watchdog), Google Drive connector, conversation persistence, single `docker compose up` start | 🔜 next |
 | 3 | Kubernetes (local kind cluster) — StatefulSet for Postgres, CronJob for re-ingest, Ingress | ⏳ planned |
 | 4 | Terraform IaC + DeepEval golden-set evals + LLM observability | ⏳ planned |
 | 5 | Voice interface (Whisper STT + ElevenLabs TTS) — Jarvis UX | ⏳ planned |
@@ -176,7 +210,7 @@ The Phase 1 build is intentionally small. Phase 2 layers on:
 
 - [Architecture](docs/architecture.md) — overall system layout
 - [API reference](docs/api.md) — endpoint shapes and curl examples
-- [Ingestion pipeline](docs/ingestion-pipeline.md) — chunker, embedder, transactional re-ingest
+- [Ingestion pipeline](docs/ingestion-pipeline.md) — chunker, embedder, per-file re-ingest
 - [Connectors](docs/connectors.md) — current and planned source connectors
 - [Development guide](docs/development-guide.md) — env vars, `uv` workflow, `make` targets
 - [ADRs](docs/adr/) — the five Phase 1 decision records

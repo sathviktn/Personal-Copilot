@@ -1,29 +1,67 @@
 # Ingestion Pipeline
-> Last Updated: 2026-05-18
+> Last Updated: 2026-06-11
 > Status: Active — Phase 1 complete end-to-end through pgvector persistence
 
 ## Overview
-The ingestion pipeline turns documents on disk into queryable vector chunks. Phase 1 ships the full chain: connector → chunker → embedder → pgvector upsert. Incremental hashing (skip-if-unchanged) and the watchdog re-indexer are deferred to Phase 2.
+The ingestion pipeline turns selected local documents into queryable vector chunks. Phase 1 ships the full chain: connector → per-file loader → chunker → embedder → pgvector upsert → per-file artifact status. Incremental hashing (skip-if-unchanged), durable ingest jobs, and the watchdog re-indexer are deferred to Phase 2.
 
 ## Flow
 
 ```mermaid
 flowchart LR
-    A[workspace/ vault] --> B[LocalFolderConnector.list_documents]
-    B --> C[chunk_documents]
-    C --> D[get_embeddings.embed_documents]
-    D --> E[IngestService.ingest_folder]
-    E --> F[(pgvector chunks table)]
+    A[Browser folder upload or host path] --> B[LocalFolderConnector.iter_supported_files]
+    B --> C[LocalFolderConnector.load_file]
+    C --> D[chunk_documents]
+    D --> E[get_embeddings.embed_documents]
+    E --> F[Per-file delete + insert]
+    F --> G[(pgvector chunks table)]
+    F --> H[/ingest/status artifacts]
 ```
 
 ## `IngestService.ingest_folder(folder_path, source_type) -> dict`
 
-Async. Walks the vault, chunks every supported file, embeds in a single batch call to Ollama, then in **one transaction** deletes every existing row whose `file_path` is in the touched set and inserts the freshly-chunked rows. This makes re-ingestion idempotent — running it twice on an unchanged vault yields the same row count.
+Async. Walks the selected folder, processes each supported file independently,
+and reports success/failure per file. For a successful file it:
+
+1. Loads Markdown or PDF documents through `LocalFolderConnector.load_file`.
+2. Splits them with `chunk_documents`.
+3. Strips NUL bytes before persistence so PostgreSQL text columns cannot reject malformed PDF output.
+4. Embeds the chunks with `nomic-embed-text` through Ollama.
+5. Deletes existing rows for that logical `file_path`.
+6. Inserts the fresh chunks for that file.
+
+This keeps re-ingestion idempotent per file while allowing bad files to be
+skipped. A corrupt PDF, unsupported binary, or loader error is logged with the
+file path and returned in the `files` array instead of aborting the whole
+folder.
 
 Returned shape:
 ```python
-{"status": "ok", "documents": <distinct file count>, "chunks": <total rows written>}
+{
+    "status": "ok" | "partial",
+    "documents": <successful file count>,
+    "chunks": <total rows written>,
+    "files": [
+        {
+            "file_path": "notes/example.md",
+            "status": "ingested",
+            "chunks": 4,
+            "error": None,
+        },
+        {
+            "file_path": "reports/broken.pdf",
+            "status": "failed",
+            "chunks": 0,
+            "error": "short loader error",
+        },
+    ],
+}
 ```
+
+`POST /ingest/upload` uses the same service after writing browser-selected
+files into a temporary folder. The upload endpoint records unsupported file
+types up front so the right artifacts panel can show failed files even though
+the connector never attempts to load them.
 
 ## `chunks` table (from `ChunkRecord`)
 
@@ -38,9 +76,25 @@ Returned shape:
 | `content` | text | raw chunk text |
 | `embedding` | `vector(768)` | nomic-embed-text |
 
-## `chunk_documents(documents, source_type="local") -> list[Document]`
+## `LocalFolderConnector`
 
-Splits with `RecursiveCharacterTextSplitter(chunk_size=settings.chunk_size, chunk_overlap=settings.chunk_overlap)` and enriches each chunk's `metadata` dict with:
+Phase 1 exposes three small methods:
+
+| Method | Role |
+|---|---|
+| `iter_supported_files()` | Recursively finds supported files under the selected root |
+| `load_file(file_path)` | Loads one Markdown/PDF file and normalizes `metadata["source"]` to a folder-relative path |
+| `list_documents()` | Compatibility helper that yields all loaded documents |
+
+Hidden folders are skipped. Unsupported files are ignored by host-path ingest
+and explicitly reported as failed artifacts by browser upload ingest.
+
+## `chunk_documents(documents, source_type="local", chunk_size=None, chunk_overlap=None) -> list[Document]`
+
+Splits with `RecursiveCharacterTextSplitter`. By default it uses
+`settings.chunk_size` and `settings.chunk_overlap`; the settings page can send
+per-ingest overrides through `/ingest/upload`. Each chunk's `metadata` dict is
+enriched with:
 
 | Field | Value | Source |
 |---|---|---|

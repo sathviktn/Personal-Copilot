@@ -13,10 +13,14 @@ it next to the route that uses it makes that contract obvious.
 """
 
 import logging
+import shutil
+import tempfile
+import time
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 import httpx
-from fastapi import BackgroundTasks, FastAPI
+from fastapi import BackgroundTasks, FastAPI, File, Form, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_ollama import ChatOllama
@@ -45,11 +49,37 @@ VERSION = "0.1.0"
 # ``test_api.py::test_query_refuses_off_topic``; do not edit casually.
 REFUSAL = "I don't have that information in your documents."
 
-# System prompt for the RAG chain. ``/no_think`` is a qwen3-specific
-# directive that suppresses its reasoning trace; if/when the LLM is
-# swapped, this prefix needs to be revisited along with the rest of the
-# prompt.
-SYSTEM_PROMPT = (
+# Per-mode retrieval and generation parameters.
+#
+# top_k    — how many chunks to pull from pgvector
+# num_ctx  — Ollama context window (tokens); larger = slower but sees more
+# style    — appended to the system prompt to guide answer depth/format
+#
+# "fast" is tuned for snappy answers (like a chat app); "high" uses the
+# bulk of qwen3:14b's context window and asks for structured, exhaustive
+# responses. "medium" is the everyday default.
+_MODE_CONFIGS: dict[str, dict] = {
+    "fast": {
+        "top_k": 5,
+        "num_ctx": 4096,
+        "style": "Be brief and direct. Answer in 1–3 sentences maximum.",
+    },
+    "medium": {
+        "top_k": 10,
+        "num_ctx": 8192,
+        "style": "",
+    },
+    "high": {
+        "top_k": 20,
+        "num_ctx": 32768,
+        "style": (
+            "Be comprehensive and thorough. Use markdown headers and bullet points "
+            "where appropriate. Cover every relevant aspect found in the context."
+        ),
+    },
+}
+
+_BASE_SYSTEM_PROMPT = (
     "/no_think\n"
     "You are a personal knowledge assistant for the user.\n"
     "Answer using ONLY the provided context. Do not use outside knowledge.\n"
@@ -57,6 +87,56 @@ SYSTEM_PROMPT = (
     "and nothing else:\n"
     f'"{REFUSAL}"'
 )
+
+
+def _system_prompt_for_mode(mode: str) -> str:
+    """Return the system prompt with the mode's answer-style instruction appended.
+
+    ``/no_think`` is a qwen3-specific directive that suppresses its reasoning
+    trace; if/when the LLM is swapped this prefix needs revisiting.
+    """
+    style = _MODE_CONFIGS.get(mode, _MODE_CONFIGS["medium"])["style"]
+    if style:
+        return f"{_BASE_SYSTEM_PROMPT}\n{style}"
+    return _BASE_SYSTEM_PROMPT
+
+
+# Keep the module-level constant for the refusal test which imports it directly.
+SYSTEM_PROMPT = _BASE_SYSTEM_PROMPT
+
+GREETING_RESPONSE = "Hi, how can I help you?"
+GREETING_INPUTS = {
+    "hi",
+    "hi there",
+    "hello",
+    "hey",
+    "hey there",
+    "good morning",
+    "good afternoon",
+    "good evening",
+}
+
+
+def _is_small_talk(question: str) -> bool:
+    """Return true for simple greetings that should not pay the RAG/LLM cost."""
+    normalized = question.strip().lower().rstrip("!.?")
+    return normalized in GREETING_INPUTS
+
+
+def _build_retrieval_query(req: QueryRequest) -> str:
+    """Combine user text with chat-local hints for semantic retrieval.
+
+    The final answer still receives only retrieved document chunks as
+    authoritative context. These hints improve recall for follow-ups
+    whose wording depends on the active chat, e.g. "who is that person?"
+    after ingesting a named report.
+    """
+    parts = [f"Question: {req.question}"]
+    if req.conversation_context:
+        parts.append(f"Recent chat context: {req.conversation_context}")
+    if req.artifact_files:
+        parts.append("Files in this chat: " + "; ".join(req.artifact_files[:50]))
+    return "\n".join(parts)
 
 
 @asynccontextmanager
@@ -140,14 +220,16 @@ async def health() -> HealthResponse:
 _ingest_status: dict = {
     "state": "idle",
     "progress": 0,
+    "folder_label": None,
     "documents": 0,
     "documents_done": 0,
     "chunks": 0,
+    "files": [],
     "error": None,
 }
 
 
-def _reset_ingest_status() -> None:
+def _reset_ingest_status(folder_label: str | None = None) -> None:
     """Zero the global status dict and flip ``state`` to ``"running"``.
 
     Called at the start of every ingest job so a previous job's totals
@@ -156,9 +238,11 @@ def _reset_ingest_status() -> None:
     _ingest_status.update(
         state="running",
         progress=0,
+        folder_label=folder_label,
         documents=0,
         documents_done=0,
         chunks=0,
+        files=[],
         error=None,
     )
 
@@ -196,7 +280,7 @@ async def _run_ingest(folder_path: str, source_type: str) -> None:
     business logic stays in :class:`~app.services.ingestion.IngestService`
     so tests can drive it without an HTTP boundary.
     """
-    _reset_ingest_status()
+    _reset_ingest_status(folder_path)
     try:
         result = await IngestService().ingest_folder(
             folder_path, source_type, progress=_on_progress
@@ -211,6 +295,7 @@ async def _run_ingest(folder_path: str, source_type: str) -> None:
             documents=result["documents"],
             documents_done=result["documents"],
             chunks=result["chunks"],
+            files=result.get("files", []),
         )
     except Exception as exc:
         # Catch-all because this is a background task: an uncaught
@@ -223,6 +308,66 @@ async def _run_ingest(folder_path: str, source_type: str) -> None:
         _ingest_status["error"] = str(exc)
 
 
+async def _run_uploaded_ingest(
+    folder_path: str,
+    folder_label: str,
+    initial_files: list[dict],
+    chunk_size: int | None = None,
+    chunk_overlap: int | None = None,
+) -> None:
+    """Ingest a temporary upload folder, then remove the temp tree.
+
+    Browser folder pickers provide file bytes and relative paths, not an
+    absolute host path. The upload endpoint writes those bytes into a
+    temporary folder and this task runs the normal local-folder ingest
+    over that tree.
+    """
+    _reset_ingest_status(folder_label)
+    _ingest_status["files"] = initial_files
+    try:
+        result = await IngestService().ingest_folder(
+            folder_path,
+            "local",
+            progress=_on_progress,
+            chunk_size=chunk_size,
+            chunk_overlap=chunk_overlap,
+        )
+        files = [*initial_files, *result.get("files", [])]
+        failed = [item for item in files if item["status"] == "failed"]
+        _ingest_status.update(
+            state="done" if not failed else "error",
+            progress=100,
+            documents=sum(1 for item in files if item["status"] == "ingested"),
+            documents_done=len(files),
+            chunks=sum(item["chunks"] for item in files),
+            files=files,
+            error=(
+                None
+                if not failed
+                else f"{len(failed)} file(s) could not be ingested"
+            ),
+        )
+    except Exception as exc:
+        logger.exception("uploaded ingest failed for %s", folder_label)
+        _ingest_status["state"] = "error"
+        _ingest_status["error"] = str(exc)
+    finally:
+        shutil.rmtree(folder_path, ignore_errors=True)
+
+
+def _safe_relative_path(path: str) -> Path | None:
+    """Return a safe relative path for uploaded files, or ``None``.
+
+    Browsers send `webkitRelativePath` for folder uploads. We reject
+    absolute paths and parent traversal so a malicious client cannot
+    write outside the temporary ingest folder.
+    """
+    candidate = Path(path)
+    if candidate.is_absolute() or ".." in candidate.parts:
+        return None
+    return candidate
+
+
 @app.post("/ingest")
 async def ingest(req: IngestRequest, background: BackgroundTasks) -> dict:
     """Kick off a re-ingest and return immediately.
@@ -232,6 +377,67 @@ async def ingest(req: IngestRequest, background: BackgroundTasks) -> dict:
     ``/ingest/status`` for progress.
     """
     background.add_task(_run_ingest, req.folder_path, req.source_type)
+    return {"status": "started"}
+
+
+@app.post("/ingest/upload")
+async def ingest_upload(
+    background: BackgroundTasks,
+    folder_label: str = Form("Selected folder"),
+    relative_paths: list[str] = Form(default=[]),
+    files: list[UploadFile] = File(...),
+    chunk_size: int | None = Form(default=None),
+    chunk_overlap: int | None = Form(default=None),
+) -> dict:
+    """Accept browser-selected folder files and start an ingest job.
+
+    The frontend sends every selected file plus its relative path inside
+    the folder. Unsupported formats are reported as failed artifacts so
+    the user can see exactly what was skipped.
+    """
+    tmp_root = Path(tempfile.mkdtemp(prefix="personal-copilot-upload-"))
+    initial_files: list[dict] = []
+    supported_suffixes = {".md", ".pdf"}
+
+    for index, upload in enumerate(files):
+        raw_relative = (
+            relative_paths[index]
+            if index < len(relative_paths)
+            else upload.filename or f"file-{index}"
+        )
+        relative = _safe_relative_path(raw_relative)
+        if relative is None:
+            initial_files.append(
+                {
+                    "file_path": raw_relative,
+                    "status": "failed",
+                    "chunks": 0,
+                    "error": "Unsafe file path",
+                }
+            )
+            continue
+        if relative.suffix.lower() not in supported_suffixes:
+            initial_files.append(
+                {
+                    "file_path": str(relative),
+                    "status": "failed",
+                    "chunks": 0,
+                    "error": "Unsupported file type",
+                }
+            )
+            continue
+        destination = tmp_root / relative
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_bytes(await upload.read())
+
+    background.add_task(
+        _run_uploaded_ingest,
+        str(tmp_root),
+        folder_label,
+        initial_files,
+        chunk_size,
+        chunk_overlap,
+    )
     return {"status": "started"}
 
 
@@ -255,7 +461,32 @@ async def query(req: QueryRequest) -> QueryResponse:
     grounding rule is enforced *both* by the system prompt AND by this
     early return.
     """
-    results = await RetrievalService().retrieve(req.question, top_k=req.top_k)
+    if _is_small_talk(req.question):
+        return QueryResponse(answer=GREETING_RESPONSE, sources=[])
+
+    mode_cfg = _MODE_CONFIGS.get(req.mode, _MODE_CONFIGS["medium"])
+    # Mode drives top_k; the explicit field is a fallback for callers
+    # that omit mode entirely (e.g. older test fixtures).
+    effective_top_k = mode_cfg["top_k"]
+
+    started_at = time.perf_counter()
+    retrieval_query = _build_retrieval_query(req)
+    results = await RetrievalService().retrieve(retrieval_query, top_k=effective_top_k)
+    retrieval_ms = int((time.perf_counter() - started_at) * 1000)
+    logger.info(
+        "query mode=%s top_k=%s retrieval=%sms results=%s scores=%s",
+        req.mode,
+        effective_top_k,
+        retrieval_ms,
+        len(results),
+        [
+            {
+                "file": doc.metadata.get("file_path"),
+                "score": round(doc.metadata.get("score", 0), 3),
+            }
+            for doc in results
+        ],
+    )
 
     # Zero-results path: the LLM never sees this question. Cheaper, and
     # removes one whole class of "model decided to hallucinate" failure.
@@ -276,18 +507,33 @@ async def query(req: QueryRequest) -> QueryResponse:
     # ``temperature=0`` is critical for grounded RAG — every degree of
     # creativity is a degree closer to fabrication. Don't ship a tunable
     # for this; lock it.
+    # ``num_ctx`` scales with mode: fast=4k, medium=8k, high=32k.
     llm = ChatOllama(
         model=settings.llm_model,
         base_url=settings.ollama_base_url,
         temperature=0,
+        num_ctx=mode_cfg["num_ctx"],
     )
+    llm_started_at = time.perf_counter()
     response = await llm.ainvoke(
-        [SystemMessage(content=SYSTEM_PROMPT), HumanMessage(content=user_prompt)]
+        [
+            SystemMessage(content=_system_prompt_for_mode(req.mode)),
+            HumanMessage(content=user_prompt),
+        ]
+    )
+    llm_ms = int((time.perf_counter() - llm_started_at) * 1000)
+    logger.info(
+        "query llm completed in %sms using model=%s", llm_ms, settings.llm_model
     )
     answer = str(response.content).strip()
 
     sources = [
-        QuerySource(file_path=doc.metadata.get("file_path", "unknown"))
+        QuerySource(
+            file_path=doc.metadata.get("file_path", "unknown"),
+            page_number=doc.metadata.get("page_number"),
+            chunk_index=doc.metadata.get("chunk_index"),
+            score=doc.metadata.get("score"),
+        )
         for doc in results
     ]
     return QueryResponse(answer=answer, sources=sources)

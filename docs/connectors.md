@@ -1,5 +1,5 @@
 # Connectors
-> Last Updated: 2026-05-17
+> Last Updated: 2026-06-11
 > Status: Active
 
 ## Overview
@@ -11,6 +11,8 @@ The shared base class will live at `backend/app/connectors/base.py` (Phase 2). F
 ```python
 class LocalFolderConnector:
     def __init__(self, root_path: Path) -> None: ...
+    def iter_supported_files(self) -> Iterable[Path]: ...
+    def load_file(self, file_path: Path) -> Iterable[Document]: ...
     def list_documents(self) -> Iterable[Document]: ...
 ```
 
@@ -29,7 +31,12 @@ Recursively walks `root_path`, loads supported file types, and yields documents.
 | Recursion | `Path.rglob("*")` over the vault root |
 | Hidden folders | Any directory whose name starts with `.` (e.g. `.obsidian`, `.trash`, `.git`) is skipped, along with all its descendants |
 | `metadata["source"]` | Path **relative to `root_path`**, overriding the absolute path that loaders set by default |
-| Unsupported files | Silently skipped (no exception) |
+| Unsupported files | Host-path ingest skips them; browser upload reports them as failed artifacts before calling the connector |
+
+`IngestService` uses `iter_supported_files()` and `load_file()` so a single
+corrupt PDF can be logged, skipped, and shown in `/ingest/status` without
+aborting the rest of the folder. `list_documents()` remains as a convenience
+wrapper for tests and one-shot loading.
 
 ## Related
 - [Architecture](architecture.md)

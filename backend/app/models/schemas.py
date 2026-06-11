@@ -11,6 +11,8 @@ When adding a field, also update:
 * ``frontend/src/api/client.ts`` — the TypeScript mirror
 """
 
+from typing import Literal
+
 from pydantic import BaseModel, Field
 
 
@@ -48,11 +50,21 @@ class QueryRequest(BaseModel):
     # context-window limits are enforced implicitly by retrieval.
     question: str
 
-    # Number of chunks to retrieve and feed to the LLM. Lower bound 1
-    # (zero would always trigger the refusal path); upper bound 50 caps
-    # context size at well under qwen3:14b's 128k window even with long
-    # chunks.
-    top_k: int = Field(default=5, ge=1, le=50)
+    # Retrieval depth mode. The backend maps each mode to a fixed top_k,
+    # num_ctx, and answer-style instruction so the frontend only needs one
+    # knob. "fast" optimises for speed, "high" for depth.
+    mode: Literal["fast", "medium", "high"] = "medium"
+
+    # Explicit top_k override kept for API backwards compatibility and
+    # test fixtures. When ``mode`` is set the per-mode default takes
+    # precedence; this field is only honoured if mode is omitted entirely.
+    top_k: int = Field(default=10, ge=1, le=50)
+
+    # Recent chat/artifact hints from the frontend. These are used only
+    # to improve retrieval for vague follow-ups like "who is that person?";
+    # final answers must still come from retrieved document chunks.
+    conversation_context: str | None = None
+    artifact_files: list[str] = Field(default_factory=list)
 
 
 class QuerySource(BaseModel):
@@ -65,6 +77,9 @@ class QuerySource(BaseModel):
     """
 
     file_path: str
+    page_number: int | None = None
+    chunk_index: int | None = None
+    score: float | None = None
 
 
 class QueryResponse(BaseModel):
