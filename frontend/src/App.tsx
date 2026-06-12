@@ -123,7 +123,8 @@ function queryHints(conversation: Conversation) {
  */
 function HealthDot({ health }: { health: HealthResponse | null }) {
   const ok = health?.ollama === true && health?.db === true;
-  const partial = health !== null && !ok;
+  const partial =
+    health !== null && health.status === "ok" && health.ollama !== health.db;
   const colour = !health
     ? "bg-neutral-300"
     : ok

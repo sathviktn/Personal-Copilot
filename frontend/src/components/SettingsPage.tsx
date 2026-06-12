@@ -33,45 +33,22 @@ interface SettingsPageProps {
 }
 
 /**
- * Controlled number input that keeps the field editable as a string
- * while the user is typing, but exposes a validated number on blur.
+ * Controlled number input that keeps the field editable as a string while
+ * the user is typing. SettingsPage performs validation when Save commits.
  */
 function NumberField({
   label,
   hint,
   value,
-  min,
-  max,
   onChange,
 }: {
   label: string;
   hint: string;
-  value: number;
-  min: number;
-  max: number;
-  onChange: (v: number) => void;
+  value: string;
+  onChange: (v: string) => void;
 }) {
-  const [raw, setRaw] = useState(String(value));
-
   function handleChange(e: React.ChangeEvent<HTMLInputElement>) {
-    const nextRaw = e.target.value;
-    setRaw(nextRaw);
-    const parsed = parseInt(nextRaw, 10);
-    if (!Number.isNaN(parsed) && parsed >= min && parsed <= max) {
-      onChange(parsed);
-    }
-  }
-
-  function handleBlur() {
-    const parsed = parseInt(raw, 10);
-    if (Number.isNaN(parsed)) {
-      setRaw(String(value));
-      return;
-    }
-    // Keep typing responsive, but commit a bounded value before save.
-    const clamped = Math.max(min, Math.min(max, parsed));
-    setRaw(String(clamped));
-    onChange(clamped);
+    onChange(e.target.value);
   }
 
   return (
@@ -82,31 +59,57 @@ function NumberField({
       <p className="text-xs text-neutral-500">{hint}</p>
       <input
         type="number"
-        min={min}
-        max={max}
-        value={raw}
+        value={value}
         onChange={handleChange}
-        onBlur={handleBlur}
         className="w-32 rounded-lg border border-neutral-300 px-3 py-2 text-sm focus:border-neutral-500 focus:outline-none"
       />
     </div>
   );
 }
 
+/** Clamp a string-backed numeric setting into the allowed backend range. */
+function parseBoundedNumber(raw: string, fallback: number, min: number, max: number) {
+  const parsed = parseInt(raw, 10);
+  const value = Number.isNaN(parsed) ? fallback : parsed;
+  return Math.max(min, Math.min(max, value));
+}
+
 /** Settings page shell with section layout and Save / Back controls. */
 export function SettingsPage({ settings, onSave, onClose }: SettingsPageProps) {
-  const [draft, setDraft] = useState<AppSettings>({ ...settings });
+  const [draft, setDraft] = useState({
+    chunkSize: String(settings.chunkSize),
+    chunkOverlap: String(settings.chunkOverlap),
+  });
   const [saved, setSaved] = useState(false);
 
   function handleSave() {
-    onSave(draft);
+    const next = {
+      chunkSize: parseBoundedNumber(draft.chunkSize, settings.chunkSize, 100, 4000),
+      chunkOverlap: parseBoundedNumber(
+        draft.chunkOverlap,
+        settings.chunkOverlap,
+        0,
+        1000,
+      ),
+    };
+    onSave(next);
+    setDraft({
+      chunkSize: String(next.chunkSize),
+      chunkOverlap: String(next.chunkOverlap),
+    });
     setSaved(true);
     setTimeout(() => setSaved(false), 2000);
   }
 
+  const normalizedDraft = {
+    chunkSize: parseBoundedNumber(draft.chunkSize, settings.chunkSize, 100, 4000),
+    chunkOverlap: parseBoundedNumber(draft.chunkOverlap, settings.chunkOverlap, 0, 1000),
+  };
   const dirty =
-    draft.chunkSize !== settings.chunkSize ||
-    draft.chunkOverlap !== settings.chunkOverlap;
+    normalizedDraft.chunkSize !== settings.chunkSize ||
+    normalizedDraft.chunkOverlap !== settings.chunkOverlap ||
+    draft.chunkSize !== String(settings.chunkSize) ||
+    draft.chunkOverlap !== String(settings.chunkOverlap);
 
   return (
     <div className="flex h-full flex-col bg-white">
@@ -147,16 +150,12 @@ export function SettingsPage({ settings, onSave, onClose }: SettingsPageProps) {
                 label="Chunk size"
                 hint="Token budget per chunk. Larger chunks preserve more context per retrieval hit but cost more LLM tokens. Recommended: 600–1200."
                 value={draft.chunkSize}
-                min={100}
-                max={4000}
                 onChange={(v) => setDraft((d) => ({ ...d, chunkSize: v }))}
               />
               <NumberField
                 label="Chunk overlap"
                 hint="Tokens shared between adjacent chunks. Prevents sentences from being split at a boundary with no context. Recommended: 10–20% of chunk size."
                 value={draft.chunkOverlap}
-                min={0}
-                max={1000}
                 onChange={(v) => setDraft((d) => ({ ...d, chunkOverlap: v }))}
               />
             </div>
