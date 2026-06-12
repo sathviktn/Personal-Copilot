@@ -207,7 +207,7 @@ class IngestService:
                             content=chunk.page_content,
                             embedding=vector,
                         )
-                        for chunk, vector in zip(chunks, vectors)
+                        for chunk, vector in zip(chunks, vectors, strict=True)
                     )
             logger.info(
                 "ingested file %s with %s chunks", relative_path, len(chunks)

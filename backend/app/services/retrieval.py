@@ -22,14 +22,53 @@ we compute ``score = 1 - distance``. Values land in ``[-1, 1]`` with 1
 meaning identical and 0 meaning orthogonal.
 """
 
+from collections.abc import Iterable
+from typing import Protocol
+
 from langchain_core.documents import Document
 from sqlalchemy import select
 
+from app.core.config import settings
 from app.core.database import AsyncSessionLocal
 from app.models.chunk import ChunkRecord
 from app.services.ingestion import get_embeddings
 
 _embeddings_cache = None
+
+
+class _RetrievedChunk(Protocol):
+    """Fields needed to convert a retrieved row into a LangChain document."""
+
+    content: str
+    file_path: str
+    chunk_index: int
+    page_number: int
+    source_type: str
+
+
+def _rows_to_documents(
+    rows: Iterable[tuple[_RetrievedChunk, float]], min_score: float
+) -> list[Document]:
+    """Convert DB rows into cited documents and drop weak matches."""
+    documents: list[Document] = []
+    for chunk, dist in rows:
+        score = 1.0 - float(dist)
+        if score < min_score:
+            continue
+        documents.append(
+            Document(
+                page_content=chunk.content,
+                metadata={
+                    # Similarity, not distance — what the UI shows.
+                    "score": score,
+                    "file_path": chunk.file_path,
+                    "chunk_index": chunk.chunk_index,
+                    "page_number": chunk.page_number,
+                    "source_type": chunk.source_type,
+                },
+            )
+        )
+    return documents
 
 
 class RetrievalService:
@@ -80,21 +119,6 @@ class RetrievalService:
             # would otherwise hold the connection open past return.
             rows = result.all()
 
-        # Map ORM rows + distance pairs into the LangChain ``Document``
-        # shape the API layer expects. The conversion is cheap; doing
-        # it here rather than at the route boundary keeps the ORM type
-        # out of ``main.py``.
-        return [
-            Document(
-                page_content=chunk.content,
-                metadata={
-                    # Similarity, not distance — what the UI shows.
-                    "score": 1.0 - float(dist),
-                    "file_path": chunk.file_path,
-                    "chunk_index": chunk.chunk_index,
-                    "page_number": chunk.page_number,
-                    "source_type": chunk.source_type,
-                },
-            )
-            for chunk, dist in rows
-        ]
+        # Filter after the vector query so low-similarity nearest
+        # neighbours don't become misleading context for the LLM.
+        return _rows_to_documents(rows, min_score=settings.retrieval_min_score)

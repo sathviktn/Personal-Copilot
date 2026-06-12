@@ -61,6 +61,22 @@ class Settings(BaseSettings):
         validation_alias=AliasChoices("CHUNK_OVERLAP", "chunk_overlap"),
     )
 
+    # Maximum size for each browser-uploaded file. The upload endpoint
+    # streams files to disk and rejects anything over this limit before
+    # ingestion so one huge PDF cannot exhaust local memory or disk.
+    max_upload_file_mb: int = Field(
+        default=10,
+        validation_alias=AliasChoices("MAX_UPLOAD_FILE_MB", "max_upload_file_mb"),
+    )
+
+    # Minimum cosine similarity required for a retrieved chunk to reach
+    # the LLM context. Keeps irrelevant nearest-neighbour rows from
+    # making the "no results" path unreachable on non-empty databases.
+    retrieval_min_score: float = Field(
+        default=0.5,
+        validation_alias=AliasChoices("RETRIEVAL_MIN_SCORE", "retrieval_min_score"),
+    )
+
     # Base URL of the Ollama HTTP server (model serving + embeddings).
     ollama_base_url: str = Field(
         default="http://127.0.0.1:11434",

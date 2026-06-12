@@ -155,6 +155,8 @@ Copy `.env.example` to `.env` at the repo root. The backend reads from both `./.
 | `LLM_MODEL` | `qwen3:14b` | Any local Ollama model with strong instruction-following |
 | `CHUNK_SIZE` | `400` | Tokens per chunk |
 | `CHUNK_OVERLAP` | `50` | Chunk overlap |
+| `MAX_UPLOAD_FILE_MB` | `10` | Per-file browser upload limit |
+| `RETRIEVAL_MIN_SCORE` | `0.5` | Minimum cosine similarity for chunks sent to the LLM |
 | `VITE_API_URL` | `http://localhost:8000` | Frontend API base URL |
 | `LOG_LEVEL` | `INFO` | |
 

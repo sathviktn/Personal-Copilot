@@ -6,6 +6,7 @@ clean test database, then hands tests a RetrievalService instance.
 """
 
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import pytest_asyncio
@@ -104,3 +105,28 @@ def test_retrieval_service_reuses_embeddings_client(
 
     assert len(created) == 1
     assert first._embeddings is second._embeddings
+
+
+def test_rows_to_documents_filters_below_similarity_threshold() -> None:
+    """Low-similarity rows should be dropped before context reaches the LLM."""
+    from app.services.retrieval import _rows_to_documents
+
+    high = SimpleNamespace(
+        content="Relevant",
+        file_path="high.md",
+        chunk_index=0,
+        page_number=1,
+        source_type="local",
+    )
+    low = SimpleNamespace(
+        content="Irrelevant",
+        file_path="low.md",
+        chunk_index=0,
+        page_number=1,
+        source_type="local",
+    )
+
+    docs = _rows_to_documents([(high, 0.2), (low, 0.8)], min_score=0.5)
+
+    assert [doc.metadata["file_path"] for doc in docs] == ["high.md"]
+    assert docs[0].metadata["score"] == pytest.approx(0.8)

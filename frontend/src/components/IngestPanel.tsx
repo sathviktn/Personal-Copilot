@@ -198,6 +198,7 @@ export const IngestPanel = forwardRef<IngestPanelHandle, IngestPanelProps>(
             completeFiredRef.current = true;
             onIngestComplete?.(next);
           }
+          return;
         }
       } catch {
         // Polling is intentionally tolerant while the backend reloads.

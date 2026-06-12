@@ -72,7 +72,8 @@ Accepts files from the browser folder picker. Each `files` part has a matching
 `relative_paths` form field containing the file's path inside the selected
 folder. Unsupported or failed files are reported through `/ingest/status`.
 Optional `chunk_size` and `chunk_overlap` fields let the settings page override
-the backend defaults for the next ingest.
+the backend defaults for the next ingest. Each uploaded file is streamed to a
+temporary folder and rejected if it exceeds `MAX_UPLOAD_FILE_MB`.
 
 ```http
 POST /ingest/upload
@@ -123,9 +124,10 @@ right-hand UI panel.
 ## `POST /query`
 
 Handles simple greetings directly, otherwise embeds a retrieval query, retrieves
-the most-similar chunks from pgvector, and asks the local LLM (qwen3:14b) to
-answer **using only the retrieved context**. If the answer isn't in context,
-returns the exact refusal sentence.
+the most-similar chunks from pgvector, filters out rows below
+`RETRIEVAL_MIN_SCORE`, and asks the local LLM (qwen3:14b) to answer **using only
+the retrieved context**. If the answer isn't in context, returns the exact
+refusal sentence.
 
 ```http
 POST /query

@@ -21,6 +21,13 @@ class FakeEmbeddings:
         return self.embed_documents(texts)
 
 
+class ShortEmbeddings:
+    """Embedding stub that simulates a provider returning too few vectors."""
+
+    async def aembed_documents(self, texts: list[str]) -> list[list[float]]:
+        return []
+
+
 @pytest.mark.asyncio
 async def test_ingest_folder_reports_file_results(
     require_db, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -110,3 +117,24 @@ async def test_reingesting_empty_file_deletes_stale_chunks(
         }
     ]
     assert count == 0
+
+
+@pytest.mark.asyncio
+async def test_ingest_folder_fails_on_embedding_vector_count_mismatch(
+    require_db, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Mismatched chunk/vector counts must fail instead of truncating silently."""
+    from conftest import reset_chunks_table
+
+    import app.services.ingestion as ingestion_module
+    from app.services.ingestion import IngestService
+
+    monkeypatch.setattr(ingestion_module, "get_embeddings", lambda: ShortEmbeddings())
+    await reset_chunks_table()
+    (tmp_path / "notes.md").write_text("# Notes\n\nLocal RAG memory.", encoding="utf-8")
+
+    result = await IngestService().ingest_folder(tmp_path)
+
+    assert result["status"] == "partial"
+    assert result["files"][0]["status"] == "failed"
+    assert "zip" in result["files"][0]["error"].lower()

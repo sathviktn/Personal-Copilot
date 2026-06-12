@@ -90,6 +90,37 @@ def test_ingest_upload_accepts_folder_files(
     assert status["files"][0]["status"] == "ingested"
 
 
+def test_ingest_upload_rejects_oversized_files(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Files over the configured per-file limit become failed artifacts."""
+    import app.main as main_module
+
+    monkeypatch.setattr(main_module.settings, "max_upload_file_mb", 1)
+
+    resp = client.post(
+        "/ingest/upload",
+        data={"folder_label": "picked-folder", "relative_paths": "large.md"},
+        files=[
+            (
+                "files",
+                ("large.md", b"x" * (1024 * 1024 + 1), "text/markdown"),
+            )
+        ],
+    )
+
+    assert resp.status_code == 200
+    status = client.get("/ingest/status").json()
+    assert status["files"] == [
+        {
+            "file_path": "large.md",
+            "status": "failed",
+            "chunks": 0,
+            "error": "File exceeds 1 MB limit",
+        }
+    ]
+
+
 def test_safe_relative_path_rejects_empty_and_current_dir() -> None:
     """Upload paths must point to files, not the temp directory root."""
     from app.main import _safe_relative_path
@@ -113,14 +144,10 @@ def test_ingest_upload_cleans_temp_folder_on_write_failure(
         lambda prefix: str(temp_upload_root),
     )
 
-    original_write_bytes = Path.write_bytes
+    def fail_upload_save(upload, destination: Path, max_bytes: int) -> None:
+        raise OSError("simulated disk failure")
 
-    def fail_uploaded_write(path: Path, data: bytes) -> int:
-        if temp_upload_root in path.parents:
-            raise OSError("simulated disk failure")
-        return original_write_bytes(path, data)
-
-    monkeypatch.setattr(Path, "write_bytes", fail_uploaded_write)
+    monkeypatch.setattr(main_module, "_save_upload_file", fail_upload_save)
 
     resp = client.post(
         "/ingest/upload",

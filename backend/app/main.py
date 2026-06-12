@@ -371,6 +371,26 @@ def _safe_relative_path(path: str) -> Path | None:
     return candidate
 
 
+def _save_upload_file(upload: UploadFile, destination: Path, max_bytes: int) -> None:
+    """Stream one uploaded file to disk while enforcing a byte limit.
+
+    Runs inside ``asyncio.to_thread`` because it performs blocking file
+    I/O. The function never materializes the whole upload in memory.
+    """
+    bytes_written = 0
+    upload.file.seek(0)
+    try:
+        with destination.open("wb") as output:
+            while chunk := upload.file.read(1024 * 1024):
+                bytes_written += len(chunk)
+                if bytes_written > max_bytes:
+                    raise ValueError("file too large")
+                output.write(chunk)
+    except Exception:
+        destination.unlink(missing_ok=True)
+        raise
+
+
 @app.post("/ingest")
 async def ingest(req: IngestRequest, background: BackgroundTasks) -> dict:
     """Kick off a re-ingest and return immediately.
@@ -401,6 +421,7 @@ async def ingest_upload(
     tmp_root = Path(tempfile.mkdtemp(prefix="personal-copilot-upload-"))
     initial_files: list[dict] = []
     supported_suffixes = {".md", ".pdf"}
+    max_upload_bytes = settings.max_upload_file_mb * 1024 * 1024
 
     try:
         for index, upload in enumerate(files):
@@ -434,8 +455,21 @@ async def ingest_upload(
             await asyncio.to_thread(
                 destination.parent.mkdir, parents=True, exist_ok=True
             )
-            content = await upload.read()
-            await asyncio.to_thread(destination.write_bytes, content)
+            try:
+                await asyncio.to_thread(
+                    _save_upload_file, upload, destination, max_upload_bytes
+                )
+            except ValueError:
+                initial_files.append(
+                    {
+                        "file_path": str(relative),
+                        "status": "failed",
+                        "chunks": 0,
+                        "error": (
+                            f"File exceeds {settings.max_upload_file_mb} MB limit"
+                        ),
+                    }
+                )
     except Exception:
         await asyncio.to_thread(shutil.rmtree, tmp_root, ignore_errors=True)
         raise
