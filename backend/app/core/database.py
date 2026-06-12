@@ -9,7 +9,8 @@ the process.
 Two non-obvious decisions are recorded in this file:
 
 * The DSN coming from ``settings.postgres_dsn`` is the human-friendly
-  ``postgresql://...`` form. SQLAlchemy 2.0's async engine refuses
+  ``postgresql://...`` or provider-style ``postgres://...`` form.
+  SQLAlchemy 2.0's async engine refuses
   anything that doesn't carry an explicit async driver in the scheme, so
   :func:`_to_async_dsn` rewrites it to ``postgresql+asyncpg://...``
   *at engine-construction time*. That keeps ``settings.postgres_dsn``
@@ -37,7 +38,7 @@ from app.core.config import settings
 
 
 def _to_async_dsn(dsn: str) -> str:
-    """Coerce a vanilla ``postgresql://...`` DSN to the asyncpg driver form.
+    """Coerce vanilla Postgres DSNs to the asyncpg driver form.
 
     Args:
         dsn: A Postgres DSN, with or without an explicit ``+driver`` suffix.
@@ -56,6 +57,9 @@ def _to_async_dsn(dsn: str) -> str:
     # preserve user:pass@host:port/db plus query string untouched.
     if dsn.startswith("postgresql://"):
         return "postgresql+asyncpg://" + dsn[len("postgresql://") :]
+    # Many hosted providers still emit the older postgres:// alias.
+    if dsn.startswith("postgres://"):
+        return "postgresql+asyncpg://" + dsn[len("postgres://") :]
     # Some other dialect entirely. Pass through; SQLAlchemy will complain
     # with a more useful error than we could synthesise here.
     return dsn

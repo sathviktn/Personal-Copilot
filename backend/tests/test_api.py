@@ -3,8 +3,8 @@
 `/health` runs unconditionally (its internal Ollama/DB probes just
 flip the bool fields). `/ingest` and `/query` are gated on the DB via
 `require_db`, and the three `/query` tests are also gated on Ollama.
-The `seeded_db` fixture re-ingests `workspace/` once per session so
-the grounded-answer test has chunks to cite.
+The `seeded_db` fixture creates a deterministic temporary corpus so
+tests never depend on the gitignored local `workspace/` folder.
 """
 
 from pathlib import Path
@@ -33,12 +33,20 @@ def client() -> TestClient:
 
 
 @pytest_asyncio.fixture(scope="session")
-async def seeded_db(require_db):
+async def seeded_db(require_db, tmp_path_factory: pytest.TempPathFactory):
+    """Seed the test DB from controlled files instead of personal workspace data."""
     from conftest import reset_chunks_table
 
     from app.services.ingestion import IngestService
 
-    vault = Path(__file__).resolve().parents[2] / "workspace"
+    vault = tmp_path_factory.mktemp("api-corpus")
+    (vault / "sat-profile.md").write_text(
+        "# Sat Profile\n\n"
+        "Sat's skills include AI engineering, senior software engineering, "
+        "DevOps, FastAPI, React, PostgreSQL, pgvector, and local RAG systems.\n\n"
+        "The Personal Copilot project deadline is phase-based across multiple weeks.",
+        encoding="utf-8",
+    )
     await reset_chunks_table()
     await IngestService().ingest_folder(folder_path=str(vault), source_type="local")
 
@@ -50,9 +58,22 @@ def test_health_endpoint(client: TestClient) -> None:
     assert resp.json()["status"] == "ok"
 
 
-def test_ingest_endpoint_accepts_folder(require_db, client: TestClient) -> None:
+def test_ingest_endpoint_accepts_folder(
+    require_db,
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
     """POST /ingest returns {'status': 'started'} (work happens in background)."""
-    vault = Path(__file__).resolve().parents[2] / "workspace"
+    import app.services.ingestion as ingestion_module
+
+    monkeypatch.setattr(ingestion_module, "get_embeddings", lambda: FakeEmbeddings())
+    vault = tmp_path / "ingest-corpus"
+    vault.mkdir()
+    (vault / "notes.md").write_text(
+        "# Notes\n\nSat works on local RAG.",
+        encoding="utf-8",
+    )
 
     resp = client.post("/ingest", json={"folder_path": str(vault)})
 

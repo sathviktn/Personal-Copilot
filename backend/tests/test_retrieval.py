@@ -13,14 +13,22 @@ import pytest_asyncio
 
 
 @pytest_asyncio.fixture
-async def seeded_retrieval():
+async def seeded_retrieval(tmp_path: Path):
     """Ingest a known document into a clean test DB and yield a retriever."""
     from conftest import reset_chunks_table
 
     from app.services.ingestion import IngestService  # noqa: I001
     from app.services.retrieval import RetrievalService
 
-    vault = Path(__file__).resolve().parents[2] / "workspace"
+    vault = tmp_path / "retrieval-corpus"
+    vault.mkdir()
+    (vault / "sat-profile.md").write_text(
+        "# Sat Profile\n\n"
+        "Sat is a software engineer in Melbourne with skills in AI engineering, "
+        "DevOps, FastAPI, React, PostgreSQL, pgvector, and local RAG systems.\n\n"
+        "The Personal Copilot project deadline is tracked by phase and week.",
+        encoding="utf-8",
+    )
     await reset_chunks_table()
     await IngestService().ingest_folder(folder_path=vault, source_type="local")
     return RetrievalService()
