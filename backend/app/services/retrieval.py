@@ -23,7 +23,7 @@ meaning identical and 0 meaning orthogonal.
 """
 
 from collections.abc import Iterable
-from typing import Protocol
+from typing import Any
 
 from langchain_core.documents import Document
 from sqlalchemy import select
@@ -36,19 +36,7 @@ from app.services.ingestion import get_embeddings
 _embeddings_cache = None
 
 
-class _RetrievedChunk(Protocol):
-    """Fields needed to convert a retrieved row into a LangChain document."""
-
-    content: str
-    file_path: str
-    chunk_index: int
-    page_number: int
-    source_type: str
-
-
-def _rows_to_documents(
-    rows: Iterable[tuple[_RetrievedChunk, float]], min_score: float
-) -> list[Document]:
+def _rows_to_documents(rows: Iterable[Any], min_score: float) -> list[Document]:
     """Convert DB rows into cited documents and drop weak matches."""
     documents: list[Document] = []
     for chunk, dist in rows:
