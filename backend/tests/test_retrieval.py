@@ -7,6 +7,7 @@ clean test database, then hands tests a RetrievalService instance.
 
 from pathlib import Path
 
+import pytest
 import pytest_asyncio
 
 
@@ -79,3 +80,27 @@ async def test_no_results_for_irrelevant_query(
         assert score is None or score < 0.5, (
             f"off-topic query should not match strongly; got score {score}"
         )
+
+
+def test_retrieval_service_reuses_embeddings_client(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """RetrievalService instances should share the Ollama embeddings client."""
+    import app.services.retrieval as retrieval_module
+    from app.services.retrieval import RetrievalService
+
+    created: list[object] = []
+
+    def fake_get_embeddings() -> object:
+        client = object()
+        created.append(client)
+        return client
+
+    monkeypatch.setattr(retrieval_module, "_embeddings_cache", None, raising=False)
+    monkeypatch.setattr(retrieval_module, "get_embeddings", fake_get_embeddings)
+
+    first = RetrievalService()
+    second = RetrievalService()
+
+    assert len(created) == 1
+    assert first._embeddings is second._embeddings

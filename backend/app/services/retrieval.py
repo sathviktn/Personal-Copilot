@@ -29,15 +29,19 @@ from app.core.database import AsyncSessionLocal
 from app.models.chunk import ChunkRecord
 from app.services.ingestion import get_embeddings
 
+_embeddings_cache = None
+
 
 class RetrievalService:
     """Top-k cosine retrieval over the ``chunks`` table."""
 
     def __init__(self) -> None:
-        # Cache the embeddings client on the instance. The client is
-        # cheap to construct, but reusing it lets ``langchain_ollama``
-        # reuse its HTTP connection pool across queries.
-        self._embeddings = get_embeddings()
+        # Reuse the Ollama embeddings client across request-scoped
+        # RetrievalService instances so its HTTP pool stays warm.
+        global _embeddings_cache
+        if _embeddings_cache is None:
+            _embeddings_cache = get_embeddings()
+        self._embeddings = _embeddings_cache
 
     async def retrieve(self, question: str, top_k: int = 10) -> list[Document]:
         """Embed ``question`` and return the ``top_k`` most-similar chunks.

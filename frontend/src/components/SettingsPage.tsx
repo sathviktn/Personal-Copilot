@@ -53,14 +53,25 @@ function NumberField({
 }) {
   const [raw, setRaw] = useState(String(value));
 
+  function handleChange(e: React.ChangeEvent<HTMLInputElement>) {
+    const nextRaw = e.target.value;
+    setRaw(nextRaw);
+    const parsed = parseInt(nextRaw, 10);
+    if (!Number.isNaN(parsed) && parsed >= min && parsed <= max) {
+      onChange(parsed);
+    }
+  }
+
   function handleBlur() {
     const parsed = parseInt(raw, 10);
-    if (!isNaN(parsed) && parsed >= min && parsed <= max) {
-      onChange(parsed);
-    } else {
-      // Reset to the last valid value if the input is out of range.
+    if (Number.isNaN(parsed)) {
       setRaw(String(value));
+      return;
     }
+    // Keep typing responsive, but commit a bounded value before save.
+    const clamped = Math.max(min, Math.min(max, parsed));
+    setRaw(String(clamped));
+    onChange(clamped);
   }
 
   return (
@@ -74,7 +85,7 @@ function NumberField({
         min={min}
         max={max}
         value={raw}
-        onChange={(e) => setRaw(e.target.value)}
+        onChange={handleChange}
         onBlur={handleBlur}
         className="w-32 rounded-lg border border-neutral-300 px-3 py-2 text-sm focus:border-neutral-500 focus:outline-none"
       />

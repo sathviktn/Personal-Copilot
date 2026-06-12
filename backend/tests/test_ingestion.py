@@ -8,6 +8,7 @@ summary shape consumed by the frontend artifacts panel.
 from pathlib import Path
 
 import pytest
+from sqlalchemy import func, select
 
 
 class FakeEmbeddings:
@@ -71,3 +72,41 @@ async def test_ingest_folder_skips_failed_file(
     assert result["status"] == "partial"
     assert statuses["good.md"] == "ingested"
     assert statuses["bad.md"] == "failed"
+
+
+@pytest.mark.asyncio
+async def test_reingesting_empty_file_deletes_stale_chunks(
+    require_db, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A file cleared to empty text must remove its previous chunks."""
+    from conftest import reset_chunks_table
+
+    import app.services.ingestion as ingestion_module
+    from app.core.database import AsyncSessionLocal
+    from app.models.chunk import ChunkRecord
+    from app.services.ingestion import IngestService
+
+    monkeypatch.setattr(ingestion_module, "get_embeddings", lambda: FakeEmbeddings())
+    await reset_chunks_table()
+    note = tmp_path / "notes.md"
+    note.write_text("# Notes\n\nThis file has content.", encoding="utf-8")
+
+    first = await IngestService().ingest_folder(tmp_path)
+    note.write_text("", encoding="utf-8")
+    second = await IngestService().ingest_folder(tmp_path)
+
+    async with AsyncSessionLocal() as session:
+        count = await session.scalar(
+            select(func.count()).where(ChunkRecord.file_path == "notes.md")
+        )
+
+    assert first["files"][0]["chunks"] == 1
+    assert second["files"] == [
+        {
+            "file_path": "notes.md",
+            "status": "ingested",
+            "chunks": 0,
+            "error": None,
+        }
+    ]
+    assert count == 0

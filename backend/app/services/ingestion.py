@@ -174,11 +174,18 @@ class IngestService:
                 chunk_overlap=chunk_overlap,
             )
             if not chunks:
+                async with AsyncSessionLocal() as session:
+                    async with session.begin():
+                        await session.execute(
+                            delete(ChunkRecord).where(
+                                ChunkRecord.file_path == relative_path
+                            )
+                        )
                 return {
                     "file_path": relative_path,
-                    "status": "failed",
+                    "status": "ingested",
                     "chunks": 0,
-                    "error": "No extractable text found",
+                    "error": None,
                 }
             vectors = await embeddings.aembed_documents(
                 [c.page_content for c in chunks]
