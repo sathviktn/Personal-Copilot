@@ -18,7 +18,9 @@ import shutil
 import tempfile
 import time
 from contextlib import asynccontextmanager
+from copy import deepcopy
 from pathlib import Path
+from threading import RLock
 
 import httpx
 from fastapi import BackgroundTasks, FastAPI, File, Form, UploadFile
@@ -214,38 +216,105 @@ async def health() -> HealthResponse:
     )
 
 
-# Module-global ingestion status. Single-user Phase 1 lets us get away
-# with a mutable global; Phase 2's multi-user mode (if it ever comes)
-# will need a per-job ID keyed dict. The frontend polls
-# ``/ingest/status`` every 1 s while a job is running.
-_ingest_status: dict = {
-    "state": "idle",
-    "progress": 0,
-    "folder_label": None,
-    "documents": 0,
-    "documents_done": 0,
-    "chunks": 0,
-    "files": [],
-    "error": None,
-}
+# Process-local ingestion state. Phase 1 is single-process and single-user, so
+# a lightweight in-memory store is enough. The lock keeps concurrent status
+# reads and background-task writes from observing half-updated dictionaries.
+class _IngestStatusStore:
+    """Thread-safe in-memory status holder for the active ingest job."""
+
+    def __init__(self) -> None:
+        self._lock = RLock()
+        self._status = self._new_status(state="idle")
+
+    @staticmethod
+    def _new_status(state: str, folder_label: str | None = None) -> dict:
+        """Build a fresh status payload matching the `/ingest/status` contract."""
+        return {
+            "state": state,
+            "progress": 0,
+            "folder_label": folder_label,
+            "documents": 0,
+            "documents_done": 0,
+            "chunks": 0,
+            "files": [],
+            "error": None,
+        }
+
+    def reset_running(self, folder_label: str | None = None) -> None:
+        """Start a new ingest job and clear artifacts from the previous one."""
+        with self._lock:
+            self._status = self._new_status(state="running", folder_label=folder_label)
+
+    def set_initial_files(self, files: list[dict]) -> None:
+        """Record upload files that were rejected before ingestion started."""
+        with self._lock:
+            self._status["files"] = deepcopy(files)
+
+    def mark_scanned(self, total: int) -> None:
+        """Record the file count discovered by the connector scan step."""
+        with self._lock:
+            self._status["documents"] = total
+            self._status["progress"] = 5
+
+    def mark_progress(self, done: int, total: int) -> None:
+        """Move the progress bar through the embedding phase."""
+        with self._lock:
+            self._status["documents_done"] = done
+            self._status["documents"] = total
+            if total > 0:
+                self._status["progress"] = 5 + int((done / total) * 90)
+
+    def complete(self, result: dict) -> None:
+        """Store final service counts for a normal folder ingest."""
+        with self._lock:
+            self._status.update(
+                state="done",
+                progress=100,
+                documents=result["documents"],
+                documents_done=result["documents"],
+                chunks=result["chunks"],
+                files=deepcopy(result.get("files", [])),
+                error=None,
+            )
+
+    def complete_uploaded(self, files: list[dict]) -> None:
+        """Store final counts for an uploaded folder ingest."""
+        failed = [item for item in files if item["status"] == "failed"]
+        with self._lock:
+            self._status.update(
+                state="done" if not failed else "error",
+                progress=100,
+                documents=sum(1 for item in files if item["status"] == "ingested"),
+                documents_done=len(files),
+                chunks=sum(item["chunks"] for item in files),
+                files=deepcopy(files),
+                error=None
+                if not failed
+                else f"{len(failed)} file(s) could not be ingested",
+            )
+
+    def fail(self, error: str) -> None:
+        """Surface a background-task failure on the polling endpoint."""
+        with self._lock:
+            self._status["state"] = "error"
+            self._status["error"] = error
+
+    def snapshot(self) -> dict:
+        """Return an isolated copy safe for FastAPI to serialize."""
+        with self._lock:
+            return deepcopy(self._status)
+
+
+_ingest_status = _IngestStatusStore()
 
 
 def _reset_ingest_status(folder_label: str | None = None) -> None:
-    """Zero the global status dict and flip ``state`` to ``"running"``.
+    """Zero the status store and flip ``state`` to ``"running"``.
 
     Called at the start of every ingest job so a previous job's totals
     don't bleed into the new one's progress bar.
     """
-    _ingest_status.update(
-        state="running",
-        progress=0,
-        folder_label=folder_label,
-        documents=0,
-        documents_done=0,
-        chunks=0,
-        files=[],
-        error=None,
-    )
+    _ingest_status.reset_running(folder_label)
 
 
 def _on_progress(file_path: str, done: int, total: int) -> None:
@@ -260,26 +329,21 @@ def _on_progress(file_path: str, done: int, total: int) -> None:
       reserves the last 5% for the database write at the end.
     """
     if file_path == "scanned":
-        _ingest_status["documents"] = total
-        _ingest_status["progress"] = 5
+        _ingest_status.mark_scanned(total)
         return
-    _ingest_status["documents_done"] = done
-    _ingest_status["documents"] = total
-    if total > 0:
-        # 5% pre-scan + up to 90% across the embedding pass = 95% before
-        # the DB write. The transactional write at the end flips us
-        # straight to 100% via ``_ingest_status.update(progress=100)``
-        # in ``_run_ingest``.
-        _ingest_status["progress"] = 5 + int((done / total) * 90)
+    # 5% pre-scan + up to 90% across the embedding pass = 95% before
+    # the DB write. The transactional write at the end flips us
+    # straight to 100% via ``_ingest_status.complete`` in ``_run_ingest``.
+    _ingest_status.mark_progress(done, total)
 
 
 async def _run_ingest(folder_path: str, source_type: str) -> None:
     """Background-task wrapper around :meth:`IngestService.ingest_folder`.
 
-    Maintains the global ``_ingest_status`` dict end-to-end. The wrapper
-    is what FastAPI schedules via ``BackgroundTasks``; the actual
-    business logic stays in :class:`~app.services.ingestion.IngestService`
-    so tests can drive it without an HTTP boundary.
+    Maintains the process-local status store end-to-end. The wrapper is
+    what FastAPI schedules via ``BackgroundTasks``; the actual business
+    logic stays in :class:`~app.services.ingestion.IngestService` so
+    tests can drive it without an HTTP boundary.
     """
     _reset_ingest_status(folder_path)
     try:
@@ -290,14 +354,7 @@ async def _run_ingest(folder_path: str, source_type: str) -> None:
         # (the callback only knows about files, not the final chunk
         # total). Setting progress=100 here is what flips the UI to its
         # "done" state.
-        _ingest_status.update(
-            state="done",
-            progress=100,
-            documents=result["documents"],
-            documents_done=result["documents"],
-            chunks=result["chunks"],
-            files=result.get("files", []),
-        )
+        _ingest_status.complete(result)
     except Exception as exc:
         # Catch-all because this is a background task: an uncaught
         # exception here would vanish into the FastAPI event loop with
@@ -305,8 +362,7 @@ async def _run_ingest(folder_path: str, source_type: str) -> None:
         # traceback AND surface the short ``str(exc)`` on the polling
         # endpoint so the UI can show it inline.
         logger.exception("ingest_folder failed for %s", folder_path)
-        _ingest_status["state"] = "error"
-        _ingest_status["error"] = str(exc)
+        _ingest_status.fail(str(exc))
 
 
 async def _run_uploaded_ingest(
@@ -324,7 +380,7 @@ async def _run_uploaded_ingest(
     over that tree.
     """
     _reset_ingest_status(folder_label)
-    _ingest_status["files"] = initial_files
+    _ingest_status.set_initial_files(initial_files)
     try:
         result = await IngestService().ingest_folder(
             folder_path,
@@ -334,24 +390,10 @@ async def _run_uploaded_ingest(
             chunk_overlap=chunk_overlap,
         )
         files = [*initial_files, *result.get("files", [])]
-        failed = [item for item in files if item["status"] == "failed"]
-        _ingest_status.update(
-            state="done" if not failed else "error",
-            progress=100,
-            documents=sum(1 for item in files if item["status"] == "ingested"),
-            documents_done=len(files),
-            chunks=sum(item["chunks"] for item in files),
-            files=files,
-            error=(
-                None
-                if not failed
-                else f"{len(failed)} file(s) could not be ingested"
-            ),
-        )
+        _ingest_status.complete_uploaded(files)
     except Exception as exc:
         logger.exception("uploaded ingest failed for %s", folder_label)
-        _ingest_status["state"] = "error"
-        _ingest_status["error"] = str(exc)
+        _ingest_status.fail(str(exc))
     finally:
         await asyncio.to_thread(shutil.rmtree, folder_path, ignore_errors=True)
 
@@ -487,13 +529,13 @@ async def ingest_upload(
 
 @app.get("/ingest/status")
 async def ingest_status() -> dict:
-    """Return a snapshot of the global ingest status.
+    """Return a snapshot of the current ingest status.
 
-    Returns a *copy* so the caller can't mutate our module-global by
-    accident. Frontend polls this every second; cheap because the dict
-    is tiny and never touches the database.
+    Returns a deep copy so the caller can't mutate process-local status
+    by accident. Frontend polls this every second; cheap because the
+    dict is tiny and never touches the database.
     """
-    return dict(_ingest_status)
+    return _ingest_status.snapshot()
 
 
 @app.post("/query", response_model=QueryResponse)

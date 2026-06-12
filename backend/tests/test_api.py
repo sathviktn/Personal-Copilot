@@ -121,6 +121,22 @@ def test_ingest_upload_rejects_oversized_files(
     ]
 
 
+def test_ingest_status_store_returns_isolated_snapshots() -> None:
+    """Status snapshots must not expose mutable store internals."""
+    from app.main import _IngestStatusStore
+
+    store = _IngestStatusStore()
+    snapshot = store.snapshot()
+    snapshot["files"].append(
+        {"file_path": "leaked.md", "status": "failed", "chunks": 0}
+    )
+    snapshot["state"] = "done"
+
+    fresh_snapshot = store.snapshot()
+    assert fresh_snapshot["files"] == []
+    assert fresh_snapshot["state"] == "idle"
+
+
 def test_safe_relative_path_rejects_empty_and_current_dir() -> None:
     """Upload paths must point to files, not the temp directory root."""
     from app.main import _safe_relative_path
