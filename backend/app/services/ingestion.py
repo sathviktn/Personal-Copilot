@@ -20,6 +20,7 @@ frontend's polling loop. The embedding pass is the slow one (one Ollama
 round-trip per file), so per-file granularity is what the user sees.
 """
 
+import asyncio
 import logging
 from collections.abc import Callable, Iterable
 from datetime import datetime, timezone
@@ -165,7 +166,7 @@ class IngestService:
         """
         relative_path = str(file_path.relative_to(connector.root_path))
         try:
-            documents = connector.load_file(file_path)
+            documents = await asyncio.to_thread(connector.load_file, file_path)
             chunks = chunk_documents(
                 documents,
                 source_type=source_type,
@@ -179,7 +180,9 @@ class IngestService:
                     "chunks": 0,
                     "error": "No extractable text found",
                 }
-            vectors = embeddings.embed_documents([c.page_content for c in chunks])
+            vectors = await embeddings.aembed_documents(
+                [c.page_content for c in chunks]
+            )
             async with AsyncSessionLocal() as session:
                 async with session.begin():
                     await session.execute(

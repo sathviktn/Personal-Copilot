@@ -55,7 +55,7 @@ class RetrievalService:
         """
         # One round-trip to Ollama for the query vector. Cheap relative
         # to the SQL roundtrip on Phase 1 hardware.
-        query_vec = self._embeddings.embed_query(question)
+        query_vec = await self._embeddings.aembed_query(question)
 
         # ``cosine_distance`` is provided by ``pgvector.sqlalchemy``;
         # it compiles down to the ``<=>`` operator at SQL time. We label

@@ -16,6 +16,9 @@ class FakeEmbeddings:
     def embed_documents(self, texts: list[str]) -> list[list[float]]:
         return [[0.01] * 768 for _ in texts]
 
+    async def aembed_documents(self, texts: list[str]) -> list[list[float]]:
+        return self.embed_documents(texts)
+
 
 @pytest.mark.asyncio
 async def test_ingest_folder_reports_file_results(

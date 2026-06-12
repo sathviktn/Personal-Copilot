@@ -12,6 +12,7 @@ Drive variant and at that point an abstract base class
 on ``list_documents`` is enough.
 """
 
+import os
 from collections.abc import Iterable
 from pathlib import Path
 
@@ -83,21 +84,18 @@ class LocalFolderConnector:
     def _iter_files(self) -> Iterable[Path]:
         """Walk ``self.root_path`` and yield files, skipping dot-folders.
 
-        ``rglob("*")`` walks the whole tree; we filter to regular files
-        and reject any path whose *parent* chain contains a name starting
-        with ``.``. The file's own name is allowed to start with ``.``
-        in principle, but no supported loader handles dotfiles anyway.
+        ``os.walk`` lets us prune hidden directories in-place before
+        traversal descends into them. That matters for large vaults where
+        tool folders like ``.git`` or ``.obsidian`` can dwarf user docs.
         """
-        for path in self.root_path.rglob("*"):
-            if not path.is_file():
-                continue
-            # Parts of the relative path *excluding* the filename. We
-            # check every directory component because a top-level
-            # ``.git`` excludes everything beneath it.
-            rel_parts = path.relative_to(self.root_path).parts[:-1]
-            if any(part.startswith(".") for part in rel_parts):
-                continue
-            yield path
+        for root, dirs, files in os.walk(self.root_path):
+            # Mutating ``dirs`` controls os.walk's recursion; filtering a
+            # yielded path after the fact would still pay the I/O cost.
+            dirs[:] = [dirname for dirname in dirs if not dirname.startswith(".")]
+            for filename in files:
+                if filename.startswith("."):
+                    continue
+                yield Path(root) / filename
 
     @staticmethod
     def _loader_for(path: Path):

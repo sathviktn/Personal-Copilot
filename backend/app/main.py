@@ -12,6 +12,7 @@ load-bearing piece of the project's no-hallucination guarantee — keeping
 it next to the route that uses it makes that contract obvious.
 """
 
+import asyncio
 import logging
 import shutil
 import tempfile
@@ -352,7 +353,7 @@ async def _run_uploaded_ingest(
         _ingest_status["state"] = "error"
         _ingest_status["error"] = str(exc)
     finally:
-        shutil.rmtree(folder_path, ignore_errors=True)
+        await asyncio.to_thread(shutil.rmtree, folder_path, ignore_errors=True)
 
 
 def _safe_relative_path(path: str) -> Path | None:
@@ -362,6 +363,8 @@ def _safe_relative_path(path: str) -> Path | None:
     absolute paths and parent traversal so a malicious client cannot
     write outside the temporary ingest folder.
     """
+    if not path.strip() or path == ".":
+        return None
     candidate = Path(path)
     if candidate.is_absolute() or ".." in candidate.parts:
         return None
@@ -399,36 +402,43 @@ async def ingest_upload(
     initial_files: list[dict] = []
     supported_suffixes = {".md", ".pdf"}
 
-    for index, upload in enumerate(files):
-        raw_relative = (
-            relative_paths[index]
-            if index < len(relative_paths)
-            else upload.filename or f"file-{index}"
-        )
-        relative = _safe_relative_path(raw_relative)
-        if relative is None:
-            initial_files.append(
-                {
-                    "file_path": raw_relative,
-                    "status": "failed",
-                    "chunks": 0,
-                    "error": "Unsafe file path",
-                }
+    try:
+        for index, upload in enumerate(files):
+            raw_relative = (
+                relative_paths[index]
+                if index < len(relative_paths)
+                else upload.filename or f"file-{index}"
             )
-            continue
-        if relative.suffix.lower() not in supported_suffixes:
-            initial_files.append(
-                {
-                    "file_path": str(relative),
-                    "status": "failed",
-                    "chunks": 0,
-                    "error": "Unsupported file type",
-                }
+            relative = _safe_relative_path(raw_relative)
+            if relative is None:
+                initial_files.append(
+                    {
+                        "file_path": raw_relative,
+                        "status": "failed",
+                        "chunks": 0,
+                        "error": "Unsafe file path",
+                    }
+                )
+                continue
+            if relative.suffix.lower() not in supported_suffixes:
+                initial_files.append(
+                    {
+                        "file_path": str(relative),
+                        "status": "failed",
+                        "chunks": 0,
+                        "error": "Unsupported file type",
+                    }
+                )
+                continue
+            destination = tmp_root / relative
+            await asyncio.to_thread(
+                destination.parent.mkdir, parents=True, exist_ok=True
             )
-            continue
-        destination = tmp_root / relative
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        destination.write_bytes(await upload.read())
+            content = await upload.read()
+            await asyncio.to_thread(destination.write_bytes, content)
+    except Exception:
+        await asyncio.to_thread(shutil.rmtree, tmp_root, ignore_errors=True)
+        raise
 
     background.add_task(
         _run_uploaded_ingest,
@@ -465,9 +475,12 @@ async def query(req: QueryRequest) -> QueryResponse:
         return QueryResponse(answer=GREETING_RESPONSE, sources=[])
 
     mode_cfg = _MODE_CONFIGS.get(req.mode, _MODE_CONFIGS["medium"])
-    # Mode drives top_k; the explicit field is a fallback for callers
-    # that omit mode entirely (e.g. older test fixtures).
-    effective_top_k = mode_cfg["top_k"]
+    # Mode drives top_k for the current UI, while legacy callers can
+    # still pass top_k alone without sending mode.
+    if "top_k" in req.model_fields_set and "mode" not in req.model_fields_set:
+        effective_top_k = req.top_k
+    else:
+        effective_top_k = mode_cfg["top_k"]
 
     started_at = time.perf_counter()
     retrieval_query = _build_retrieval_query(req)

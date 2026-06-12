@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 import pytest_asyncio
 from fastapi.testclient import TestClient
+from langchain_core.documents import Document
 
 
 class FakeEmbeddings:
@@ -19,6 +20,9 @@ class FakeEmbeddings:
 
     def embed_documents(self, texts: list[str]) -> list[list[float]]:
         return [[0.01] * 768 for _ in texts]
+
+    async def aembed_documents(self, texts: list[str]) -> list[list[float]]:
+        return self.embed_documents(texts)
 
 
 @pytest.fixture
@@ -86,6 +90,53 @@ def test_ingest_upload_accepts_folder_files(
     assert status["files"][0]["status"] == "ingested"
 
 
+def test_safe_relative_path_rejects_empty_and_current_dir() -> None:
+    """Upload paths must point to files, not the temp directory root."""
+    from app.main import _safe_relative_path
+
+    assert _safe_relative_path("") is None
+    assert _safe_relative_path("   ") is None
+    assert _safe_relative_path(".") is None
+
+
+def test_ingest_upload_cleans_temp_folder_on_write_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A failed upload write should not leak the temporary ingest directory."""
+    import app.main as main_module
+
+    temp_upload_root = tmp_path / "upload-temp"
+    client = TestClient(main_module.app, raise_server_exceptions=False)
+    monkeypatch.setattr(
+        main_module.tempfile,
+        "mkdtemp",
+        lambda prefix: str(temp_upload_root),
+    )
+
+    original_write_bytes = Path.write_bytes
+
+    def fail_uploaded_write(path: Path, data: bytes) -> int:
+        if temp_upload_root in path.parents:
+            raise OSError("simulated disk failure")
+        return original_write_bytes(path, data)
+
+    monkeypatch.setattr(Path, "write_bytes", fail_uploaded_write)
+
+    resp = client.post(
+        "/ingest/upload",
+        data={"folder_label": "picked-folder", "relative_paths": "notes.md"},
+        files=[
+            (
+                "files",
+                ("notes.md", b"# Upload Notes", "text/markdown"),
+            )
+        ],
+    )
+
+    assert resp.status_code == 500
+    assert not temp_upload_root.exists()
+
+
 def test_query_endpoint_returns_answer(
     require_ollama, seeded_db, client: TestClient
 ) -> None:
@@ -126,6 +177,49 @@ def test_query_retrieval_text_includes_chat_and_artifact_context() -> None:
     assert "who is that person?" in retrieval_query
     assert "OT FCA report" in retrieval_query
     assert "Kian Shivanna's OT FCA report.pdf" in retrieval_query
+
+
+def test_query_uses_explicit_top_k_when_mode_omitted(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Legacy callers can still set top_k without also sending mode."""
+    import app.main as main_module
+
+    observed: dict[str, int] = {}
+
+    class FakeRetrievalService:
+        async def retrieve(self, question: str, top_k: int) -> list[Document]:
+            observed["top_k"] = top_k
+            return [
+                Document(
+                    page_content="Sat works on Personal Copilot.",
+                    metadata={
+                        "file_path": "notes.md",
+                        "page_number": 1,
+                        "chunk_index": 0,
+                        "score": 0.99,
+                    },
+                )
+            ]
+
+    class FakeChatOllama:
+        def __init__(self, **kwargs) -> None:
+            pass
+
+        async def ainvoke(self, messages):
+            return type(
+                "FakeResponse",
+                (),
+                {"content": "Sat works on Personal Copilot."},
+            )()
+
+    monkeypatch.setattr(main_module, "RetrievalService", FakeRetrievalService)
+    monkeypatch.setattr(main_module, "ChatOllama", FakeChatOllama)
+
+    resp = client.post("/query", json={"question": "What project?", "top_k": 3})
+
+    assert resp.status_code == 200
+    assert observed["top_k"] == 3
 
 
 def test_query_grounded_answer(

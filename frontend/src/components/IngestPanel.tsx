@@ -155,14 +155,14 @@ export const IngestPanel = forwardRef<IngestPanelHandle, IngestPanelProps>(
   useEffect(() => {
     return () => {
       if (pollRef.current !== null) {
-        window.clearInterval(pollRef.current);
+        window.clearTimeout(pollRef.current);
       }
     };
   }, []);
 
   function stopPolling() {
     if (pollRef.current !== null) {
-      window.clearInterval(pollRef.current);
+      window.clearTimeout(pollRef.current);
       pollRef.current = null;
     }
   }
@@ -178,7 +178,8 @@ export const IngestPanel = forwardRef<IngestPanelHandle, IngestPanelProps>(
     stopPolling();
     pollStartRef.current = Date.now();
     completeFiredRef.current = false;
-    pollRef.current = window.setInterval(async () => {
+
+    async function poll() {
       if (Date.now() - pollStartRef.current > POLL_TIMEOUT_MS) {
         stopPolling();
         setStatus((s) => ({
@@ -201,7 +202,10 @@ export const IngestPanel = forwardRef<IngestPanelHandle, IngestPanelProps>(
       } catch {
         // Polling is intentionally tolerant while the backend reloads.
       }
-    }, POLL_INTERVAL_MS);
+      pollRef.current = window.setTimeout(poll, POLL_INTERVAL_MS);
+    }
+
+    pollRef.current = window.setTimeout(poll, POLL_INTERVAL_MS);
   }
 
   async function handleFilesSelected(e: React.ChangeEvent<HTMLInputElement>) {
