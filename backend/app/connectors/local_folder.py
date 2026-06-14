@@ -40,6 +40,10 @@ class LocalFolderConnector:
         # at construction time, so subsequent ``relative_to`` calls are
         # well-defined regardless of how the caller passed the path.
         self.root_path = Path(root_path).resolve()
+        if not self.root_path.exists():
+            raise FileNotFoundError(f"Directory does not exist: {self.root_path}")
+        if not self.root_path.is_dir():
+            raise NotADirectoryError(f"Path is not a directory: {self.root_path}")
 
     def list_documents(self) -> Iterable[Document]:
         """Yield every supported document under the root, in walk order.

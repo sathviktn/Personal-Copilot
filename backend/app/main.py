@@ -19,7 +19,7 @@ import tempfile
 import time
 from contextlib import asynccontextmanager
 from copy import deepcopy
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from threading import RLock
 
 import httpx
@@ -162,6 +162,8 @@ app.add_middleware(
     allow_origins=[
         "http://localhost:5173",
         "http://localhost:5174",
+        "http://127.0.0.1:5173",
+        "http://127.0.0.1:5174",
     ],
     allow_methods=["*"],
     allow_headers=["*"],
@@ -407,8 +409,14 @@ def _safe_relative_path(path: str) -> Path | None:
     """
     if not path.strip() or path == ".":
         return None
-    candidate = Path(path)
-    if candidate.is_absolute() or ".." in candidate.parts:
+    normalized_path = path.replace("\\", "/")
+    if normalized_path.startswith("/"):
+        return None
+    windows_candidate = PureWindowsPath(normalized_path)
+    if windows_candidate.drive or windows_candidate.anchor:
+        return None
+    candidate = Path(normalized_path)
+    if candidate.is_absolute() or candidate.anchor or ".." in candidate.parts:
         return None
     return candidate
 

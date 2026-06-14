@@ -167,6 +167,42 @@ def test_safe_relative_path_rejects_empty_and_current_dir() -> None:
     assert _safe_relative_path(".") is None
 
 
+def test_safe_relative_path_rejects_windows_traversal() -> None:
+    """Backslash traversal must be rejected before writing upload bytes."""
+    from app.main import _safe_relative_path
+
+    assert _safe_relative_path(r"C:\temp\note.md") is None
+    assert _safe_relative_path(r"..\..\etc\passwd") is None
+    assert _safe_relative_path(r"\root-relative.md") is None
+
+
+def test_safe_relative_path_normalizes_windows_separators() -> None:
+    """Safe Windows-style relative paths should stay inside the temp root."""
+    from app.main import _safe_relative_path
+
+    assert _safe_relative_path(r"folder\note.md") == Path("folder/note.md")
+
+
+def test_cors_allows_localhost_and_loopback_dev_origins() -> None:
+    """Developers may open Vite through localhost or 127.0.0.1."""
+    from starlette.middleware.cors import CORSMiddleware
+
+    from app.main import app
+
+    cors_middleware = next(
+        middleware
+        for middleware in app.user_middleware
+        if middleware.cls is CORSMiddleware
+    )
+
+    assert set(cors_middleware.kwargs["allow_origins"]) == {
+        "http://localhost:5173",
+        "http://localhost:5174",
+        "http://127.0.0.1:5173",
+        "http://127.0.0.1:5174",
+    }
+
+
 def test_ingest_upload_cleans_temp_folder_on_write_failure(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

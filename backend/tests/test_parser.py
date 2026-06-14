@@ -117,6 +117,25 @@ def test_file_metadata_preserved(vault: Path) -> None:
     assert md_docs[0].metadata["source"] == "notes.md"
 
 
+def test_missing_root_folder_fails_fast(tmp_path: Path) -> None:
+    """A typo in the ingest folder path should not look like a valid empty ingest."""
+    from app.connectors.local_folder import LocalFolderConnector
+
+    with pytest.raises(FileNotFoundError):
+        LocalFolderConnector(root_path=tmp_path / "missing")
+
+
+def test_file_root_path_fails_fast(tmp_path: Path) -> None:
+    """The local connector only accepts directories as ingest roots."""
+    from app.connectors.local_folder import LocalFolderConnector
+
+    file_path = tmp_path / "notes.md"
+    file_path.write_text("# Notes\n")
+
+    with pytest.raises(NotADirectoryError):
+        LocalFolderConnector(root_path=file_path)
+
+
 def test_loader_for_return_type_is_documented() -> None:
     """The private loader factory still follows the repo-wide type-hint rule."""
     from app.connectors.local_folder import LocalFolderConnector
