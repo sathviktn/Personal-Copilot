@@ -23,7 +23,7 @@ from pathlib import Path, PureWindowsPath
 from threading import RLock
 
 import httpx
-from fastapi import BackgroundTasks, FastAPI, File, Form, UploadFile
+from fastapi import BackgroundTasks, FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_ollama import ChatOllama
@@ -247,6 +247,14 @@ class _IngestStatusStore:
         with self._lock:
             self._status = self._new_status(state="running", folder_label=folder_label)
 
+    def start_running(self, folder_label: str | None = None) -> bool:
+        """Start a job only if no other ingest is currently running."""
+        with self._lock:
+            if self._status["state"] == "running":
+                return False
+            self._status = self._new_status(state="running", folder_label=folder_label)
+            return True
+
     def set_initial_files(self, files: list[dict]) -> None:
         """Record upload files that were rejected before ingestion started."""
         with self._lock:
@@ -347,7 +355,6 @@ async def _run_ingest(folder_path: str, source_type: str) -> None:
     logic stays in :class:`~app.services.ingestion.IngestService` so
     tests can drive it without an HTTP boundary.
     """
-    _reset_ingest_status(folder_path)
     try:
         result = await IngestService().ingest_folder(
             folder_path, source_type, progress=_on_progress
@@ -381,8 +388,6 @@ async def _run_uploaded_ingest(
     temporary folder and this task runs the normal local-folder ingest
     over that tree.
     """
-    _reset_ingest_status(folder_label)
-    _ingest_status.set_initial_files(initial_files)
     try:
         result = await IngestService().ingest_folder(
             folder_path,
@@ -449,6 +454,11 @@ async def ingest(req: IngestRequest, background: BackgroundTasks) -> dict:
     doesn't block on a multi-minute ingest. The frontend then polls
     ``/ingest/status`` for progress.
     """
+    if not _ingest_status.start_running(req.folder_path):
+        raise HTTPException(
+            status_code=409,
+            detail="An ingestion job is already running",
+        )
     background.add_task(_run_ingest, req.folder_path, req.source_type)
     return {"status": "started"}
 
@@ -468,6 +478,11 @@ async def ingest_upload(
     the folder. Unsupported formats are reported as failed artifacts so
     the user can see exactly what was skipped.
     """
+    if not _ingest_status.start_running(folder_label):
+        raise HTTPException(
+            status_code=409,
+            detail="An ingestion job is already running",
+        )
     tmp_root = Path(tempfile.mkdtemp(prefix="personal-copilot-upload-"))
     initial_files: list[dict] = []
     supported_suffixes = {".md", ".pdf"}
@@ -521,9 +536,11 @@ async def ingest_upload(
                     }
                 )
     except Exception:
+        _ingest_status.fail("Upload staging failed")
         await asyncio.to_thread(shutil.rmtree, tmp_root, ignore_errors=True)
         raise
 
+    _ingest_status.set_initial_files(initial_files)
     background.add_task(
         _run_uploaded_ingest,
         str(tmp_root),

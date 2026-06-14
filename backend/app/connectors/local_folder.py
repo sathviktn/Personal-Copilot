@@ -76,7 +76,7 @@ class LocalFolderConnector:
         loader = self._loader_for(resolved)
         if loader is None:
             return []
-        relative = str(resolved.relative_to(self.root_path))
+        relative = resolved.relative_to(self.root_path).as_posix()
         documents = loader.load()
         for doc in documents:
             # Stamp the relative path so downstream code is filesystem-

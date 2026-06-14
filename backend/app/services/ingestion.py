@@ -164,7 +164,7 @@ class IngestService:
         list: one bad PDF should produce a red row for that file, not
         fail the whole folder and hide which file caused the problem.
         """
-        relative_path = str(file_path.relative_to(connector.root_path))
+        relative_path = file_path.relative_to(connector.root_path).as_posix()
         try:
             documents = await asyncio.to_thread(connector.load_file, file_path)
             chunks = chunk_documents(

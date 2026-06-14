@@ -7,10 +7,12 @@ The `seeded_db` fixture creates a deterministic temporary corpus so
 tests never depend on the gitignored local `workspace/` folder.
 """
 
+from io import BytesIO
 from pathlib import Path
 
 import pytest
 import pytest_asyncio
+from fastapi import HTTPException, UploadFile
 from fastapi.testclient import TestClient
 from langchain_core.documents import Document
 
@@ -23,6 +25,17 @@ class FakeEmbeddings:
 
     async def aembed_documents(self, texts: list[str]) -> list[list[float]]:
         return self.embed_documents(texts)
+
+
+class FakeBackgroundTasks:
+    """Collect scheduled background calls without executing them."""
+
+    def __init__(self) -> None:
+        self.tasks: list[tuple] = []
+
+    def add_task(self, func, *args, **kwargs) -> None:
+        """Record a background task exactly like FastAPI would schedule it."""
+        self.tasks.append((func, args, kwargs))
 
 
 @pytest.fixture
@@ -158,6 +171,105 @@ def test_ingest_status_store_returns_isolated_snapshots() -> None:
     assert fresh_snapshot["state"] == "idle"
 
 
+@pytest.mark.asyncio
+async def test_ingest_initializes_status_before_background_task() -> None:
+    """Polling immediately after POST /ingest should see the new running job."""
+    import app.main as main_module
+    from app.models.schemas import IngestRequest
+
+    main_module._ingest_status.complete(
+        {"documents": 2, "chunks": 4, "files": [{"file_path": "old.md"}]}
+    )
+    background = FakeBackgroundTasks()
+
+    resp = await main_module.ingest(
+        IngestRequest(folder_path="/tmp/new-vault"),
+        background,
+    )
+
+    assert resp == {"status": "started"}
+    assert main_module._ingest_status.snapshot()["state"] == "running"
+    assert main_module._ingest_status.snapshot()["folder_label"] == "/tmp/new-vault"
+    assert len(background.tasks) == 1
+
+
+@pytest.mark.asyncio
+async def test_ingest_rejects_concurrent_job() -> None:
+    """A second folder ingest must not start while one is already running."""
+    import app.main as main_module
+    from app.models.schemas import IngestRequest
+
+    main_module._ingest_status.reset_running("active")
+
+    with pytest.raises(HTTPException) as exc_info:
+        await main_module.ingest(
+            IngestRequest(folder_path="/tmp/new-vault"),
+            FakeBackgroundTasks(),
+        )
+
+    assert exc_info.value.status_code == 409
+    assert exc_info.value.detail == "An ingestion job is already running"
+    main_module._ingest_status.fail("test cleanup")
+
+
+@pytest.mark.asyncio
+async def test_ingest_upload_initializes_status_before_background_task(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Polling immediately after upload should see running state and rejections."""
+    import app.main as main_module
+
+    temp_upload_root = tmp_path / "upload-temp"
+    monkeypatch.setattr(
+        main_module.tempfile,
+        "mkdtemp",
+        lambda prefix: str(temp_upload_root),
+    )
+    main_module._ingest_status.complete({"documents": 1, "chunks": 1, "files": []})
+    background = FakeBackgroundTasks()
+
+    resp = await main_module.ingest_upload(
+        background,
+        folder_label="picked-folder",
+        relative_paths=["skip.txt"],
+        files=[UploadFile(file=BytesIO(b"skip me"), filename="skip.txt")],
+    )
+
+    snapshot = main_module._ingest_status.snapshot()
+    assert resp == {"status": "started"}
+    assert snapshot["state"] == "running"
+    assert snapshot["folder_label"] == "picked-folder"
+    assert snapshot["files"] == [
+        {
+            "file_path": "skip.txt",
+            "status": "failed",
+            "chunks": 0,
+            "error": "Unsupported file type",
+        }
+    ]
+    assert len(background.tasks) == 1
+
+
+@pytest.mark.asyncio
+async def test_ingest_upload_rejects_concurrent_job() -> None:
+    """Folder uploads share the same single active ingest slot."""
+    import app.main as main_module
+
+    main_module._ingest_status.reset_running("active")
+
+    with pytest.raises(HTTPException) as exc_info:
+        await main_module.ingest_upload(
+            FakeBackgroundTasks(),
+            folder_label="picked-folder",
+            relative_paths=["notes.md"],
+            files=[UploadFile(file=BytesIO(b"# Notes"), filename="notes.md")],
+        )
+
+    assert exc_info.value.status_code == 409
+    assert exc_info.value.detail == "An ingestion job is already running"
+    main_module._ingest_status.fail("test cleanup")
+
+
 def test_safe_relative_path_rejects_empty_and_current_dir() -> None:
     """Upload paths must point to files, not the temp directory root."""
     from app.main import _safe_relative_path
@@ -277,6 +389,17 @@ def test_query_retrieval_text_includes_chat_and_artifact_context() -> None:
     assert "who is that person?" in retrieval_query
     assert "OT FCA report" in retrieval_query
     assert "Kian Shivanna's OT FCA report.pdf" in retrieval_query
+
+
+@pytest.mark.parametrize("question", ["", "   "])
+def test_query_request_rejects_blank_questions(question: str) -> None:
+    """Blank questions should fail validation before embeddings or retrieval."""
+    from pydantic import ValidationError
+
+    from app.models.schemas import QueryRequest
+
+    with pytest.raises(ValidationError):
+        QueryRequest(question=question)
 
 
 def test_query_uses_explicit_top_k_when_mode_omitted(

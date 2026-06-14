@@ -5,6 +5,7 @@ preservation. The connector is built on LangChain's TextLoader and
 PyPDFLoader under the hood.
 """
 
+import inspect
 from pathlib import Path
 from typing import get_type_hints
 
@@ -115,6 +116,15 @@ def test_file_metadata_preserved(vault: Path) -> None:
 
     assert len(md_docs) == 1
     assert md_docs[0].metadata["source"] == "notes.md"
+
+
+def test_connector_uses_posix_metadata_paths() -> None:
+    """Connector metadata paths must be slash-stable across platforms."""
+    from app.connectors.local_folder import LocalFolderConnector
+
+    source = inspect.getsource(LocalFolderConnector.load_file)
+
+    assert ".as_posix()" in source
 
 
 def test_missing_root_folder_fails_fast(tmp_path: Path) -> None:

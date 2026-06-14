@@ -5,6 +5,7 @@ chunking: per-file status reporting, skip-on-failure semantics, and the
 summary shape consumed by the frontend artifacts panel.
 """
 
+import inspect
 from pathlib import Path
 
 import pytest
@@ -26,6 +27,15 @@ class ShortEmbeddings:
 
     async def aembed_documents(self, texts: list[str]) -> list[list[float]]:
         return []
+
+
+def test_ingest_file_uses_posix_relative_paths() -> None:
+    """Stored logical file paths should not depend on host path separators."""
+    from app.services.ingestion import IngestService
+
+    source = inspect.getsource(IngestService._ingest_file)
+
+    assert "relative_to(connector.root_path).as_posix()" in source
 
 
 @pytest.mark.asyncio

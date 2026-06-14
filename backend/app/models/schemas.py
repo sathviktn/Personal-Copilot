@@ -13,7 +13,7 @@ When adding a field, also update:
 
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 class IngestRequest(BaseModel):
@@ -48,7 +48,7 @@ class QueryRequest(BaseModel):
 
     # The user's natural-language question. No length cap server-side;
     # context-window limits are enforced implicitly by retrieval.
-    question: str
+    question: str = Field(min_length=1)
 
     # Retrieval depth mode. The backend maps each mode to a fixed top_k,
     # num_ctx, and answer-style instruction so the frontend only needs one
@@ -65,6 +65,15 @@ class QueryRequest(BaseModel):
     # final answers must still come from retrieved document chunks.
     conversation_context: str | None = None
     artifact_files: list[str] = Field(default_factory=list)
+
+    @field_validator("question")
+    @classmethod
+    def _reject_blank_question(cls, value: str) -> str:
+        """Reject whitespace-only questions before expensive model calls."""
+        stripped = value.strip()
+        if not stripped:
+            raise ValueError("question must not be blank")
+        return stripped
 
 
 class QuerySource(BaseModel):
