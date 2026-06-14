@@ -15,6 +15,12 @@ FRONTEND_DEV_SCRIPT = REPO_ROOT / "scripts" / "dev-frontend.sh"
 MAKEFILE = REPO_ROOT / "Makefile"
 BACKEND_MAKEFILE = REPO_ROOT / "backend" / "Makefile"
 FRONTEND_MAKEFILE = REPO_ROOT / "frontend" / "Makefile"
+FRONTEND_CLIENT = REPO_ROOT / "frontend" / "src" / "api" / "client.ts"
+FRONTEND_SETTINGS_PAGE = (
+    REPO_ROOT / "frontend" / "src" / "components" / "SettingsPage.tsx"
+)
+FRONTEND_PACKAGE = REPO_ROOT / "frontend" / "package.json"
+FRONTEND_CSS = REPO_ROOT / "frontend" / "src" / "index.css"
 
 
 def test_dev_scripts_exist_and_have_valid_shell_syntax() -> None:
@@ -78,3 +84,28 @@ def test_folder_local_make_dev_targets_delegate_to_matching_process() -> None:
     assert ".PHONY:" in frontend_makefile and "dev" in frontend_makefile
     assert "../scripts/dev-frontend.sh" in frontend_makefile
     assert "../scripts/dev-backend.sh" not in frontend_makefile
+
+
+def test_frontend_api_base_url_strips_trailing_slashes() -> None:
+    """VITE_API_URL with a trailing slash must not produce double-slash paths."""
+    client = FRONTEND_CLIENT.read_text()
+
+    assert ".replace(" in client
+    assert r"/\/+$/" in client
+    assert '""' in client
+
+
+def test_frontend_settings_keep_overlap_below_chunk_size() -> None:
+    """Saved chunk overlap must be clamped below the selected chunk size."""
+    settings_page = FRONTEND_SETTINGS_PAGE.read_text()
+
+    assert "Math.min(1000, chunkSizeVal - 10)" in settings_page
+
+
+def test_frontend_markdown_typography_plugin_is_configured() -> None:
+    """`prose` classes require the Tailwind typography plugin dependency + CSS hook."""
+    package_json = FRONTEND_PACKAGE.read_text()
+    index_css = FRONTEND_CSS.read_text()
+
+    assert '"@tailwindcss/typography"' in package_json
+    assert '@plugin "@tailwindcss/typography";' in index_css

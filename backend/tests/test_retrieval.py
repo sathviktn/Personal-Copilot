@@ -12,6 +12,40 @@ import pytest
 import pytest_asyncio
 
 
+class FakeQueryEmbeddings:
+    """Embedding stub for retrieval unit tests."""
+
+    async def aembed_query(self, question: str) -> list[float]:
+        return [0.01] * 768
+
+
+class FakeRetrievalResult:
+    """Result object exposing SQLAlchemy's `.all()` shape."""
+
+    def all(self) -> list:
+        chunk = SimpleNamespace(
+            content="Sat builds local RAG",
+            file_path="notes.md",
+            chunk_index=0,
+            page_number=1,
+            source_type="local",
+        )
+        return [(chunk, 0.1)]
+
+
+class FakeRetrievalSession:
+    """AsyncSession stand-in for retrieval tests."""
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, exc_type, exc, tb) -> None:
+        return None
+
+    async def execute(self, stmt) -> FakeRetrievalResult:
+        return FakeRetrievalResult()
+
+
 @pytest_asyncio.fixture
 async def seeded_retrieval(tmp_path: Path):
     """Ingest a known document into a clean test DB and yield a retriever."""
@@ -138,3 +172,24 @@ def test_rows_to_documents_filters_below_similarity_threshold() -> None:
 
     assert [doc.metadata["file_path"] for doc in docs] == ["high.md"]
     assert docs[0].metadata["score"] == pytest.approx(0.8)
+
+
+async def test_retrieve_embeds_query_and_maps_rows(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """retrieve() should execute the vector query and map rows to documents."""
+    import app.services.retrieval as retrieval_module
+    from app.services.retrieval import RetrievalService
+
+    monkeypatch.setattr(retrieval_module, "_embeddings_cache", FakeQueryEmbeddings())
+    monkeypatch.setattr(
+        retrieval_module,
+        "AsyncSessionLocal",
+        lambda: FakeRetrievalSession(),
+    )
+
+    docs = await RetrievalService().retrieve("What does Sat build?", top_k=1)
+
+    assert len(docs) == 1
+    assert docs[0].page_content == "Sat builds local RAG"
+    assert docs[0].metadata["score"] == pytest.approx(0.9)

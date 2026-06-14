@@ -171,6 +171,224 @@ def test_ingest_status_store_returns_isolated_snapshots() -> None:
     assert fresh_snapshot["state"] == "idle"
 
 
+def test_system_prompt_for_fast_mode_includes_style() -> None:
+    """Mode-specific prompts append the requested answer style."""
+    from app.main import _system_prompt_for_mode
+
+    assert "1–3 sentences maximum" in _system_prompt_for_mode("fast")
+
+
+def test_reset_ingest_status_sets_running_state() -> None:
+    """Compatibility reset helper should still delegate to the status store."""
+    import app.main as main_module
+
+    main_module._reset_ingest_status("manual")
+
+    snapshot = main_module._ingest_status.snapshot()
+    assert snapshot["state"] == "running"
+    assert snapshot["folder_label"] == "manual"
+    main_module._ingest_status.fail("test cleanup")
+
+
+def test_progress_with_zero_total_does_not_divide() -> None:
+    """Progress callbacks may report zero files without changing percent math."""
+    import app.main as main_module
+
+    main_module._reset_ingest_status("manual")
+    main_module._on_progress("empty.md", 0, 0)
+
+    snapshot = main_module._ingest_status.snapshot()
+    assert snapshot["documents"] == 0
+    assert snapshot["progress"] == 0
+    main_module._ingest_status.fail("test cleanup")
+
+
+def test_progress_with_positive_total_updates_percent() -> None:
+    """Normal progress events should map into the 5-95 percent band."""
+    import app.main as main_module
+
+    main_module._reset_ingest_status("manual")
+    main_module._on_progress("notes.md", 1, 2)
+
+    snapshot = main_module._ingest_status.snapshot()
+    assert snapshot["documents"] == 2
+    assert snapshot["documents_done"] == 1
+    assert snapshot["progress"] == 50
+    main_module._ingest_status.fail("test cleanup")
+
+
+@pytest.mark.asyncio
+async def test_health_dependency_probes_fail_closed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Health probes should return false rather than leaking dependency errors."""
+    import app.main as main_module
+
+    class BrokenClient:
+        async def __aenter__(self):
+            raise OSError("ollama down")
+
+        async def __aexit__(self, exc_type, exc, tb) -> None:
+            return None
+
+    class BrokenSession:
+        async def __aenter__(self):
+            raise OSError("db down")
+
+        async def __aexit__(self, exc_type, exc, tb) -> None:
+            return None
+
+    monkeypatch.setattr(
+        main_module.httpx,
+        "AsyncClient",
+        lambda timeout: BrokenClient(),
+    )
+    monkeypatch.setattr(main_module, "AsyncSessionLocal", lambda: BrokenSession())
+
+    assert await main_module._ollama_healthy() is False
+    assert await main_module._db_healthy() is False
+
+
+@pytest.mark.asyncio
+async def test_db_health_returns_true_on_success(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A successful SELECT 1 should mark the DB dependency healthy."""
+    import app.main as main_module
+
+    class HealthySession:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc, tb) -> None:
+            return None
+
+        async def execute(self, stmt) -> None:
+            return None
+
+    monkeypatch.setattr(main_module, "AsyncSessionLocal", lambda: HealthySession())
+
+    assert await main_module._db_healthy() is True
+
+
+@pytest.mark.asyncio
+async def test_lifespan_initializes_database(monkeypatch: pytest.MonkeyPatch) -> None:
+    """FastAPI lifespan should call init_db before yielding control."""
+    import app.main as main_module
+
+    calls: list[str] = []
+
+    async def fake_init_db() -> None:
+        calls.append("init")
+
+    monkeypatch.setattr(main_module, "init_db", fake_init_db)
+
+    async with main_module.lifespan(main_module.app):
+        calls.append("inside")
+
+    assert calls == ["init", "inside"]
+
+
+@pytest.mark.asyncio
+async def test_run_ingest_updates_done_status(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Background folder ingest should mark the status store done on success."""
+    import app.main as main_module
+
+    class FakeIngestService:
+        async def ingest_folder(self, folder_path, source_type, progress):
+            progress("scanned", 0, 1)
+            return {"documents": 1, "chunks": 2, "files": [{"file_path": "a.md"}]}
+
+    monkeypatch.setattr(main_module, "IngestService", FakeIngestService)
+    main_module._reset_ingest_status("manual")
+
+    await main_module._run_ingest("/tmp/vault", "local")
+
+    snapshot = main_module._ingest_status.snapshot()
+    assert snapshot["state"] == "done"
+    assert snapshot["chunks"] == 2
+
+
+@pytest.mark.asyncio
+async def test_run_ingest_records_background_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Background folder ingest exceptions should surface through status."""
+    import app.main as main_module
+
+    class BrokenIngestService:
+        async def ingest_folder(self, folder_path, source_type, progress):
+            raise RuntimeError("ingest failed")
+
+    monkeypatch.setattr(main_module, "IngestService", BrokenIngestService)
+    main_module._reset_ingest_status("manual")
+
+    await main_module._run_ingest("/tmp/vault", "local")
+
+    snapshot = main_module._ingest_status.snapshot()
+    assert snapshot["state"] == "error"
+    assert snapshot["error"] == "ingest failed"
+
+
+@pytest.mark.asyncio
+async def test_run_uploaded_ingest_cleans_temp_and_records_result(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Uploaded ingest should merge initial failures and remove the temp tree."""
+    import app.main as main_module
+
+    class FakeIngestService:
+        async def ingest_folder(self, *args, **kwargs):
+            return {
+                "files": [
+                    {
+                        "file_path": "ok.md",
+                        "status": "ingested",
+                        "chunks": 1,
+                        "error": None,
+                    }
+                ]
+            }
+
+    temp_root = tmp_path / "upload"
+    temp_root.mkdir()
+    monkeypatch.setattr(main_module, "IngestService", FakeIngestService)
+    main_module._reset_ingest_status("upload")
+
+    await main_module._run_uploaded_ingest(str(temp_root), "upload", [])
+
+    snapshot = main_module._ingest_status.snapshot()
+    assert snapshot["state"] == "done"
+    assert snapshot["documents"] == 1
+    assert not temp_root.exists()
+
+
+@pytest.mark.asyncio
+async def test_run_uploaded_ingest_records_failure_and_cleans_temp(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Uploaded ingest failures should still remove temporary files."""
+    import app.main as main_module
+
+    class BrokenIngestService:
+        async def ingest_folder(self, *args, **kwargs):
+            raise RuntimeError("upload failed")
+
+    temp_root = tmp_path / "upload"
+    temp_root.mkdir()
+    monkeypatch.setattr(main_module, "IngestService", BrokenIngestService)
+    main_module._reset_ingest_status("upload")
+
+    await main_module._run_uploaded_ingest(str(temp_root), "upload", [])
+
+    snapshot = main_module._ingest_status.snapshot()
+    assert snapshot["state"] == "error"
+    assert snapshot["error"] == "upload failed"
+    assert not temp_root.exists()
+
+
 @pytest.mark.asyncio
 async def test_ingest_initializes_status_before_background_task() -> None:
     """Polling immediately after POST /ingest should see the new running job."""
@@ -245,6 +463,43 @@ async def test_ingest_upload_initializes_status_before_background_task(
             "status": "failed",
             "chunks": 0,
             "error": "Unsupported file type",
+        }
+    ]
+    assert len(background.tasks) == 1
+
+
+@pytest.mark.asyncio
+async def test_ingest_upload_records_unsafe_paths_before_background_task(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Unsafe upload paths should become failed rows and never be written."""
+    import app.main as main_module
+
+    temp_upload_root = tmp_path / "upload-temp"
+    monkeypatch.setattr(
+        main_module.tempfile,
+        "mkdtemp",
+        lambda prefix: str(temp_upload_root),
+    )
+    main_module._ingest_status.complete({"documents": 1, "chunks": 1, "files": []})
+    background = FakeBackgroundTasks()
+
+    resp = await main_module.ingest_upload(
+        background,
+        folder_label="picked-folder",
+        relative_paths=[r"..\secret.md"],
+        files=[UploadFile(file=BytesIO(b"# Secret"), filename="secret.md")],
+    )
+
+    snapshot = main_module._ingest_status.snapshot()
+    assert resp == {"status": "started"}
+    assert snapshot["files"] == [
+        {
+            "file_path": r"..\secret.md",
+            "status": "failed",
+            "chunks": 0,
+            "error": "Unsafe file path",
         }
     ]
     assert len(background.tasks) == 1
@@ -443,6 +698,30 @@ def test_query_uses_explicit_top_k_when_mode_omitted(
 
     assert resp.status_code == 200
     assert observed["top_k"] == 3
+
+
+def test_query_uses_mode_top_k_when_mode_present(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Current UI mode should drive top_k even when top_k is also sent."""
+    import app.main as main_module
+
+    observed: dict[str, int] = {}
+
+    class FakeRetrievalService:
+        async def retrieve(self, question: str, top_k: int) -> list[Document]:
+            observed["top_k"] = top_k
+            return []
+
+    monkeypatch.setattr(main_module, "RetrievalService", FakeRetrievalService)
+
+    resp = client.post(
+        "/query",
+        json={"question": "What project?", "mode": "fast", "top_k": 50},
+    )
+
+    assert resp.status_code == 200
+    assert observed["top_k"] == 5
 
 
 def test_query_grounded_answer(

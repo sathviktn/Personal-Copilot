@@ -106,6 +106,43 @@ def test_obsidian_hidden_folders_skipped(vault: Path) -> None:
     )
 
 
+def test_hidden_files_are_skipped(tmp_path: Path) -> None:
+    """Dotfiles should not be loaded even when they have a supported suffix."""
+    from app.connectors.local_folder import LocalFolderConnector
+
+    (tmp_path / ".secret.md").write_text("hidden", encoding="utf-8")
+    (tmp_path / "visible.md").write_text("visible", encoding="utf-8")
+
+    connector = LocalFolderConnector(root_path=tmp_path)
+    sources = [doc.metadata["source"] for doc in connector.list_documents()]
+
+    assert sources == ["visible.md"]
+
+
+def test_iter_supported_files_filters_unsupported_files(tmp_path: Path) -> None:
+    """Only files with a configured loader should reach ingestion."""
+    from app.connectors.local_folder import LocalFolderConnector
+
+    (tmp_path / "notes.md").write_text("notes", encoding="utf-8")
+    (tmp_path / "archive.zip").write_text("zip", encoding="utf-8")
+
+    connector = LocalFolderConnector(root_path=tmp_path)
+    supported = [path.name for path in connector.iter_supported_files()]
+
+    assert supported == ["notes.md"]
+
+
+def test_load_file_returns_empty_for_unsupported_file(tmp_path: Path) -> None:
+    """Unsupported files should be ignored by host-path ingestion."""
+    from app.connectors.local_folder import LocalFolderConnector
+
+    unsupported = tmp_path / "archive.zip"
+    unsupported.write_text("zip", encoding="utf-8")
+    connector = LocalFolderConnector(root_path=tmp_path)
+
+    assert connector.load_file(unsupported) == []
+
+
 def test_file_metadata_preserved(vault: Path) -> None:
     from app.connectors.local_folder import LocalFolderConnector
 

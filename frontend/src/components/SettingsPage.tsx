@@ -83,14 +83,21 @@ export function SettingsPage({ settings, onSave, onClose }: SettingsPageProps) {
   const [saved, setSaved] = useState(false);
 
   function handleSave() {
+    const chunkSizeVal = parseBoundedNumber(
+      draft.chunkSize,
+      settings.chunkSize,
+      100,
+      4000,
+    );
+    const chunkOverlapVal = parseBoundedNumber(
+      draft.chunkOverlap,
+      settings.chunkOverlap,
+      0,
+      Math.min(1000, chunkSizeVal - 10),
+    );
     const next = {
-      chunkSize: parseBoundedNumber(draft.chunkSize, settings.chunkSize, 100, 4000),
-      chunkOverlap: parseBoundedNumber(
-        draft.chunkOverlap,
-        settings.chunkOverlap,
-        0,
-        1000,
-      ),
+      chunkSize: chunkSizeVal,
+      chunkOverlap: chunkOverlapVal,
     };
     onSave(next);
     setDraft({
@@ -103,7 +110,15 @@ export function SettingsPage({ settings, onSave, onClose }: SettingsPageProps) {
 
   const normalizedDraft = {
     chunkSize: parseBoundedNumber(draft.chunkSize, settings.chunkSize, 100, 4000),
-    chunkOverlap: parseBoundedNumber(draft.chunkOverlap, settings.chunkOverlap, 0, 1000),
+    chunkOverlap: parseBoundedNumber(
+      draft.chunkOverlap,
+      settings.chunkOverlap,
+      0,
+      Math.min(
+        1000,
+        parseBoundedNumber(draft.chunkSize, settings.chunkSize, 100, 4000) - 10,
+      ),
+    ),
   };
   const dirty =
     normalizedDraft.chunkSize !== settings.chunkSize ||

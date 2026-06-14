@@ -43,6 +43,7 @@ logger = logging.getLogger(__name__)
 # post-scan event and ``files_done`` is 0; otherwise it's a real path
 # and ``files_done`` is 1..files_total.
 ProgressCallback = Callable[[str, int, int], None]
+EMBEDDING_BATCH_SIZE = 32
 
 
 def _sanitize_chunk_text(text: str) -> str:
@@ -90,6 +91,8 @@ def chunk_documents(
     effective_overlap = (
         chunk_overlap if chunk_overlap is not None else settings.chunk_overlap
     )
+    if effective_overlap >= effective_size:
+        raise ValueError("chunk_overlap must be smaller than chunk_size")
     splitter = RecursiveCharacterTextSplitter(
         chunk_size=effective_size,
         chunk_overlap=effective_overlap,
@@ -146,6 +149,22 @@ def get_embeddings() -> OllamaEmbeddings:
     )
 
 
+async def _embed_chunks_batched(
+    chunks: list[Document],
+    embeddings: OllamaEmbeddings,
+    batch_size: int = EMBEDDING_BATCH_SIZE,
+) -> list[list[float]]:
+    """Embed chunks in bounded batches so large PDFs do not overwhelm Ollama."""
+    vectors: list[list[float]] = []
+    for index in range(0, len(chunks), batch_size):
+        batch = chunks[index : index + batch_size]
+        batch_vectors = await embeddings.aembed_documents(
+            [chunk.page_content for chunk in batch]
+        )
+        vectors.extend(batch_vectors)
+    return vectors
+
+
 class IngestService:
     """End-to-end folder ingestion: connector → chunk → embed → pgvector."""
 
@@ -187,9 +206,7 @@ class IngestService:
                     "chunks": 0,
                     "error": None,
                 }
-            vectors = await embeddings.aembed_documents(
-                [c.page_content for c in chunks]
-            )
+            vectors = await _embed_chunks_batched(chunks, embeddings)
             async with AsyncSessionLocal() as session:
                 async with session.begin():
                     await session.execute(

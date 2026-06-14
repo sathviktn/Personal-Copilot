@@ -9,6 +9,7 @@ import inspect
 from pathlib import Path
 
 import pytest
+from langchain_core.documents import Document
 from sqlalchemy import func, select
 
 
@@ -27,6 +28,207 @@ class ShortEmbeddings:
 
     async def aembed_documents(self, texts: list[str]) -> list[list[float]]:
         return []
+
+
+class RecordingEmbeddings:
+    """Embedding stub that records each batch request size."""
+
+    def __init__(self) -> None:
+        self.batch_sizes: list[int] = []
+
+    async def aembed_documents(self, texts: list[str]) -> list[list[float]]:
+        self.batch_sizes.append(len(texts))
+        return [[0.01] * 768 for _ in texts]
+
+
+class FakeTx:
+    """Async context manager used by fake DB sessions."""
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, exc_type, exc, tb) -> None:
+        return None
+
+
+class FakeSession:
+    """Small AsyncSession stand-in for unit tests that avoid Postgres."""
+
+    def __init__(self) -> None:
+        self.executed = []
+        self.added = []
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, exc_type, exc, tb) -> None:
+        return None
+
+    def begin(self) -> FakeTx:
+        return FakeTx()
+
+    async def execute(self, stmt) -> None:
+        self.executed.append(stmt)
+
+    def add_all(self, records) -> None:
+        self.added.extend(list(records))
+
+
+@pytest.mark.asyncio
+async def test_embed_chunks_batches_large_files() -> None:
+    """Large files should not send every chunk to Ollama in one request."""
+    from app.services.ingestion import _embed_chunks_batched
+
+    embeddings = RecordingEmbeddings()
+    chunks = [
+        Document(page_content=f"chunk {index}", metadata={})
+        for index in range(65)
+    ]
+
+    vectors = await _embed_chunks_batched(chunks, embeddings, batch_size=32)
+
+    assert embeddings.batch_sizes == [32, 32, 1]
+    assert len(vectors) == 65
+
+
+@pytest.mark.asyncio
+async def test_ingest_file_writes_successful_chunks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """_ingest_file should delete stale rows and add fresh chunk records."""
+    import app.services.ingestion as ingestion_module
+    from app.connectors.local_folder import LocalFolderConnector
+    from app.services.ingestion import IngestService
+
+    note = tmp_path / "notes.md"
+    note.write_text("# Notes\n\nLocal RAG memory.", encoding="utf-8")
+    connector = LocalFolderConnector(tmp_path)
+    fake_session = FakeSession()
+    monkeypatch.setattr(ingestion_module, "AsyncSessionLocal", lambda: fake_session)
+
+    result = await IngestService()._ingest_file(
+        note,
+        connector,
+        FakeEmbeddings(),
+        source_type="local",
+    )
+
+    assert result["status"] == "ingested"
+    assert result["file_path"] == "notes.md"
+    assert result["chunks"] == 1
+    assert len(fake_session.added) == 1
+
+
+@pytest.mark.asyncio
+async def test_ingest_file_deletes_stale_rows_for_empty_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Empty supported files still clear previously indexed chunks."""
+    import app.services.ingestion as ingestion_module
+    from app.connectors.local_folder import LocalFolderConnector
+    from app.services.ingestion import IngestService
+
+    note = tmp_path / "empty.md"
+    note.write_text("", encoding="utf-8")
+    connector = LocalFolderConnector(tmp_path)
+    fake_session = FakeSession()
+    monkeypatch.setattr(ingestion_module, "AsyncSessionLocal", lambda: fake_session)
+
+    result = await IngestService()._ingest_file(
+        note,
+        connector,
+        FakeEmbeddings(),
+        source_type="local",
+    )
+
+    assert result == {
+        "file_path": "empty.md",
+        "status": "ingested",
+        "chunks": 0,
+        "error": None,
+    }
+    assert fake_session.executed
+
+
+@pytest.mark.asyncio
+async def test_ingest_file_reports_loader_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A loader failure should become a failed file artifact."""
+    from app.connectors.local_folder import LocalFolderConnector
+    from app.services.ingestion import IngestService
+
+    note = tmp_path / "bad.md"
+    note.write_text("# Bad", encoding="utf-8")
+    connector = LocalFolderConnector(tmp_path)
+
+    def fail_load_file(file_path: Path):
+        raise OSError("simulated loader failure")
+
+    monkeypatch.setattr(connector, "load_file", fail_load_file)
+
+    result = await IngestService()._ingest_file(
+        note,
+        connector,
+        FakeEmbeddings(),
+        source_type="local",
+    )
+
+    assert result["status"] == "failed"
+    assert result["file_path"] == "bad.md"
+    assert "simulated loader failure" in result["error"]
+
+
+@pytest.mark.asyncio
+async def test_ingest_folder_orchestrates_files_and_progress(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """ingest_folder should scan, process files, report progress, and summarize."""
+    import app.services.ingestion as ingestion_module
+    from app.services.ingestion import IngestService
+
+    file_paths = [tmp_path / "one.md", tmp_path / "two.md"]
+
+    class FakeConnector:
+        def __init__(self, root_path: Path) -> None:
+            self.root_path = root_path
+
+        def iter_supported_files(self):
+            return iter(file_paths)
+
+    async def fake_ingest_file(
+        self,
+        file_path,
+        connector,
+        embeddings,
+        source_type,
+        chunk_size=None,
+        chunk_overlap=None,
+    ):
+        return {
+            "file_path": file_path.name,
+            "status": "ingested" if file_path.name == "one.md" else "failed",
+            "chunks": 2 if file_path.name == "one.md" else 0,
+            "error": None if file_path.name == "one.md" else "bad file",
+        }
+
+    events: list[tuple[str, int, int]] = []
+    monkeypatch.setattr(ingestion_module, "LocalFolderConnector", FakeConnector)
+    monkeypatch.setattr(ingestion_module, "get_embeddings", lambda: object())
+    monkeypatch.setattr(IngestService, "_ingest_file", fake_ingest_file)
+
+    result = await IngestService().ingest_folder(
+        tmp_path,
+        progress=lambda file_path, done, total: events.append(
+            (file_path, done, total)
+        ),
+    )
+
+    assert events == [("scanned", 0, 2), ("one.md", 1, 2), ("two.md", 2, 2)]
+    assert result["status"] == "partial"
+    assert result["documents"] == 1
+    assert result["chunks"] == 2
 
 
 def test_ingest_file_uses_posix_relative_paths() -> None:

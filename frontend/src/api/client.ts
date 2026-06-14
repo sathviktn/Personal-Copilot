@@ -26,7 +26,10 @@
  * env var prefixed with `VITE_` is exposed to client code). The default
  * matches `uvicorn`'s default bind in the README quickstart.
  */
-const BASE_URL = import.meta.env.VITE_API_URL ?? "http://localhost:8000";
+const BASE_URL = (import.meta.env.VITE_API_URL ?? "http://localhost:8000").replace(
+  /\/+$/,
+  "",
+);
 
 /** Response body of `GET /health`. */
 export interface HealthResponse {

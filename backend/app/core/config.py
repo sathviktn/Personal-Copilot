@@ -21,7 +21,9 @@ Two non-obvious design choices live here:
    ``postgres_dsn``). Both bind to the same field; neither has to change.
 """
 
-from pydantic import AliasChoices, Field
+from typing import Self
+
+from pydantic import AliasChoices, Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -45,11 +47,11 @@ class Settings(BaseSettings):
         case_sensitive=False,
     )
 
-    # Tokens per chunk fed into the embedding model. 512 is the sweet spot
+    # Tokens per chunk fed into the embedding model. 400 is the sweet spot
     # for nomic-embed-text — large enough to carry a paragraph's worth of
     # context, small enough that the model doesn't truncate.
     chunk_size: int = Field(
-        default=512,
+        default=400,
         validation_alias=AliasChoices("CHUNK_SIZE", "chunk_size"),
     )
 
@@ -57,7 +59,7 @@ class Settings(BaseSettings):
     # sentence at a chunk boundary from being unfindable; ~12% of chunk
     # size is the conventional default.
     chunk_overlap: int = Field(
-        default=64,
+        default=50,
         validation_alias=AliasChoices("CHUNK_OVERLAP", "chunk_overlap"),
     )
 
@@ -112,6 +114,13 @@ class Settings(BaseSettings):
             "POSTGRES_DSN", "DATABASE_URL", "postgres_dsn"
         ),
     )
+
+    @model_validator(mode="after")
+    def _validate_chunk_window(self) -> Self:
+        """Ensure user-provided chunk settings cannot crash the splitter."""
+        if self.chunk_overlap >= self.chunk_size:
+            raise ValueError("chunk_overlap must be smaller than chunk_size")
+        return self
 
 
 # Module-level singleton. Importing ``settings`` from anywhere in the app

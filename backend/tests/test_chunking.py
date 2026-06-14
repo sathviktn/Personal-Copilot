@@ -95,3 +95,41 @@ def test_nul_bytes_removed_before_database_insert() -> None:
 
     assert chunks
     assert all("\x00" not in chunk.page_content for chunk in chunks)
+
+
+def test_chunk_settings_defaults_match_documented_env_values() -> None:
+    """Runtime defaults should match README/docs/.env.example quickstart values."""
+    from app.core.config import Settings
+
+    settings = Settings(_env_file=None)
+
+    assert settings.chunk_size == 400
+    assert settings.chunk_overlap == 50
+
+
+def test_chunk_overlap_must_be_smaller_than_chunk_size() -> None:
+    """Invalid user settings should fail before LangChain splitter construction."""
+    from app.services.ingestion import chunk_documents
+
+    doc = Document(page_content="small note", metadata={"source": "notes.md"})
+
+    try:
+        chunk_documents([doc], chunk_size=100, chunk_overlap=100)
+    except ValueError as exc:
+        assert "chunk_overlap must be smaller than chunk_size" in str(exc)
+    else:
+        raise AssertionError("expected invalid chunk settings to raise ValueError")
+
+
+def test_settings_reject_invalid_chunk_overlap() -> None:
+    """Bad env settings should fail during config loading, before runtime ingest."""
+    from pydantic import ValidationError
+
+    from app.core.config import Settings
+
+    try:
+        Settings(chunk_size=100, chunk_overlap=100, _env_file=None)
+    except ValidationError as exc:
+        assert "chunk_overlap must be smaller than chunk_size" in str(exc)
+    else:
+        raise AssertionError("expected invalid settings to raise ValidationError")
