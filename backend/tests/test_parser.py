@@ -6,8 +6,10 @@ PyPDFLoader under the hood.
 """
 
 from pathlib import Path
+from typing import get_type_hints
 
 import pytest
+from langchain_community.document_loaders import PyPDFLoader, TextLoader
 
 
 def _build_minimal_pdf(text: str) -> bytes:
@@ -113,3 +115,12 @@ def test_file_metadata_preserved(vault: Path) -> None:
 
     assert len(md_docs) == 1
     assert md_docs[0].metadata["source"] == "notes.md"
+
+
+def test_loader_for_return_type_is_documented() -> None:
+    """The private loader factory still follows the repo-wide type-hint rule."""
+    from app.connectors.local_folder import LocalFolderConnector
+
+    hints = get_type_hints(LocalFolderConnector._loader_for)
+
+    assert hints["return"] == TextLoader | PyPDFLoader | None

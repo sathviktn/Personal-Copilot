@@ -98,7 +98,7 @@ class LocalFolderConnector:
                 yield Path(root) / filename
 
     @staticmethod
-    def _loader_for(path: Path):
+    def _loader_for(path: Path) -> TextLoader | PyPDFLoader | None:
         """Return a LangChain loader instance for the given file, or None.
 
         Returning ``None`` is how ``list_documents`` discovers and

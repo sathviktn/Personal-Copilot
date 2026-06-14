@@ -71,7 +71,6 @@ def _to_async_dsn(dsn: str) -> str:
 # a performance preference.
 engine = create_async_engine(
     _to_async_dsn(settings.postgres_dsn),
-    future=True,
     poolclass=NullPool,
 )
 
