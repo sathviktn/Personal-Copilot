@@ -76,7 +76,12 @@ def _rows_to_documents(rows: Iterable[Any], min_score: float) -> list[Document]:
 class RetrievalService:
     """Top-k cosine retrieval over the ``chunks`` table."""
 
-    async def retrieve(self, question: str, top_k: int = 10) -> list[Document]:
+    async def retrieve(
+        self,
+        question: str,
+        top_k: int = 10,
+        file_paths: list[str] | None = None,
+    ) -> list[Document]:
         """Embed ``question`` and return the ``top_k`` most-similar chunks.
 
         Args:
@@ -84,6 +89,9 @@ class RetrievalService:
             top_k: Number of chunks to return. Bounded 1..50 at the API
                 layer (:class:`~app.models.schemas.QueryRequest`) and clamped
                 to at least 1 here for direct service callers.
+            file_paths: Optional exact source paths to restrict retrieval to.
+                Used for current-chat artifact lookup without polluting the
+                embedded query text with filenames.
 
         Returns:
             Up to ``top_k`` LangChain ``Document``s, ordered by
@@ -104,9 +112,13 @@ class RetrievalService:
         distance = ChunkRecord.embedding.cosine_distance(query_vec)
         max_distance = 1.0 - settings.retrieval_min_score
 
+        filters = [distance <= max_distance]
+        if file_paths:
+            filters.append(ChunkRecord.file_path.in_(file_paths))
+
         stmt = (
             select(ChunkRecord, distance.label("distance"))
-            .where(distance <= max_distance)
+            .where(*filters)
             .order_by(distance)
             .limit(top_k)
         )

@@ -73,6 +73,22 @@ def test_health_endpoint(client: TestClient) -> None:
     assert resp.json()["status"] == "ok"
 
 
+@pytest.mark.asyncio
+async def test_lifespan_continues_when_db_initialization_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Startup should not prevent /health from reporting DB as unavailable."""
+    import app.main as main_module
+
+    async def fail_init_db() -> None:
+        raise ConnectionError("database is still starting")
+
+    monkeypatch.setattr(main_module, "init_db", fail_init_db)
+
+    async with main_module.lifespan(main_module.app):
+        assert True
+
+
 def test_ingest_endpoint_accepts_folder(
     require_db,
     client: TestClient,
@@ -753,8 +769,8 @@ def test_query_retrieval_text_uses_question_only_without_hints() -> None:
     assert retrieval_query == "What is Sat building?"
 
 
-def test_query_retrieval_text_includes_artifact_hints_for_vague_followups() -> None:
-    """Vague follow-ups should carry current-chat files and context into retrieval."""
+def test_query_retrieval_text_uses_question_only_with_hints() -> None:
+    """Artifact and chat hints should not dilute the embedded question text."""
     from app.main import _build_retrieval_query
     from app.models.schemas import QueryRequest
 
@@ -766,9 +782,7 @@ def test_query_retrieval_text_includes_artifact_hints_for_vague_followups() -> N
 
     retrieval_query = _build_retrieval_query(req)
 
-    assert "Question: who is that person?" in retrieval_query
-    assert "Kian Shivanna's OT FCA report.pdf" in retrieval_query
-    assert "OT FCA report" in retrieval_query
+    assert retrieval_query == "who is that person?"
 
 
 @pytest.mark.parametrize("question", ["", "   "])
@@ -939,12 +953,30 @@ def test_query_prioritizes_current_artifacts_then_keeps_global_fallback(
     """Current-chat files should rank first without excluding stored chunks."""
     import app.main as main_module
 
-    observed: dict[str, int | str] = {}
+    observed: list[dict] = []
 
     class FakeRetrievalService:
-        async def retrieve(self, question: str, top_k: int) -> list[Document]:
-            observed["question"] = question
-            observed["top_k"] = top_k
+        async def retrieve(
+            self,
+            question: str,
+            top_k: int,
+            file_paths: list[str] | None = None,
+        ) -> list[Document]:
+            observed.append(
+                {"question": question, "top_k": top_k, "file_paths": file_paths}
+            )
+            if file_paths:
+                return [
+                    Document(
+                        page_content="Kian Shivanna is the person in the report.",
+                        metadata={
+                            "file_path": "Kian Shivanna's OT FCA report.pdf",
+                            "page_number": 1,
+                            "chunk_index": 0,
+                            "score": 0.88,
+                        },
+                    )
+                ]
             return [
                 Document(
                     page_content="Older stored profile context.",
@@ -953,15 +985,6 @@ def test_query_prioritizes_current_artifacts_then_keeps_global_fallback(
                         "page_number": 1,
                         "chunk_index": 0,
                         "score": 0.92,
-                    },
-                ),
-                Document(
-                    page_content="Kian Shivanna is the person in the report.",
-                    metadata={
-                        "file_path": "Kian Shivanna's OT FCA report.pdf",
-                        "page_number": 1,
-                        "chunk_index": 0,
-                        "score": 0.88,
                     },
                 ),
                 Document(
@@ -1000,8 +1023,14 @@ def test_query_prioritizes_current_artifacts_then_keeps_global_fallback(
     )
 
     assert resp.status_code == 200
-    assert observed["top_k"] > 2
-    assert "Kian Shivanna's OT FCA report.pdf" in str(observed["question"])
+    assert observed == [
+        {
+            "question": "who is that person?",
+            "top_k": 2,
+            "file_paths": ["Kian Shivanna's OT FCA report.pdf"],
+        },
+        {"question": "who is that person?", "top_k": 6, "file_paths": None},
+    ]
     sources = resp.json()["sources"]
     assert [source["file_path"] for source in sources] == [
         "Kian Shivanna's OT FCA report.pdf",

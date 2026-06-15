@@ -291,3 +291,29 @@ async def test_retrieve_applies_similarity_threshold_in_sql(
     assert "WHERE" in compiled
     assert "embedding <=>" in compiled
     assert CapturingRetrievalSession.last_stmt._where_criteria
+
+
+async def test_retrieve_can_scope_results_to_current_artifact_files(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Current-chat artifact lookup should use metadata filtering, not query text."""
+    import app.services.retrieval as retrieval_module
+    from app.services.retrieval import RetrievalService
+
+    monkeypatch.setattr(retrieval_module, "_embeddings_cache", WeakKeyDictionary())
+    monkeypatch.setattr(retrieval_module, "get_embeddings", FakeQueryEmbeddings)
+    monkeypatch.setattr(
+        retrieval_module,
+        "AsyncSessionLocal",
+        lambda: CapturingRetrievalSession(),
+    )
+
+    await RetrievalService().retrieve(
+        "who is that person?",
+        top_k=3,
+        file_paths=["Kian Shivanna's OT FCA report.pdf"],
+    )
+
+    compiled = str(CapturingRetrievalSession.last_stmt.compile())
+    assert "file_path" in compiled
+    assert CapturingRetrievalSession.last_stmt._where_criteria

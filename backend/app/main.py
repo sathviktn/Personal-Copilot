@@ -119,7 +119,6 @@ GREETING_INPUTS = {
     "good afternoon",
     "good evening",
 }
-MAX_RETRIEVAL_HINT_CHARS = 2000
 
 
 def _is_small_talk(question: str) -> bool:
@@ -129,25 +128,12 @@ def _is_small_talk(question: str) -> bool:
 
 
 def _build_retrieval_query(req: QueryRequest) -> str:
-    """Return the embedding query, enriched with current-chat hints when present.
+    """Return the embedding query without metadata or chat-history dilution.
 
-    The final LLM prompt still receives only retrieved document chunks as
-    authoritative context. Artifact filenames and recent chat text are
-    retrieval hints only: they help vague follow-ups like "who is that
-    person?" point at the file the user just ingested.
+    Current-chat artifact filenames are used later as metadata filters,
+    not appended to the text sent to the embedding model.
     """
-    artifact_files = _clean_artifact_files(req.artifact_files)
-    context = (req.conversation_context or "").strip()
-    if not artifact_files and not context:
-        return req.question
-
-    parts = [f"Question: {req.question}"]
-    if artifact_files:
-        formatted_files = "\n".join(f"- {file_path}" for file_path in artifact_files)
-        parts.append(f"Current chat ingested files:\n{formatted_files}")
-    if context:
-        parts.append(f"Recent conversation:\n{context[-MAX_RETRIEVAL_HINT_CHARS:]}")
-    return "\n\n".join(parts)
+    return req.question
 
 
 def _clean_artifact_files(artifact_files: list[str]) -> list[str]:
@@ -169,48 +155,34 @@ def _normalize_file_path(file_path: str) -> str:
     return file_path.replace("\\", "/").strip().lower().strip("/")
 
 
-def _matches_current_artifact(file_path: str, artifact_files: list[str]) -> bool:
-    """Return true when a retrieved chunk belongs to a current-chat artifact."""
-    normalized_file = _normalize_file_path(file_path)
-    for artifact in artifact_files:
-        normalized_artifact = _normalize_file_path(artifact)
-        if normalized_file == normalized_artifact:
-            return True
-        if normalized_file.endswith(f"/{normalized_artifact}"):
-            return True
-        if normalized_artifact.endswith(f"/{normalized_file}"):
-            return True
-    return False
-
-
 def _candidate_top_k(effective_top_k: int, req: QueryRequest) -> int:
     """Fetch extra candidates when hints exist so artifact chunks can surface."""
-    context = (req.conversation_context or "").strip()
-    if not _clean_artifact_files(req.artifact_files) and not context:
+    if not _clean_artifact_files(req.artifact_files):
         return effective_top_k
     return min(50, max(effective_top_k, effective_top_k * 3))
 
 
-def _prioritize_current_artifacts(
-    results: list[Document], artifact_files: list[str], limit: int
+def _merge_current_artifact_results(
+    current_results: list[Document],
+    global_results: list[Document],
+    limit: int,
 ) -> list[Document]:
-    """Put current-chat artifact chunks first, then keep global fallback chunks."""
-    cleaned_artifacts = _clean_artifact_files(artifact_files)
-    if not cleaned_artifacts:
-        return results[:limit]
-
-    indexed_results = list(enumerate(results))
-    indexed_results.sort(
-        key=lambda item: (
-            0
-            if _matches_current_artifact(
-                item[1].metadata["file_path"], cleaned_artifacts
-            )
-            else 1,
-            item[0],
+    """Return current-chat artifact chunks first, then deduped global fallback."""
+    merged: list[Document] = []
+    seen: set[tuple[str, int | None, int | None]] = set()
+    for doc in [*current_results, *global_results]:
+        key = (
+            doc.metadata["file_path"],
+            doc.metadata.get("page_number"),
+            doc.metadata.get("chunk_index"),
         )
-    )
-    return [doc for _, doc in indexed_results[:limit]]
+        if key in seen:
+            continue
+        seen.add(key)
+        merged.append(doc)
+        if len(merged) == limit:
+            break
+    return merged
 
 
 @asynccontextmanager
@@ -220,7 +192,10 @@ async def lifespan(app: FastAPI):
     Doing this in the lifespan (not at import) lets the test suite spin
     up the app without forcing every test to wait for Postgres.
     """
-    await init_db()
+    try:
+        await init_db()
+    except Exception as exc:
+        logger.error("Database initialization failed on startup: %s", exc)
     yield
 
 
@@ -677,10 +652,25 @@ async def query(req: QueryRequest) -> QueryResponse:
     started_at = time.perf_counter()
     retrieval_query = _build_retrieval_query(req)
     candidate_top_k = _candidate_top_k(effective_top_k, req)
+    artifact_files = _clean_artifact_files(req.artifact_files)
+    retriever = RetrievalService()
     try:
-        results = await RetrievalService().retrieve(
-            retrieval_query, top_k=candidate_top_k
-        )
+        if artifact_files:
+            current_results, global_results = await asyncio.gather(
+                retriever.retrieve(
+                    retrieval_query,
+                    top_k=effective_top_k,
+                    file_paths=artifact_files,
+                ),
+                retriever.retrieve(retrieval_query, top_k=candidate_top_k),
+            )
+            results = _merge_current_artifact_results(
+                current_results, global_results, limit=effective_top_k
+            )
+        else:
+            results = await retriever.retrieve(
+                retrieval_query, top_k=candidate_top_k
+            )
     except Exception as exc:
         logger.error("Ollama embedding retrieval failed: %s", exc)
         raise HTTPException(
@@ -690,9 +680,6 @@ async def query(req: QueryRequest) -> QueryResponse:
                 "Please ensure Ollama is running."
             ),
         ) from exc
-    results = _prioritize_current_artifacts(
-        results, artifact_files=req.artifact_files, limit=effective_top_k
-    )
     retrieval_ms = int((time.perf_counter() - started_at) * 1000)
     logger.info(
         "query mode=%s top_k=%s candidate_top_k=%s retrieval=%sms results=%s scores=%s",
