@@ -1,16 +1,12 @@
 {
-  "python.defaultInterpreterPath": "./backend/.venv/bin/python",
+  "python.defaultInterpreterPath": "${workspaceFolder}/backend/.venv/bin/python",
   "python.terminal.activateEnvironment": true,
-  "python.terminal.useEnvFile": true,
   "python.envFile": "${workspaceFolder}/.env",
   "editor.formatOnSave": true,
   "[python]": {
-    "editor.defaultFormatter": "charliermarsh.ruff"
+    "editor.defaultFormatter": "charliermarsh.ruff",
+    "editor.tabSize": 4
   },
-  "ruff.lint.enable": true,
-  "ruff.format.enable": true,
-  "editor.rulers": [88],
-  "editor.tabSize": 4,
   "[typescript]": {
     "editor.defaultFormatter": "esbenp.prettier-vscode",
     "editor.tabSize": 2
@@ -19,15 +15,16 @@
     "editor.defaultFormatter": "esbenp.prettier-vscode",
     "editor.tabSize": 2
   },
+  "ruff.lint.enable": true,
+  "ruff.format.enable": true,
+  "editor.rulers": [88],
+  "editor.tabSize": 4,
+  "python.analysis.typeCheckingMode": "basic",
+  "python.analysis.autoImportCompletions": true,
   "files.exclude": {
     "**/__pycache__": true,
     "**/.pytest_cache": true,
     "**/node_modules": true,
     "**/.ruff_cache": true
-  },
-  "python.analysis.typeCheckingMode": "basic",
-  "python.analysis.autoImportCompletions": true,
-  "terminal.integrated.env.osx": {
-    "VIRTUAL_ENV": "${workspaceFolder}/backend/.venv"
   }
 }

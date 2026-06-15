@@ -1,4 +1,46 @@
-# Tech Stack — ADR Summary Table
+# Architecture
+
+Personal Copilot is a local-first retrieval-augmented generation system. Phase 1 keeps the architecture deliberately narrow: one local document source, one vector database, one FastAPI backend, and one React frontend. The goal is to prove the full private RAG loop end-to-end before adding automation, cloud connectors, durable conversations, or orchestration complexity.
+
+## Phase 1 System Flow
+
+```text
+Browser folder picker or workspace/
+  -> LocalFolderConnector
+  -> Markdown/PDF loaders
+  -> chunk_documents()
+  -> OllamaEmbeddings(nomic-embed-text)
+  -> ChunkRecord rows in PostgreSQL + pgvector
+  -> RetrievalService cosine search
+  -> ChatOllama(qwen3:14b) with strict grounding prompt
+  -> FastAPI QueryResponse
+  -> React chat UI with conversations, citations, and artifacts
+```
+
+## Runtime Surfaces
+
+| Surface | Responsibility |
+|---|---|
+| FastAPI `/health` | Dependency probe for Ollama and Postgres |
+| FastAPI `/ingest` | Host-path ingest for scripts and tests |
+| FastAPI `/ingest/upload` | Browser folder-picker ingest using multipart uploads |
+| FastAPI `/ingest/status` | Single-user ingest progress plus per-file artifact rows |
+| FastAPI `/query` | Greeting fast path, retrieval, strict-grounded local generation, and citations |
+| React left rail | New chat, conversation switching, health status, settings |
+| React chat pane | Message history, query mode, composer, folder button beside input |
+| React artifacts pane | Current chat folder label, ingested files, failed files |
+| React settings page | Chunk size and overlap overrides for the next folder ingest |
+
+## Load-Bearing Decisions
+
+- **Privacy first:** documents, embeddings, vector search, and generation all run locally by default.
+- **Typed storage:** pgvector rows use explicit metadata columns instead of an opaque JSON blob so ingestion, retrieval, and future source summaries remain easy to query.
+- **Small Phase 1 surface:** local folders only, no auth, no cloud, no durable conversation persistence, and no hosted live demo. The app is designed for one local user and a portfolio-quality engineering story.
+- **Grounding over fluency:** the assistant refuses unsupported questions instead of filling gaps with model knowledge.
+- **Visible ingest failures:** corrupt or unsupported files are skipped per file and shown in the artifacts pane so one bad file does not hide the rest of the folder.
+- **Shared corpus, chat-local hints:** all ingested chunks live in one local vector table; the active chat's recent messages and artifact names are used only to improve retrieval recall for follow-up questions.
+
+## Tech Stack — ADR Summary Table
 
 | # | Decision | Choice | Alternatives Considered | Key Reason |
 |---|---|---|---|---|

@@ -1,0 +1,48 @@
+/**
+ * Shared conversation state helpers for the app shell and tests.
+ *
+ * Keeping these pure functions outside `App.tsx` preserves Vite Fast Refresh's
+ * component-only export rule while still giving async update behavior direct
+ * unit coverage.
+ */
+import type { IngestFileResult, QuerySource } from "./api/client";
+
+/** One entry in the chat transcript. */
+export type Message = {
+  /** Stable React key — generated client-side, never round-tripped. */
+  id: string;
+  /** Who said it. Drives bubble alignment in `ChatMessage`. */
+  role: "user" | "assistant";
+  /** Message body. Plain text for users, Markdown for the assistant. */
+  content: string;
+  /** Citations attached to an assistant message. Undefined for users. */
+  sources?: QuerySource[];
+};
+
+/** UI-side record of a folder ingested from a conversation. */
+export type ConversationArtifact = {
+  id: string;
+  folderLabel: string;
+  createdAt: string;
+  files: IngestFileResult[];
+};
+
+/** One local chat conversation. */
+export type Conversation = {
+  id: string;
+  title: string;
+  messages: Message[];
+  artifacts: ConversationArtifact[];
+};
+
+/** Apply a conversation update to the active chat or an explicit target chat. */
+export function applyConversationUpdate(
+  conversations: Conversation[],
+  activeId: string,
+  update: (conversation: Conversation) => Conversation,
+  targetId: string = activeId,
+): Conversation[] {
+  return conversations.map((conversation) =>
+    conversation.id === targetId ? update(conversation) : conversation,
+  );
+}

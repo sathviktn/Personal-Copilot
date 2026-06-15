@@ -1,0 +1,287 @@
+/**
+ * Typed fetch client for the Personal Copilot FastAPI backend.
+ *
+ * Every component that talks to the backend imports the `api` object
+ * exported at the bottom of this file. The request helper is a thin
+ * wrapper around `fetch` that:
+ *
+ *   - Resolves the base URL from `VITE_API_URL` (so the frontend can
+ *     be pointed at a non-localhost backend without code changes).
+ *   - JSON-encodes the body and sets `content-type: application/json`.
+ *   - Parses the response body once, regardless of status.
+ *   - Throws an `ApiError` on non-2xx with the FastAPI `detail` field
+ *     extracted into `.message` so React components can surface it
+ *     directly.
+ *
+ * The interfaces in this file mirror the Pydantic schemas in
+ * `backend/app/models/schemas.py` and the ingest-status dict in
+ * `backend/app/main.py`. When the Python schemas change, mirror the
+ * change here.
+ */
+
+/**
+ * Base URL for backend requests.
+ *
+ * `import.meta.env.VITE_API_URL` is injected at build time by Vite (any
+ * env var prefixed with `VITE_` is exposed to client code). The default
+ * matches `uvicorn`'s default bind in the README quickstart.
+ */
+const BASE_URL = (import.meta.env.VITE_API_URL ?? "http://localhost:8000").replace(
+  /\/+$/,
+  "",
+);
+
+/** Response body of `GET /health`. */
+export interface HealthResponse {
+  /** Always "ok" if the API process is running. */
+  status: string;
+  /** Server version string (e.g. "0.1.0"). */
+  version: string;
+  /** `true` if the Ollama daemon is reachable. */
+  ollama: boolean;
+  /** `true` if Postgres is reachable. */
+  db: boolean;
+}
+
+/** Request body of `POST /ingest`. */
+export interface IngestRequest {
+  /** Absolute filesystem path on the host running the API. */
+  folder_path: string;
+  /**
+   * Which source connector to use. Only "local" is implemented in
+   * Phase 1; the others are reserved.
+   */
+  source_type?: "local" | "drive" | "slack";
+}
+
+/** Response body of `POST /ingest`. Background tasks return immediately. */
+export interface IngestResponse {
+  /** Always "started" while ingestion runs as a background task. */
+  status: string;
+}
+
+/** One file row produced by an ingest job. */
+export interface IngestFileResult {
+  /** File path relative to the selected folder. */
+  file_path: string;
+  /** Whether this file was indexed or skipped with an error. */
+  status: "ingested" | "failed";
+  /** Number of chunks written for this file. */
+  chunks: number;
+  /** Short failure reason, or null for successful files. */
+  error: string | null;
+}
+
+/** Retrieval depth mode sent with every query. */
+export type QueryMode = "fast" | "medium" | "high";
+
+/** Request body of `POST /query`. */
+export interface QueryRequest {
+  /** The user's natural-language question. */
+  question: string;
+  /**
+   * Retrieval depth mode. Controls top_k, LLM context window, and
+   * answer-style instruction on the backend. Defaults to "medium".
+   */
+  mode?: QueryMode;
+  /** Recent chat text used to improve retrieval for vague follow-ups. */
+  conversation_context?: string;
+  /** Files ingested from this chat, used as retrieval hints. */
+  artifact_files?: string[];
+}
+
+/**
+ * One citation in a query response.
+ *
+ * The backend currently only populates `file_path`; the optional
+ * fields exist so the UI can keep working when the backend starts
+ * emitting them.
+ */
+export interface QuerySource {
+  file_path: string;
+  page_number?: number | null;
+  chunk_index?: number | null;
+  /** Cosine similarity in [-1, 1]; 1 = identical. */
+  score?: number | null;
+}
+
+/** Response body of `POST /query`. */
+export interface QueryResponse {
+  /** LLM-generated answer, or the verbatim refusal sentence. */
+  answer: string;
+  /** Citations in retrieval order (most relevant first). */
+  sources: QuerySource[];
+}
+
+/** Ingest job lifecycle states. Mirrors `_ingest_status["state"]`. */
+export type IngestState = "idle" | "running" | "done" | "error";
+
+/**
+ * Response body of `GET /ingest/status`.
+ *
+ * The frontend polls this every 1 s while an ingest is running.
+ * `progress` is a 0–100 percentage; `documents_done`/`documents` is
+ * surfaced as the human-readable "N/M files" line in the UI.
+ */
+export interface IngestStatus {
+  state: IngestState;
+  /** 0–100 percentage. */
+  progress: number;
+  /** Human-readable selected folder label. */
+  folder_label: string | null;
+  /** Total files the connector found. */
+  documents: number;
+  /** Files whose chunks have been embedded so far. */
+  documents_done: number;
+  /** Total chunks written (only meaningful once state === "done"). */
+  chunks: number;
+  /** Per-file artifact rows for the active ingest job. */
+  files: IngestFileResult[];
+  /** Short error message; null on success. */
+  error: string | null;
+}
+
+/**
+ * Error thrown by `request()` on any non-2xx response.
+ *
+ * Carries the HTTP status and the parsed body so callers can branch
+ * on either. The `.message` already includes the FastAPI `detail`
+ * field if one was present.
+ */
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly body: unknown,
+  ) {
+    super(message);
+    this.name = "ApiError";
+  }
+}
+
+/**
+ * Parse a fetch response body without assuming every failure is JSON.
+ *
+ * FastAPI normally returns JSON errors, but reverse proxies and dev
+ * servers can return HTML or plain text. Preserving that text as
+ * `detail` lets the UI show a useful `ApiError` instead of crashing on
+ * a `SyntaxError`.
+ */
+function parseResponseBody(text: string): unknown {
+  if (!text) return null;
+  try {
+    return JSON.parse(text);
+  } catch {
+    return { detail: text };
+  }
+}
+
+/**
+ * Internal fetch wrapper. Returns the parsed JSON body on 2xx,
+ * throws `ApiError` otherwise.
+ *
+ * @typeParam T - Expected shape of the response body.
+ * @param path - Request path *relative to* `BASE_URL` (e.g. "/health").
+ * @param init - Optional `fetch` init (method, body, …).
+ */
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(`${BASE_URL}${path}`, {
+    ...init,
+    // Default to JSON; callers that need a different content type can
+    // override via `init.headers`.
+    headers: (() => {
+      const h = new Headers(init?.headers);
+      if (!h.has("content-type")) {
+        h.set("content-type", "application/json");
+      }
+      return h;
+    })(),
+  });
+  // Read body once. Empty bodies (204, etc.) parse to `null`.
+  const text = await res.text();
+  const body = parseResponseBody(text);
+  if (!res.ok) {
+    // FastAPI wraps validation/business errors as `{detail: ...}`.
+    // Pull it out so the UI can show something useful; fall back to
+    // the HTTP status text when the server didn't bother.
+    const detail =
+      body && typeof body === "object" && "detail" in body
+        ? String((body as { detail: unknown }).detail)
+        : res.statusText;
+    throw new ApiError(`${res.status} ${detail}`, res.status, body);
+  }
+  return body as T;
+}
+
+/**
+ * Upload browser-selected folder files to the backend.
+ *
+ * Browsers expose `webkitRelativePath`, not an absolute local folder
+ * path. The backend reconstructs those relative paths in a temporary
+ * folder and runs the normal ingestion pipeline over that temp tree.
+ */
+async function ingestUpload(
+  files: File[],
+  folderLabel: string,
+  chunkSize?: number,
+  chunkOverlap?: number,
+) {
+  const form = new FormData();
+  form.append("folder_label", folderLabel);
+  if (chunkSize !== undefined) form.append("chunk_size", String(chunkSize));
+  if (chunkOverlap !== undefined) form.append("chunk_overlap", String(chunkOverlap));
+  for (const file of files) {
+    const relativePath =
+      (file as File & { webkitRelativePath?: string }).webkitRelativePath ||
+      file.name;
+    form.append("relative_paths", relativePath);
+    form.append("files", file, file.name);
+  }
+  const res = await fetch(`${BASE_URL}/ingest/upload`, {
+    method: "POST",
+    body: form,
+  });
+  const text = await res.text();
+  const body = parseResponseBody(text);
+  if (!res.ok) {
+    const detail =
+      body && typeof body === "object" && "detail" in body
+        ? String((body as { detail: unknown }).detail)
+        : res.statusText;
+    throw new ApiError(`${res.status} ${detail}`, res.status, body);
+  }
+  return body as IngestResponse;
+}
+
+/**
+ * The full API surface as a single object.
+ *
+ * Importing as `import { api } from "./api/client"` keeps call sites
+ * short (`api.query(...)`) and makes mocking trivial — tests just
+ * replace `api` with a stub.
+ */
+export const api = {
+  /** Probe liveness + Ollama + DB. */
+  health: () => request<HealthResponse>("/health"),
+
+  /** Kick off a re-ingest (returns immediately, runs in background). */
+  ingest: (req: IngestRequest) =>
+    request<IngestResponse>("/ingest", {
+      method: "POST",
+      body: JSON.stringify(req),
+    }),
+
+  /** Upload files from a browser folder picker and ingest them. */
+  ingestUpload: (files: File[], folderLabel: string, chunkSize?: number, chunkOverlap?: number) =>
+    ingestUpload(files, folderLabel, chunkSize, chunkOverlap),
+
+  /** Ask a grounded question over the indexed corpus. */
+  query: (req: QueryRequest) =>
+    request<QueryResponse>("/query", {
+      method: "POST",
+      body: JSON.stringify(req),
+    }),
+
+  /** Poll for ingest progress. Frontend hits this once per second. */
+  ingestStatus: () => request<IngestStatus>("/ingest/status"),
+};

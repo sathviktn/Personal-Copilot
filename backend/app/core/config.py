@@ -1,0 +1,154 @@
+"""Application configuration loaded from environment / .env via Pydantic.
+
+This module exposes a singleton `settings` (an instance of :class:`Settings`)
+that the rest of the codebase imports for every tunable value — embedding
+model name, Ollama URL, Postgres DSN, chunking parameters, etc.
+
+Two non-obvious design choices live here:
+
+1. ``env_file`` is a *tuple* of two relative paths. Pydantic walks them in
+   order and stops at the first existing file. This lets the same
+   ``Settings`` class work both when pytest is launched from ``backend/``
+   (where ``../.env`` resolves to the repo-root ``.env``) and when the app
+   is launched from the repo root (where ``.env`` resolves locally). Without
+   this, the test runner would silently fall back to defaults and quietly
+   point at a different database than the dev process.
+
+2. Each field uses ``AliasChoices`` to accept *multiple* environment-variable
+   names. This avoids a churning rename: the project's ``.env`` ships keys
+   like ``EMBEDDING_MODEL`` and ``DATABASE_URL`` (industry-standard names),
+   while the Python code uses shorter snake_case (``embed_model``,
+   ``postgres_dsn``). Both bind to the same field; neither has to change.
+"""
+
+from typing import Self
+
+from pydantic import AliasChoices, Field, model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    """Strongly-typed settings object, populated from env vars / .env.
+
+    Field defaults are tuned for local development on an M5 MacBook with
+    Ollama running on the loopback interface. Production deployments
+    override every field via environment variables — the defaults are
+    intentionally never deployment-correct so a misconfigured prod box
+    crashes loudly rather than silently using dev settings.
+    """
+
+    # Pydantic v2 settings configuration. ``extra="ignore"`` is the
+    # important one: it lets unrelated env vars (HOME, PATH, etc.) coexist
+    # with our config without raising.
+    model_config = SettingsConfigDict(
+        env_file=("../.env", ".env"),
+        env_file_encoding="utf-8",
+        extra="ignore",
+        case_sensitive=False,
+    )
+
+    # Characters per chunk fed into LangChain's character splitter. The
+    # default is intentionally small for Phase 1 demos; larger local
+    # corpora can raise CHUNK_SIZE without changing code.
+    chunk_size: int = Field(
+        default=400,
+        gt=0,
+        validation_alias=AliasChoices("CHUNK_SIZE", "chunk_size"),
+    )
+
+    # Character overlap between adjacent chunks. The overlap is what
+    # stops a sentence at a chunk boundary from being unfindable.
+    chunk_overlap: int = Field(
+        default=50,
+        ge=0,
+        validation_alias=AliasChoices("CHUNK_OVERLAP", "chunk_overlap"),
+    )
+
+    # Maximum size for each browser-uploaded file. The upload endpoint
+    # streams files to disk and rejects anything over this limit before
+    # ingestion so one huge PDF cannot exhaust local memory or disk.
+    max_upload_file_mb: int = Field(
+        default=10,
+        gt=0,
+        validation_alias=AliasChoices("MAX_UPLOAD_FILE_MB", "max_upload_file_mb"),
+    )
+
+    # Minimum cosine similarity required for a retrieved chunk to reach
+    # the LLM context. Keeps irrelevant nearest-neighbour rows from
+    # making the "no results" path unreachable on non-empty databases.
+    retrieval_min_score: float = Field(
+        default=0.5,
+        ge=-1.0,
+        le=1.0,
+        validation_alias=AliasChoices("RETRIEVAL_MIN_SCORE", "retrieval_min_score"),
+    )
+
+    # Maximum number of files embedded at the same time during folder
+    # ingestion. Ollama runs locally, so a small cap improves throughput
+    # without swamping the model server or opening too many DB sessions.
+    ingest_concurrency: int = Field(
+        default=4,
+        ge=1,
+        validation_alias=AliasChoices("INGEST_CONCURRENCY", "ingest_concurrency"),
+    )
+
+    # Base URL of the Ollama HTTP server (model serving + embeddings).
+    ollama_base_url: str = Field(
+        default="http://127.0.0.1:11434",
+        validation_alias=AliasChoices("OLLAMA_BASE_URL", "ollama_base_url"),
+    )
+
+    # Embedding model. MUST be 768-dim to match the ``vector(768)`` column
+    # on ``chunks.embedding``. Swapping models means a re-ingest of every
+    # document — query vectors and stored vectors must come from the same
+    # model.
+    embed_model: str = Field(
+        default="nomic-embed-text",
+        validation_alias=AliasChoices(
+            "EMBED_MODEL", "EMBEDDING_MODEL", "embed_model"
+        ),
+    )
+
+    # Generation model used by ``POST /query``. The strict-grounding prompt
+    # in ``main.py`` was tuned against qwen3:14b's behaviour; other models
+    # may need prompt tweaks.
+    llm_model: str = Field(
+        default="qwen3:14b",
+        validation_alias=AliasChoices("LLM_MODEL", "llm_model"),
+    )
+
+    # Postgres DSN in sync form (``postgresql://...``). ``core.database``
+    # rewrites this to ``postgresql+asyncpg://...`` at engine-creation
+    # time so the same env var works for ``psql`` from a shell and the
+    # async engine in the FastAPI process.
+    postgres_dsn: str = Field(
+        default="postgresql://copilot:copilot@localhost:5432/copilot",
+        validation_alias=AliasChoices(
+            "POSTGRES_DSN", "DATABASE_URL", "postgres_dsn"
+        ),
+    )
+
+    # CORS origins allowed to call the local API. The default covers
+    # Vite's common dev ports on localhost and loopback; deployments can
+    # override this with a JSON list in ``CORS_ORIGINS``.
+    cors_origins: list[str] = Field(
+        default=[
+            "http://localhost:5173",
+            "http://localhost:5174",
+            "http://127.0.0.1:5173",
+            "http://127.0.0.1:5174",
+        ],
+        validation_alias=AliasChoices("CORS_ORIGINS", "cors_origins"),
+    )
+
+    @model_validator(mode="after")
+    def _validate_chunk_window(self) -> Self:
+        """Ensure user-provided chunk settings cannot crash the splitter."""
+        if self.chunk_overlap >= self.chunk_size:
+            raise ValueError("chunk_overlap must be smaller than chunk_size")
+        return self
+
+
+# Module-level singleton. Importing ``settings`` from anywhere in the app
+# triggers ``.env`` parsing at most once per process.
+settings = Settings()
