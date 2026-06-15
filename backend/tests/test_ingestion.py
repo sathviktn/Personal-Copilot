@@ -430,3 +430,21 @@ async def test_ingest_folder_fails_on_embedding_vector_count_mismatch(
     assert result["status"] == "partial"
     assert result["files"][0]["status"] == "failed"
     assert "zip" in result["files"][0]["error"].lower()
+
+
+@pytest.mark.asyncio
+async def test_ingest_folder_empty_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Ingesting an empty folder should return early with zero counts."""
+    import app.services.ingestion as ingestion_module
+    from app.services.ingestion import IngestService
+
+    def fail_if_called() -> FakeEmbeddings:
+        raise AssertionError("empty folder should not initialize embeddings")
+
+    monkeypatch.setattr(ingestion_module, "get_embeddings", fail_if_called)
+
+    result = await IngestService().ingest_folder(tmp_path)
+
+    assert result == {"status": "ok", "documents": 0, "chunks": 0, "files": []}

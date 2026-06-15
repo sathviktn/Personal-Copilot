@@ -586,8 +586,8 @@ async def query(req: QueryRequest) -> QueryResponse:
         len(results),
         [
             {
-                "file": doc.metadata.get("file_path"),
-                "score": round(doc.metadata.get("score", 0), 3),
+                "file": doc.metadata["file_path"],
+                "score": round(doc.metadata["score"], 3),
             }
             for doc in results
         ],
@@ -602,7 +602,7 @@ async def query(req: QueryRequest) -> QueryResponse:
     # way to cite back into the context if we ever want to extract
     # span-level citations (Phase 3 work — currently unused).
     context_blocks = [
-        f"[{i}] (source: {doc.metadata.get('file_path', 'unknown')})\n"
+        f"[{i}] (source: {doc.metadata['file_path']})\n"
         f"{doc.page_content}"
         for i, doc in enumerate(results, 1)
     ]
@@ -644,7 +644,7 @@ async def query(req: QueryRequest) -> QueryResponse:
 
     sources = [
         QuerySource(
-            file_path=doc.metadata.get("file_path", "unknown"),
+            file_path=doc.metadata["file_path"],
             page_number=doc.metadata.get("page_number"),
             chunk_index=doc.metadata.get("chunk_index"),
             score=doc.metadata.get("score"),

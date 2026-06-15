@@ -116,6 +116,17 @@ def test_frontend_client_handles_non_json_error_bodies() -> None:
     assert "const body = parseResponseBody(text)" in client
 
 
+def test_query_response_requires_retrieval_metadata_contract() -> None:
+    """Query formatting should rely on RetrievalService's required metadata."""
+    main = (REPO_ROOT / "backend" / "app" / "main.py").read_text()
+
+    assert 'doc.metadata["file_path"]' in main
+    assert 'doc.metadata["score"]' in main
+    assert 'doc.metadata.get("file_path", "unknown")' not in main
+    assert "doc.metadata.get('file_path', 'unknown')" not in main
+    assert 'doc.metadata.get("score", 0)' not in main
+
+
 def test_agents_env_example_uses_local_ollama_llm_defaults() -> None:
     """Repository instructions must match the local-first Ollama stack."""
     agents = AGENTS_MD.read_text()
