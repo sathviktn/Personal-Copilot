@@ -105,6 +105,16 @@ def test_frontend_request_merges_default_and_custom_headers() -> None:
     assert 'h.set("content-type", "application/json")' in client
 
 
+def test_frontend_ingest_poll_timer_uses_browser_timer_type() -> None:
+    """Polling refs should not depend on Node's Timeout return type."""
+    panel = (
+        REPO_ROOT / "frontend" / "src" / "components" / "IngestPanel.tsx"
+    ).read_text()
+
+    assert "useRef<number | null>(null)" in panel
+    assert "ReturnType<typeof setTimeout>" not in panel
+
+
 def test_frontend_client_handles_non_json_error_bodies() -> None:
     """Proxy HTML/text failures should surface as ApiError detail, not SyntaxError."""
     client = FRONTEND_CLIENT.read_text()

@@ -137,7 +137,7 @@ function FileResultList({
 export const IngestPanel = forwardRef<IngestPanelHandle, IngestPanelProps>(
   function IngestPanel({ onIngestComplete, showButton = true, chunkSize, chunkOverlap }, ref) {
   const inputRef = useRef<DirectoryInput | null>(null);
-  const pollRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pollRef = useRef<number | null>(null);
   const pollStartRef = useRef<number>(0);
   const completeFiredRef = useRef(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
