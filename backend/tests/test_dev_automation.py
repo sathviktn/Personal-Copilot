@@ -99,8 +99,9 @@ def test_frontend_request_merges_default_and_custom_headers() -> None:
     """Custom fetch headers must not drop the default JSON content type."""
     client = FRONTEND_CLIENT.read_text()
 
-    assert "...init," in client
-    assert 'headers: { "content-type": "application/json", ...init?.headers }' in client
+    assert "new Headers(init?.headers)" in client
+    assert 'h.has("content-type")' in client
+    assert 'h.set("content-type", "application/json")' in client
 
 
 def test_frontend_settings_keep_overlap_below_chunk_size() -> None:

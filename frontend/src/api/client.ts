@@ -172,7 +172,13 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     ...init,
     // Default to JSON; callers that need a different content type can
     // override via `init.headers`.
-    headers: { "content-type": "application/json", ...init?.headers },
+    headers: (() => {
+      const h = new Headers(init?.headers);
+      if (!h.has("content-type")) {
+        h.set("content-type", "application/json");
+      }
+      return h;
+    })(),
   });
   // Read body once. Empty bodies (204, etc.) parse to `null`.
   const text = await res.text();
