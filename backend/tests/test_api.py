@@ -277,15 +277,9 @@ async def test_health_dependency_probes_fail_closed(
         async def __aexit__(self, exc_type, exc, tb) -> None:
             return None
 
-    monkeypatch.setattr(
-        main_module.httpx,
-        "AsyncClient",
-        lambda timeout: BrokenClient(),
-    )
-    monkeypatch.setattr(main_module, "_ollama_clients", main_module.WeakKeyDictionary())
     monkeypatch.setattr(main_module, "AsyncSessionLocal", lambda: BrokenSession())
 
-    assert await main_module._ollama_healthy() is False
+    assert await main_module._ollama_healthy(BrokenClient()) is False
     assert await main_module._db_healthy() is False
 
 
@@ -326,43 +320,42 @@ async def test_ollama_health_returns_true_on_success(
             assert url == main_module.settings.ollama_base_url
             return HealthyResponse()
 
-    monkeypatch.setattr(
-        main_module.httpx,
-        "AsyncClient",
-        lambda timeout: HealthyClient(),
-    )
-    monkeypatch.setattr(main_module, "_ollama_clients", main_module.WeakKeyDictionary())
-
-    assert await main_module._ollama_healthy() is True
+    assert await main_module._ollama_healthy(HealthyClient()) is True
 
 
 @pytest.mark.asyncio
-async def test_ollama_health_reuses_client_within_event_loop(
+async def test_lifespan_closes_http_client_and_disposes_engine(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Repeated /health probes should reuse the same HTTP connection pool."""
+    """Lifespan owns and closes the shared HTTP client and DB engine."""
     import app.main as main_module
 
-    class HealthyResponse:
-        status_code = 200
+    events: list[str] = []
 
-    class HealthyClient:
-        async def get(self, url: str):
-            return HealthyResponse()
+    class ManagedClient:
+        async def aclose(self) -> None:
+            events.append("http-close")
 
-    created: list[HealthyClient] = []
+    class ManagedEngine:
+        async def dispose(self) -> None:
+            events.append("engine-dispose")
 
-    def make_client(timeout: int) -> HealthyClient:
-        client = HealthyClient()
-        created.append(client)
-        return client
+    async def fake_init_db() -> None:
+        events.append("init")
 
-    monkeypatch.setattr(main_module, "_ollama_clients", main_module.WeakKeyDictionary())
-    monkeypatch.setattr(main_module.httpx, "AsyncClient", make_client)
+    monkeypatch.setattr(
+        main_module.httpx,
+        "AsyncClient",
+        lambda timeout: ManagedClient(),
+    )
+    monkeypatch.setattr(main_module, "engine", ManagedEngine())
+    monkeypatch.setattr(main_module, "init_db", fake_init_db)
 
-    assert await main_module._ollama_healthy() is True
-    assert await main_module._ollama_healthy() is True
-    assert len(created) == 1
+    async with main_module.lifespan(main_module.app):
+        events.append("inside")
+        assert isinstance(main_module.app.state.http_client, ManagedClient)
+
+    assert events == ["init", "inside", "http-close", "engine-dispose"]
 
 
 @pytest.mark.asyncio

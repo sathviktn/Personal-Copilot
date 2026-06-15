@@ -229,6 +229,12 @@ def test_pytest_conftest_builds_maintenance_dsn_from_parsed_path() -> None:
         _maintenance_database_dsn(test_dsn)
         == "postgresql://user:my%2Fcopilot_test%2Fpass@localhost:5432/postgres"
     )
+    assert (
+        _maintenance_database_dsn(
+            "postgresql+asyncpg://user:pass@localhost:5432/copilot_test"
+        )
+        == "postgresql://user:pass@localhost:5432/postgres"
+    )
 
 
 def test_ingestion_docs_describe_chunk_size_as_characters() -> None:

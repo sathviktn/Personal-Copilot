@@ -29,7 +29,8 @@ os.environ["DATABASE_URL"] = TEST_DATABASE_URL
 def _maintenance_database_dsn(database_url: str) -> str:
     """Return a Postgres maintenance DSN without rewriting unrelated URL parts."""
     parsed = urlparse(database_url)
-    return parsed._replace(path="/postgres").geturl()
+    scheme = parsed.scheme.split("+", maxsplit=1)[0]
+    return parsed._replace(scheme=scheme, path="/postgres").geturl()
 
 
 def _ensure_test_database() -> None:

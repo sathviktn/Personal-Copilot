@@ -21,10 +21,17 @@ from contextlib import asynccontextmanager
 from copy import deepcopy
 from pathlib import Path, PureWindowsPath
 from threading import RLock
-from weakref import WeakKeyDictionary
 
 import httpx
-from fastapi import BackgroundTasks, FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import (
+    BackgroundTasks,
+    FastAPI,
+    File,
+    Form,
+    HTTPException,
+    Request,
+    UploadFile,
+)
 from fastapi.middleware.cors import CORSMiddleware
 from langchain_core.documents import Document
 from langchain_core.messages import HumanMessage, SystemMessage
@@ -32,7 +39,7 @@ from langchain_ollama import ChatOllama
 from sqlalchemy import text
 
 from app.core.config import settings
-from app.core.database import AsyncSessionLocal, init_db
+from app.core.database import AsyncSessionLocal, engine, init_db
 from app.models.schemas import (
     HealthResponse,
     IngestRequest,
@@ -122,9 +129,6 @@ GREETING_INPUTS = {
 }
 CURRENT_ARTIFACT_PRIORITY_MARGIN = 0.05
 UPLOAD_TEMP_PREFIX = "personal-copilot-upload-"
-_ollama_clients: WeakKeyDictionary[asyncio.AbstractEventLoop, httpx.AsyncClient] = (
-    WeakKeyDictionary()
-)
 
 
 def _is_small_talk(question: str) -> bool:
@@ -228,17 +232,24 @@ async def _cleanup_orphan_upload_dirs() -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """FastAPI lifespan: run DB bootstrap on startup, no-op on shutdown.
+    """FastAPI lifespan: run DB bootstrap and own shared async resources.
 
     Doing this in the lifespan (not at import) lets the test suite spin
-    up the app without forcing every test to wait for Postgres.
+    up the app without forcing every test to wait for Postgres. The HTTP
+    client and DB engine are closed on shutdown so reloads and tests do
+    not leak sockets.
     """
     await _cleanup_orphan_upload_dirs()
     try:
         await init_db()
     except Exception as exc:
         logger.error("Database initialization failed on startup: %s", exc)
-    yield
+    app.state.http_client = httpx.AsyncClient(timeout=2)
+    try:
+        yield
+    finally:
+        await app.state.http_client.aclose()
+        await engine.dispose()
 
 
 app = FastAPI(title="Personal Copilot API", version=VERSION, lifespan=lifespan)
@@ -253,7 +264,7 @@ app.add_middleware(
 )
 
 
-async def _ollama_healthy() -> bool:
+async def _ollama_healthy(client: httpx.AsyncClient) -> bool:
     """Probe the Ollama HTTP root with a 2-second timeout.
 
     Returns ``True`` only on a 200; any error (timeout, connection
@@ -262,11 +273,6 @@ async def _ollama_healthy() -> bool:
     healthy", and we don't want to leak details to the public endpoint.
     """
     try:
-        loop = asyncio.get_running_loop()
-        client = _ollama_clients.get(loop)
-        if client is None:
-            client = httpx.AsyncClient(timeout=2)
-            _ollama_clients[loop] = client
         resp = await client.get(settings.ollama_base_url)
         return resp.status_code == 200
     except Exception:
@@ -290,17 +296,26 @@ async def _db_healthy() -> bool:
 
 
 @app.get("/health", response_model=HealthResponse)
-async def health() -> HealthResponse:
+async def health(request: Request) -> HealthResponse:
     """Liveness + dependency probe.
 
     Always returns 200 if the API process is up — the bools in the body
     convey the actual state of each dependency. The frontend polls this
     every 30 s to drive the health dot in the sidebar.
     """
+    http_client = getattr(request.app.state, "http_client", None)
+    if http_client is None:
+        # Some tests call the app without entering lifespan. Production requests
+        # use the shared client above; this fallback keeps the endpoint robust.
+        async with httpx.AsyncClient(timeout=2) as transient_client:
+            ollama = await _ollama_healthy(transient_client)
+    else:
+        ollama = await _ollama_healthy(http_client)
+
     return HealthResponse(
         status="ok",
         version=VERSION,
-        ollama=await _ollama_healthy(),
+        ollama=ollama,
         db=await _db_healthy(),
     )
 
