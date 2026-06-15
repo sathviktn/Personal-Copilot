@@ -5,6 +5,7 @@ chunking: per-file status reporting, skip-on-failure semantics, and the
 summary shape consumed by the frontend artifacts panel.
 """
 
+import asyncio
 import inspect
 from pathlib import Path
 
@@ -257,6 +258,57 @@ async def test_ingest_folder_orchestrates_files_and_progress(
     assert result["status"] == "partial"
     assert result["documents"] == 1
     assert result["chunks"] == 2
+
+
+@pytest.mark.asyncio
+async def test_ingest_folder_processes_files_with_bounded_concurrency(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Folder ingest should process multiple files concurrently without fan-out."""
+    import app.services.ingestion as ingestion_module
+    from app.services.ingestion import IngestService
+
+    file_paths = [tmp_path / f"{index}.md" for index in range(6)]
+    active = 0
+    max_active = 0
+
+    class FakeConnector:
+        def __init__(self, root_path: Path) -> None:
+            self.root_path = root_path
+
+        def iter_supported_files(self):
+            return iter(file_paths)
+
+    async def fake_ingest_file(
+        self,
+        file_path,
+        connector,
+        embeddings,
+        source_type,
+        chunk_size=None,
+        chunk_overlap=None,
+    ):
+        nonlocal active, max_active
+        active += 1
+        max_active = max(max_active, active)
+        await asyncio.sleep(0)
+        active -= 1
+        return {
+            "file_path": file_path.name,
+            "status": "ingested",
+            "chunks": 1,
+            "error": None,
+        }
+
+    monkeypatch.setattr(ingestion_module, "LocalFolderConnector", FakeConnector)
+    monkeypatch.setattr(ingestion_module, "get_embeddings", lambda: object())
+    monkeypatch.setattr(IngestService, "_ingest_file", fake_ingest_file)
+
+    result = await IngestService().ingest_folder(tmp_path)
+
+    assert result["documents"] == 6
+    assert 1 < max_active <= 4
 
 
 def test_ingest_file_uses_posix_relative_paths() -> None:

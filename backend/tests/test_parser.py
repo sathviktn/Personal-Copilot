@@ -143,6 +143,19 @@ def test_load_file_returns_empty_for_unsupported_file(tmp_path: Path) -> None:
     assert connector.load_file(unsupported) == []
 
 
+def test_load_file_returns_empty_for_out_of_root_path(tmp_path: Path) -> None:
+    """Public file loading should reject supported files outside the vault root."""
+    from app.connectors.local_folder import LocalFolderConnector
+
+    vault = tmp_path / "vault"
+    outside = tmp_path / "outside.md"
+    vault.mkdir()
+    outside.write_text("# Outside\n\nNot part of this vault.", encoding="utf-8")
+    connector = LocalFolderConnector(root_path=vault)
+
+    assert connector.load_file(outside) == []
+
+
 def test_file_metadata_preserved(vault: Path) -> None:
     from app.connectors.local_folder import LocalFolderConnector
 

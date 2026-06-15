@@ -730,6 +730,45 @@ def test_query_uses_explicit_top_k_when_mode_omitted(
     assert observed["top_k"] == 3
 
 
+def test_query_returns_503_when_ollama_generation_fails(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Generation failures should surface as service-unavailable responses."""
+    import app.main as main_module
+
+    class FakeRetrievalService:
+        async def retrieve(self, question: str, top_k: int) -> list[Document]:
+            return [
+                Document(
+                    page_content="Sat works on Personal Copilot.",
+                    metadata={
+                        "file_path": "notes.md",
+                        "page_number": 1,
+                        "chunk_index": 0,
+                        "score": 0.99,
+                    },
+                )
+            ]
+
+    class BrokenChatOllama:
+        def __init__(self, **kwargs) -> None:
+            pass
+
+        async def ainvoke(self, messages):
+            raise ConnectionError("ollama down")
+
+    monkeypatch.setattr(main_module, "RetrievalService", FakeRetrievalService)
+    monkeypatch.setattr(main_module, "ChatOllama", BrokenChatOllama)
+
+    resp = client.post("/query", json={"question": "What project?"})
+
+    assert resp.status_code == 503
+    assert resp.json()["detail"] == (
+        "The local AI model service is currently unavailable. "
+        "Please ensure Ollama is running."
+    )
+
+
 def test_query_uses_mode_top_k_when_mode_present(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:

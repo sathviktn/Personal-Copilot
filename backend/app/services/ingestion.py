@@ -289,20 +289,32 @@ class IngestService:
             return {"status": "ok", "documents": 0, "chunks": 0, "files": []}
 
         embeddings = get_embeddings()
+        semaphore = asyncio.Semaphore(settings.ingest_concurrency)
+        counter_lock = asyncio.Lock()
+        completed_count = 0
 
-        file_results: list[dict] = []
-        for done_idx, file_path in enumerate(files, 1):
-            result = await self._ingest_file(
-                file_path=file_path,
-                connector=connector,
-                embeddings=embeddings,
-                source_type=source_type,
-                chunk_size=chunk_size,
-                chunk_overlap=chunk_overlap,
-            )
-            file_results.append(result)
+        async def ingest_with_limit(file_path: Path) -> dict:
+            """Ingest one file while respecting the folder-level concurrency cap."""
+            nonlocal completed_count
+            async with semaphore:
+                result = await self._ingest_file(
+                    file_path=file_path,
+                    connector=connector,
+                    embeddings=embeddings,
+                    source_type=source_type,
+                    chunk_size=chunk_size,
+                    chunk_overlap=chunk_overlap,
+                )
+            async with counter_lock:
+                completed_count += 1
+                done_idx = completed_count
             if progress is not None:
                 progress(result["file_path"], done_idx, total_files)
+            return result
+
+        file_results = await asyncio.gather(
+            *(ingest_with_limit(file_path) for file_path in files)
+        )
 
         ingested = [item for item in file_results if item["status"] == "ingested"]
         status = "ok" if len(ingested) == len(file_results) else "partial"

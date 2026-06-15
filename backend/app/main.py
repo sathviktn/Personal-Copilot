@@ -629,12 +629,22 @@ async def query(req: QueryRequest) -> QueryResponse:
         num_ctx=mode_cfg["num_ctx"],
     )
     llm_started_at = time.perf_counter()
-    response = await llm.ainvoke(
-        [
-            SystemMessage(content=_system_prompt_for_mode(req.mode)),
-            HumanMessage(content=user_prompt),
-        ]
-    )
+    try:
+        response = await llm.ainvoke(
+            [
+                SystemMessage(content=_system_prompt_for_mode(req.mode)),
+                HumanMessage(content=user_prompt),
+            ]
+        )
+    except Exception as exc:
+        logger.error("Ollama invocation failed: %s", exc)
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                "The local AI model service is currently unavailable. "
+                "Please ensure Ollama is running."
+            ),
+        ) from exc
     llm_ms = int((time.perf_counter() - llm_started_at) * 1000)
     logger.info(
         "query llm completed in %sms using model=%s", llm_ms, settings.llm_model

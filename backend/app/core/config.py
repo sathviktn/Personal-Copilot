@@ -79,6 +79,15 @@ class Settings(BaseSettings):
         validation_alias=AliasChoices("RETRIEVAL_MIN_SCORE", "retrieval_min_score"),
     )
 
+    # Maximum number of files embedded at the same time during folder
+    # ingestion. Ollama runs locally, so a small cap improves throughput
+    # without swamping the model server or opening too many DB sessions.
+    ingest_concurrency: int = Field(
+        default=4,
+        ge=1,
+        validation_alias=AliasChoices("INGEST_CONCURRENCY", "ingest_concurrency"),
+    )
+
     # Base URL of the Ollama HTTP server (model serving + embeddings).
     ollama_base_url: str = Field(
         default="http://127.0.0.1:11434",
