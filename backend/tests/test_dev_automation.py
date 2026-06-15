@@ -95,6 +95,14 @@ def test_frontend_api_base_url_strips_trailing_slashes() -> None:
     assert '""' in client
 
 
+def test_frontend_request_merges_default_and_custom_headers() -> None:
+    """Custom fetch headers must not drop the default JSON content type."""
+    client = FRONTEND_CLIENT.read_text()
+
+    assert "...init," in client
+    assert 'headers: { "content-type": "application/json", ...init?.headers }' in client
+
+
 def test_frontend_settings_keep_overlap_below_chunk_size() -> None:
     """Saved chunk overlap must be clamped below the selected chunk size."""
     settings_page = FRONTEND_SETTINGS_PAGE.read_text()
@@ -117,6 +125,7 @@ def test_pytest_conftest_allows_test_database_url_override() -> None:
 
     assert "os.environ.get(" in conftest
     assert '"TEST_DATABASE_URL"' in conftest
+    assert 'os.environ["TEST_DATABASE_URL"] = TEST_DATABASE_URL' in conftest
     assert 'os.environ["DATABASE_URL"] = TEST_DATABASE_URL' in conftest
 
 

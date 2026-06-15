@@ -70,6 +70,18 @@ def test_engine_uses_sqlalchemy_two_defaults() -> None:
     assert "future=True" not in source
 
 
+def test_null_pool_is_only_selected_for_test_environment() -> None:
+    """Production engines should use SQLAlchemy's default connection pool."""
+    from sqlalchemy.pool import NullPool
+
+    from app.core.database import _engine_kwargs_for_environment
+
+    assert _engine_kwargs_for_environment({}) == {}
+    assert _engine_kwargs_for_environment(
+        {"TEST_DATABASE_URL": "postgresql://test"}
+    ) == {"poolclass": NullPool}
+
+
 async def test_init_db_creates_vector_extension_and_tables(
     monkeypatch,
 ) -> None:

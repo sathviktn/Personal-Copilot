@@ -22,6 +22,7 @@ TEST_DATABASE_URL = os.environ.get(
 # Tests must not read/write the dev corpus. Set this before any app module
 # imports `settings`, because Pydantic gives environment variables precedence
 # over the repo-root `.env` file.
+os.environ["TEST_DATABASE_URL"] = TEST_DATABASE_URL
 os.environ["DATABASE_URL"] = TEST_DATABASE_URL
 
 

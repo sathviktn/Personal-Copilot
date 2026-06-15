@@ -15,15 +15,16 @@ Two non-obvious decisions are recorded in this file:
   :func:`_to_async_dsn` rewrites it to ``postgresql+asyncpg://...``
   *at engine-construction time*. That keeps ``settings.postgres_dsn``
   driver-agnostic for everywhere else (e.g. ``psql $DATABASE_URL``).
-* The engine uses :class:`NullPool`. See ADR-002 for the full rationale;
-  the short version is that FastAPI's TestClient runs ASGI handlers
-  inside anyio's portal, which is a different concurrency boundary from
-  pytest's own event loop, and any pooled asyncpg connection that
-  crosses those boundaries raises
+* Tests use :class:`NullPool`; production does not. See ADR-002 for the
+  test rationale: FastAPI's TestClient runs ASGI handlers inside anyio's
+  portal, which is a different concurrency boundary from pytest's own
+  event loop, and pooled asyncpg reuse across those boundaries raises
   ``cannot perform operation: another operation is in progress``.
 """
 
+import os
 from collections.abc import AsyncGenerator
+from typing import Any, Mapping
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import (
@@ -65,13 +66,20 @@ def _to_async_dsn(dsn: str) -> str:
     return dsn
 
 
-# Module-global async engine. ``poolclass=NullPool`` means every session
-# opens its own asyncpg connection on enter and closes it on exit — no
-# cross-context reuse. See ADR-002 for why this is mandatory and not just
-# a performance preference.
+def _engine_kwargs_for_environment(environ: Mapping[str, str]) -> dict[str, Any]:
+    """Return SQLAlchemy engine kwargs for the current runtime environment."""
+    if environ.get("TEST_DATABASE_URL"):
+        # TestClient/pytest can cross async event-loop boundaries; NullPool
+        # prevents a pooled asyncpg connection from being reused there.
+        return {"poolclass": NullPool}
+    return {}
+
+
+# Module-global async engine. Tests disable pooling to avoid cross-context
+# asyncpg reuse; normal app runs keep SQLAlchemy's default async pool.
 engine = create_async_engine(
     _to_async_dsn(settings.postgres_dsn),
-    poolclass=NullPool,
+    **_engine_kwargs_for_environment(os.environ),
 )
 
 # Session factory. ``expire_on_commit=False`` keeps ORM attributes

@@ -169,10 +169,10 @@ export class ApiError extends Error {
  */
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${BASE_URL}${path}`, {
+    ...init,
     // Default to JSON; callers that need a different content type can
     // override via `init.headers`.
-    headers: { "content-type": "application/json" },
-    ...init,
+    headers: { "content-type": "application/json", ...init?.headers },
   });
   // Read body once. Empty bodies (204, etc.) parse to `null`.
   const text = await res.text();
