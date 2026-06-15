@@ -276,7 +276,7 @@ class IngestService:
             "chunks": <total rows written>, "files": [...]}``.
         """
         connector = LocalFolderConnector(root_path=Path(folder_path))
-        files = list(connector.iter_supported_files())
+        files = await asyncio.to_thread(list, connector.iter_supported_files())
         total_files = len(files)
         # Post-scan event: tells the caller "we found N files" so the
         # progress bar can jump from 0 to 5% immediately.

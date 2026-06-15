@@ -137,6 +137,16 @@ def test_query_response_requires_retrieval_metadata_contract() -> None:
     assert 'doc.metadata.get("score", 0)' not in main
 
 
+def test_ingest_folder_scans_files_off_event_loop() -> None:
+    """Synchronous directory traversal should run in a worker thread."""
+    ingestion = (
+        REPO_ROOT / "backend" / "app" / "services" / "ingestion.py"
+    ).read_text()
+
+    assert "files = await asyncio.to_thread(" in ingestion
+    assert "list(connector.iter_supported_files())" not in ingestion
+
+
 def test_agents_env_example_uses_local_ollama_llm_defaults() -> None:
     """Repository instructions must match the local-first Ollama stack."""
     agents = AGENTS_MD.read_text()
