@@ -514,7 +514,9 @@ async def ingest_upload(
                 await asyncio.to_thread(
                     _save_upload_file, upload, destination, max_upload_bytes
                 )
-            except ValueError:
+            except ValueError as exc:
+                if str(exc) != "file too large":
+                    raise
                 await asyncio.to_thread(destination.unlink, missing_ok=True)
                 initial_files.append(
                     {

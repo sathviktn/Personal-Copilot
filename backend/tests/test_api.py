@@ -577,6 +577,44 @@ async def test_ingest_upload_removes_partial_file_after_size_failure(
     ]
 
 
+def test_ingest_upload_does_not_mislabel_other_value_errors(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only the explicit size-limit ValueError should become a file-size artifact."""
+    import app.main as main_module
+
+    temp_upload_root = tmp_path / "upload-temp"
+    client = TestClient(main_module.app, raise_server_exceptions=False)
+    monkeypatch.setattr(
+        main_module.tempfile,
+        "mkdtemp",
+        lambda prefix: str(temp_upload_root),
+    )
+
+    def fail_upload_save(upload, destination: Path, max_bytes: int) -> None:
+        destination.write_bytes(b"partial")
+        raise ValueError("embedded null byte")
+
+    monkeypatch.setattr(main_module, "_save_upload_file", fail_upload_save)
+    main_module._ingest_status.complete({"documents": 1, "chunks": 1, "files": []})
+
+    resp = client.post(
+        "/ingest/upload",
+        data={"folder_label": "picked-folder", "relative_paths": "notes.md"},
+        files=[
+            (
+                "files",
+                ("notes.md", b"# Upload Notes", "text/markdown"),
+            )
+        ],
+    )
+
+    assert resp.status_code == 500
+    assert not temp_upload_root.exists()
+    assert main_module._ingest_status.snapshot()["state"] == "error"
+    assert main_module._ingest_status.snapshot()["error"] == "Upload staging failed"
+
+
 @pytest.mark.asyncio
 async def test_ingest_upload_rejects_concurrent_job() -> None:
     """Folder uploads share the same single active ingest slot."""
