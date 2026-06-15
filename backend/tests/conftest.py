@@ -48,8 +48,10 @@ def _ensure_test_database() -> None:
 @pytest.fixture(scope="session")
 def require_ollama() -> None:
     """Skip the requesting test if Ollama isn't reachable."""
+    from app.core.config import settings
+
     try:
-        resp = httpx.get("http://127.0.0.1:11434", timeout=2)
+        resp = httpx.get(settings.ollama_base_url, timeout=2)
     except Exception as exc:
         pytest.skip(f"Ollama not running: {exc}")
     if resp.status_code >= 500:

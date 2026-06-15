@@ -41,6 +41,34 @@ class RecordingEmbeddings:
         return [[0.01] * 768 for _ in texts]
 
 
+def test_get_embeddings_uses_configured_model_and_base_url(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Embedding client construction should be covered without live Ollama."""
+    import app.services.ingestion as ingestion_module
+
+    captured: dict[str, str] = {}
+
+    class CapturingOllamaEmbeddings:
+        def __init__(self, model: str, base_url: str) -> None:
+            captured["model"] = model
+            captured["base_url"] = base_url
+
+    monkeypatch.setattr(
+        ingestion_module,
+        "OllamaEmbeddings",
+        CapturingOllamaEmbeddings,
+    )
+
+    embeddings = ingestion_module.get_embeddings()
+
+    assert isinstance(embeddings, CapturingOllamaEmbeddings)
+    assert captured == {
+        "model": ingestion_module.settings.embed_model,
+        "base_url": ingestion_module.settings.ollama_base_url,
+    }
+
+
 class FakeTx:
     """Async context manager used by fake DB sessions."""
 

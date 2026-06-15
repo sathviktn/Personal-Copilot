@@ -272,6 +272,36 @@ async def test_db_health_returns_true_on_success(
 
 
 @pytest.mark.asyncio
+async def test_ollama_health_returns_true_on_success(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A successful Ollama root probe should mark the dependency healthy."""
+    import app.main as main_module
+
+    class HealthyResponse:
+        status_code = 200
+
+    class HealthyClient:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc, tb) -> None:
+            return None
+
+        async def get(self, url: str):
+            assert url == main_module.settings.ollama_base_url
+            return HealthyResponse()
+
+    monkeypatch.setattr(
+        main_module.httpx,
+        "AsyncClient",
+        lambda timeout: HealthyClient(),
+    )
+
+    assert await main_module._ollama_healthy() is True
+
+
+@pytest.mark.asyncio
 async def test_lifespan_initializes_database(monkeypatch: pytest.MonkeyPatch) -> None:
     """FastAPI lifespan should call init_db before yielding control."""
     import app.main as main_module
