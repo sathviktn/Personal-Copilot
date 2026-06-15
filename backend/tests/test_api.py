@@ -701,8 +701,8 @@ def test_query_greeting_returns_conversational_reply(client: TestClient) -> None
     assert body["sources"] == []
 
 
-def test_query_retrieval_text_includes_chat_and_artifact_context() -> None:
-    """Vague follow-ups get file/chat context before embedding retrieval."""
+def test_query_retrieval_text_uses_clean_user_question_only() -> None:
+    """Retrieval embedding should not be diluted by UI metadata strings."""
     from app.main import _build_retrieval_query
     from app.models.schemas import QueryRequest
 
@@ -714,9 +714,7 @@ def test_query_retrieval_text_includes_chat_and_artifact_context() -> None:
 
     retrieval_query = _build_retrieval_query(req)
 
-    assert "who is that person?" in retrieval_query
-    assert "OT FCA report" in retrieval_query
-    assert "Kian Shivanna's OT FCA report.pdf" in retrieval_query
+    assert retrieval_query == "who is that person?"
 
 
 @pytest.mark.parametrize("question", ["", "   "])

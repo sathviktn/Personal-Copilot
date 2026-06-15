@@ -127,19 +127,14 @@ def _is_small_talk(question: str) -> bool:
 
 
 def _build_retrieval_query(req: QueryRequest) -> str:
-    """Combine user text with chat-local hints for semantic retrieval.
+    """Return the clean user question for embedding-based retrieval.
 
     The final answer still receives only retrieved document chunks as
-    authoritative context. These hints improve recall for follow-ups
-    whose wording depends on the active chat, e.g. "who is that person?"
-    after ingesting a named report.
+    authoritative context. UI hints such as active file names and recent
+    chat context are deliberately kept out of the embedding text because
+    they can dilute the query vector with metadata terms.
     """
-    parts = [f"Question: {req.question}"]
-    if req.conversation_context:
-        parts.append(f"Recent chat context: {req.conversation_context}")
-    if req.artifact_files:
-        parts.append("Files in this chat: " + "; ".join(req.artifact_files[:50]))
-    return "\n".join(parts)
+    return req.question
 
 
 @asynccontextmanager

@@ -25,6 +25,12 @@ TEST_DATABASE_URL = os.environ.get(
 os.environ["DATABASE_URL"] = TEST_DATABASE_URL
 
 
+def _maintenance_database_dsn(database_url: str) -> str:
+    """Return a Postgres maintenance DSN without rewriting unrelated URL parts."""
+    parsed = urlparse(database_url)
+    return parsed._replace(path="/postgres").geturl()
+
+
 def _ensure_test_database() -> None:
     """Create the dedicated test database if the local Postgres is reachable."""
     import psycopg2
@@ -32,7 +38,7 @@ def _ensure_test_database() -> None:
 
     parsed = urlparse(TEST_DATABASE_URL)
     test_db = parsed.path.lstrip("/")
-    maintenance_dsn = TEST_DATABASE_URL.replace(f"/{test_db}", "/postgres", 1)
+    maintenance_dsn = _maintenance_database_dsn(TEST_DATABASE_URL)
 
     conn = psycopg2.connect(maintenance_dsn, connect_timeout=2)
     conn.autocommit = True

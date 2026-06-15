@@ -118,3 +118,29 @@ def test_pytest_conftest_allows_test_database_url_override() -> None:
     assert "os.environ.get(" in conftest
     assert '"TEST_DATABASE_URL"' in conftest
     assert 'os.environ["DATABASE_URL"] = TEST_DATABASE_URL' in conftest
+
+
+def test_pytest_conftest_builds_maintenance_dsn_from_parsed_path() -> None:
+    """Maintenance DB setup must preserve credentials while replacing the DB."""
+    from conftest import _maintenance_database_dsn
+
+    test_dsn = (
+        "postgresql://user:my%2Fcopilot_test%2Fpass@localhost:5432/copilot_test"
+    )
+
+    assert (
+        _maintenance_database_dsn(test_dsn)
+        == "postgresql://user:my%2Fcopilot_test%2Fpass@localhost:5432/postgres"
+    )
+
+
+def test_ingestion_docs_describe_chunk_size_as_characters() -> None:
+    """Chunk-size docs must match RecursiveCharacterTextSplitter semantics."""
+    config = (REPO_ROOT / "backend" / "app" / "core" / "config.py").read_text()
+    ingestion = (
+        REPO_ROOT / "backend" / "app" / "services" / "ingestion.py"
+    ).read_text()
+
+    assert "Characters per chunk" in config
+    assert "Character budget per chunk" in ingestion
+    assert "Token budget per chunk" not in ingestion

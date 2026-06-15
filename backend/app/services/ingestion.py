@@ -77,9 +77,9 @@ def chunk_documents(
             guarantees this.
         source_type: One of ``"local"`` / ``"drive"`` / ``"slack"``.
             Stamped onto every chunk for future per-source filtering.
-        chunk_size: Token budget per chunk. Overrides ``settings.chunk_size``
-            when provided.
-        chunk_overlap: Token overlap between adjacent chunks. Overrides
+        chunk_size: Character budget per chunk. Overrides ``settings.chunk_size``
+            when provided; LangChain's splitter uses ``len`` by default.
+        chunk_overlap: Character overlap between adjacent chunks. Overrides
             ``settings.chunk_overlap`` when provided.
 
     Returns:
@@ -266,7 +266,7 @@ class IngestService:
                 ``(file_path="scanned", 0, total_files)`` after the
                 connector scan, then once per file as that file's
                 embeddings complete.
-            chunk_size: Per-request override for token budget per chunk.
+            chunk_size: Per-request override for character budget per chunk.
                 Falls back to ``settings.chunk_size`` when ``None``.
             chunk_overlap: Per-request override for chunk overlap.
                 Falls back to ``settings.chunk_overlap`` when ``None``.

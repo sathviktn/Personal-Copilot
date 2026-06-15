@@ -47,18 +47,17 @@ class Settings(BaseSettings):
         case_sensitive=False,
     )
 
-    # Tokens per chunk fed into the embedding model. 400 is the sweet spot
-    # for nomic-embed-text — large enough to carry a paragraph's worth of
-    # context, small enough that the model doesn't truncate.
+    # Characters per chunk fed into LangChain's character splitter. The
+    # default is intentionally small for Phase 1 demos; larger local
+    # corpora can raise CHUNK_SIZE without changing code.
     chunk_size: int = Field(
         default=400,
         gt=0,
         validation_alias=AliasChoices("CHUNK_SIZE", "chunk_size"),
     )
 
-    # Token overlap between adjacent chunks. The overlap is what stops a
-    # sentence at a chunk boundary from being unfindable; ~12% of chunk
-    # size is the conventional default.
+    # Character overlap between adjacent chunks. The overlap is what
+    # stops a sentence at a chunk boundary from being unfindable.
     chunk_overlap: int = Field(
         default=50,
         ge=0,
