@@ -227,6 +227,27 @@ async def test_retrieve_clamps_direct_top_k_to_at_least_one(
 
     await RetrievalService().retrieve("What does Sat build?", top_k=0)
 
-    compiled = str(CapturingRetrievalSession.last_stmt.compile())
-    assert "LIMIT :param_1" in compiled
     assert CapturingRetrievalSession.last_stmt._limit_clause.value == 1
+
+
+async def test_retrieve_applies_similarity_threshold_in_sql(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Weak nearest-neighbour rows should be filtered before leaving Postgres."""
+    import app.services.retrieval as retrieval_module
+    from app.services.retrieval import RetrievalService
+
+    monkeypatch.setattr(retrieval_module, "_embeddings_cache", FakeQueryEmbeddings())
+    monkeypatch.setattr(retrieval_module.settings, "retrieval_min_score", 0.75)
+    monkeypatch.setattr(
+        retrieval_module,
+        "AsyncSessionLocal",
+        lambda: CapturingRetrievalSession(),
+    )
+
+    await RetrievalService().retrieve("What does Sat build?", top_k=3)
+
+    compiled = str(CapturingRetrievalSession.last_stmt.compile())
+    assert "WHERE" in compiled
+    assert "embedding <=>" in compiled
+    assert CapturingRetrievalSession.last_stmt._where_criteria

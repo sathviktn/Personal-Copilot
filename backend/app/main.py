@@ -520,6 +520,7 @@ async def ingest_upload(
                     _save_upload_file, upload, destination, max_upload_bytes
                 )
             except ValueError:
+                await asyncio.to_thread(destination.unlink, missing_ok=True)
                 initial_files.append(
                     {
                         "file_path": str(relative),

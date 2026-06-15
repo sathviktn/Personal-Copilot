@@ -536,6 +536,48 @@ async def test_ingest_upload_records_unsafe_paths_before_background_task(
 
 
 @pytest.mark.asyncio
+async def test_ingest_upload_removes_partial_file_after_size_failure(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Upload staging should not leave rejected partial files for ingestion."""
+    import app.main as main_module
+
+    temp_upload_root = tmp_path / "upload-temp"
+    partial_file = temp_upload_root / "large.md"
+    monkeypatch.setattr(
+        main_module.tempfile,
+        "mkdtemp",
+        lambda prefix: str(temp_upload_root),
+    )
+
+    def fail_after_partial_write(upload, destination: Path, max_bytes: int) -> None:
+        destination.write_bytes(b"partial")
+        raise ValueError("file too large")
+
+    monkeypatch.setattr(main_module, "_save_upload_file", fail_after_partial_write)
+    main_module._ingest_status.complete({"documents": 1, "chunks": 1, "files": []})
+
+    resp = await main_module.ingest_upload(
+        FakeBackgroundTasks(),
+        folder_label="picked-folder",
+        relative_paths=["large.md"],
+        files=[UploadFile(file=BytesIO(b"x" * 20), filename="large.md")],
+    )
+
+    assert resp == {"status": "started"}
+    assert not partial_file.exists()
+    assert main_module._ingest_status.snapshot()["files"] == [
+        {
+            "file_path": "large.md",
+            "status": "failed",
+            "chunks": 0,
+            "error": f"File exceeds {main_module.settings.max_upload_file_mb} MB limit",
+        }
+    ]
+
+
+@pytest.mark.asyncio
 async def test_ingest_upload_rejects_concurrent_job() -> None:
     """Folder uploads share the same single active ingest slot."""
     import app.main as main_module

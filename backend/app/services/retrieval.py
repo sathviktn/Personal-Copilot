@@ -96,9 +96,11 @@ class RetrievalService:
         # it so we can both order by it AND pull it back in the result
         # set without re-computing.
         distance = ChunkRecord.embedding.cosine_distance(query_vec)
+        max_distance = 1.0 - settings.retrieval_min_score
 
         stmt = (
             select(ChunkRecord, distance.label("distance"))
+            .where(distance <= max_distance)
             .order_by(distance)
             .limit(top_k)
         )
@@ -110,6 +112,7 @@ class RetrievalService:
             # would otherwise hold the connection open past return.
             rows = result.all()
 
-        # Filter after the vector query so low-similarity nearest
-        # neighbours don't become misleading context for the LLM.
+        # Keep the Python filter as a defense-in-depth mirror of the SQL
+        # threshold, so mocked rows and future query changes still obey
+        # the no-weak-context contract.
         return _rows_to_documents(rows, min_score=settings.retrieval_min_score)
