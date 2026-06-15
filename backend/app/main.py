@@ -512,6 +512,19 @@ def _save_upload_file(upload: UploadFile, destination: Path, max_bytes: int) -> 
         raise
 
 
+def _effective_chunk_settings(
+    chunk_size: int | None, chunk_overlap: int | None
+) -> tuple[int, int]:
+    """Resolve optional upload chunk settings against configured defaults."""
+    effective_size = (
+        chunk_size if isinstance(chunk_size, int) else settings.chunk_size
+    )
+    effective_overlap = (
+        chunk_overlap if isinstance(chunk_overlap, int) else settings.chunk_overlap
+    )
+    return effective_size, effective_overlap
+
+
 @app.post("/ingest")
 async def ingest(req: IngestRequest, background: BackgroundTasks) -> dict:
     """Kick off a re-ingest and return immediately.
@@ -544,6 +557,15 @@ async def ingest_upload(
     the folder. Unsupported formats are reported as failed artifacts so
     the user can see exactly what was skipped.
     """
+    effective_size, effective_overlap = _effective_chunk_settings(
+        chunk_size, chunk_overlap
+    )
+    if effective_overlap >= effective_size:
+        raise HTTPException(
+            status_code=400,
+            detail="chunk_overlap must be smaller than chunk_size",
+        )
+
     if not _ingest_status.start_running(folder_label):
         raise HTTPException(
             status_code=409,
@@ -655,7 +677,19 @@ async def query(req: QueryRequest) -> QueryResponse:
     started_at = time.perf_counter()
     retrieval_query = _build_retrieval_query(req)
     candidate_top_k = _candidate_top_k(effective_top_k, req)
-    results = await RetrievalService().retrieve(retrieval_query, top_k=candidate_top_k)
+    try:
+        results = await RetrievalService().retrieve(
+            retrieval_query, top_k=candidate_top_k
+        )
+    except Exception as exc:
+        logger.error("Ollama embedding retrieval failed: %s", exc)
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                "The local AI model service is currently unavailable. "
+                "Please ensure Ollama is running."
+            ),
+        ) from exc
     results = _prioritize_current_artifacts(
         results, artifact_files=req.artifact_files, limit=effective_top_k
     )

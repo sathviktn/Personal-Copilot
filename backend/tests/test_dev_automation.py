@@ -21,6 +21,9 @@ FRONTEND_CLIENT = REPO_ROOT / "frontend" / "src" / "api" / "client.ts"
 FRONTEND_SETTINGS_PAGE = (
     REPO_ROOT / "frontend" / "src" / "components" / "SettingsPage.tsx"
 )
+FRONTEND_INGEST_PANEL = (
+    REPO_ROOT / "frontend" / "src" / "components" / "IngestPanel.tsx"
+)
 FRONTEND_PACKAGE = REPO_ROOT / "frontend" / "package.json"
 FRONTEND_CSS = REPO_ROOT / "frontend" / "src" / "index.css"
 AGENTS_MD = REPO_ROOT / "AGENTS.md"
@@ -175,6 +178,14 @@ def test_frontend_markdown_typography_plugin_is_configured() -> None:
     assert '@plugin "@tailwindcss/typography";' in index_css
 
 
+def test_frontend_ingest_progress_pulses_while_running() -> None:
+    """The running ingest progress bar should visibly pulse."""
+    ingest_panel = FRONTEND_INGEST_PANEL.read_text()
+
+    assert 'status.state === "running"' in ingest_panel
+    assert '"bg-emerald-500 animate-pulse"' in ingest_panel
+
+
 def test_pytest_conftest_allows_test_database_url_override() -> None:
     """CI should be able to point DB-gated tests at a custom Postgres DSN."""
     conftest = (REPO_ROOT / "backend" / "tests" / "conftest.py").read_text()
@@ -183,6 +194,27 @@ def test_pytest_conftest_allows_test_database_url_override() -> None:
     assert '"TEST_DATABASE_URL"' in conftest
     assert 'os.environ["TEST_DATABASE_URL"] = TEST_DATABASE_URL' in conftest
     assert 'os.environ["DATABASE_URL"] = TEST_DATABASE_URL' in conftest
+
+
+def test_ollama_seeded_fixtures_skip_before_ingesting_when_offline() -> None:
+    """Fixtures that ingest seed docs must request Ollama before doing work."""
+    api_tests = (REPO_ROOT / "backend" / "tests" / "test_api.py").read_text()
+    retrieval_tests = (
+        REPO_ROOT / "backend" / "tests" / "test_retrieval.py"
+    ).read_text()
+    api_start = api_tests.index("async def seeded_db(")
+    retrieval_start = retrieval_tests.index("async def seeded_retrieval(")
+    api_fixture_header = api_tests[api_start : api_tests.index("):", api_start)]
+    retrieval_fixture_header = retrieval_tests[
+        retrieval_start : retrieval_tests.index("):", retrieval_start)
+    ]
+
+    assert "async def seeded_db(" in api_fixture_header
+    assert "require_db" in api_fixture_header
+    assert "require_ollama" in api_fixture_header
+    assert "async def seeded_retrieval(" in retrieval_fixture_header
+    assert "require_db" in retrieval_fixture_header
+    assert "require_ollama" in retrieval_fixture_header
 
 
 def test_pytest_conftest_builds_maintenance_dsn_from_parsed_path() -> None:

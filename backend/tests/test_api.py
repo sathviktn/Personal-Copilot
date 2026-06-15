@@ -46,7 +46,9 @@ def client() -> TestClient:
 
 
 @pytest_asyncio.fixture(scope="session")
-async def seeded_db(require_db, tmp_path_factory: pytest.TempPathFactory):
+async def seeded_db(
+    require_db, require_ollama, tmp_path_factory: pytest.TempPathFactory
+):
     """Seed the test DB from controlled files instead of personal workspace data."""
     from conftest import reset_chunks_table
 
@@ -860,6 +862,51 @@ def test_query_returns_503_when_ollama_generation_fails(
         "The local AI model service is currently unavailable. "
         "Please ensure Ollama is running."
     )
+
+
+def test_query_returns_503_when_retrieval_embedding_fails(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Embedding/retrieval failures should not leak as 500 responses."""
+    import app.main as main_module
+
+    class BrokenRetrievalService:
+        async def retrieve(self, question: str, top_k: int) -> list[Document]:
+            raise ConnectionError("ollama down during embedding")
+
+    monkeypatch.setattr(main_module, "RetrievalService", BrokenRetrievalService)
+
+    resp = client.post("/query", json={"question": "What project?"})
+
+    assert resp.status_code == 503
+    assert resp.json()["detail"] == (
+        "The local AI model service is currently unavailable. "
+        "Please ensure Ollama is running."
+    )
+
+
+@pytest.mark.asyncio
+async def test_ingest_upload_rejects_bad_chunk_settings() -> None:
+    """Invalid upload chunk settings should fail synchronously with 400."""
+    import app.main as main_module
+
+    background = FakeBackgroundTasks()
+    main_module._ingest_status.complete({"documents": 0, "chunks": 0, "files": []})
+
+    with pytest.raises(HTTPException) as exc_info:
+        await main_module.ingest_upload(
+            background,
+            folder_label="picked-folder",
+            relative_paths=["notes.md"],
+            files=[UploadFile(file=BytesIO(b"# Notes"), filename="notes.md")],
+            chunk_size=100,
+            chunk_overlap=100,
+        )
+
+    assert exc_info.value.status_code == 400
+    assert exc_info.value.detail == "chunk_overlap must be smaller than chunk_size"
+    assert background.tasks == []
+    assert main_module._ingest_status.snapshot()["state"] == "done"
 
 
 def test_query_uses_mode_top_k_when_mode_present(

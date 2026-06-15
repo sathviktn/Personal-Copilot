@@ -250,7 +250,7 @@ export const IngestPanel = forwardRef<IngestPanelHandle, IngestPanelProps>(
       : status.state === "done"
         ? "bg-emerald-500"
         : status.state === "running"
-          ? "bg-emerald-500"
+          ? "bg-emerald-500 animate-pulse"
           : "bg-transparent";
 
   return (

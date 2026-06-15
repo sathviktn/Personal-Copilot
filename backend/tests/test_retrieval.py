@@ -65,7 +65,7 @@ class CapturingRetrievalSession:
 
 
 @pytest_asyncio.fixture
-async def seeded_retrieval(tmp_path: Path):
+async def seeded_retrieval(require_db, require_ollama, tmp_path: Path):
     """Ingest a known document into a clean test DB and yield a retriever."""
     from conftest import reset_chunks_table
 
