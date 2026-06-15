@@ -21,6 +21,7 @@ from contextlib import asynccontextmanager
 from copy import deepcopy
 from pathlib import Path, PureWindowsPath
 from threading import RLock
+from weakref import WeakKeyDictionary
 
 import httpx
 from fastapi import BackgroundTasks, FastAPI, File, Form, HTTPException, UploadFile
@@ -119,6 +120,11 @@ GREETING_INPUTS = {
     "good afternoon",
     "good evening",
 }
+CURRENT_ARTIFACT_PRIORITY_MARGIN = 0.05
+UPLOAD_TEMP_PREFIX = "personal-copilot-upload-"
+_ollama_clients: WeakKeyDictionary[asyncio.AbstractEventLoop, httpx.AsyncClient] = (
+    WeakKeyDictionary()
+)
 
 
 def _is_small_talk(question: str) -> bool:
@@ -167,10 +173,13 @@ def _merge_current_artifact_results(
     global_results: list[Document],
     limit: int,
 ) -> list[Document]:
-    """Return current-chat artifact chunks first, then deduped global fallback."""
-    merged: list[Document] = []
+    """Return strong current-chat artifact chunks first, then best fallback chunks."""
+    candidates: list[tuple[Document, bool]] = []
     seen: set[tuple[str, int | None, int | None]] = set()
-    for doc in [*current_results, *global_results]:
+    for doc, is_current in [
+        *((doc, True) for doc in current_results),
+        *((doc, False) for doc in global_results),
+    ]:
         key = (
             doc.metadata["file_path"],
             doc.metadata.get("page_number"),
@@ -179,10 +188,42 @@ def _merge_current_artifact_results(
         if key in seen:
             continue
         seen.add(key)
-        merged.append(doc)
-        if len(merged) == limit:
-            break
-    return merged
+        candidates.append((doc, is_current))
+
+    best_score = max(
+        (float(doc.metadata.get("score") or 0.0) for doc, _ in candidates),
+        default=0.0,
+    )
+    candidates.sort(
+        key=lambda item: (
+            0
+            if item[1]
+            and float(item[0].metadata.get("score") or 0.0)
+            >= best_score - CURRENT_ARTIFACT_PRIORITY_MARGIN
+            else 1,
+            -float(item[0].metadata.get("score") or 0.0),
+        )
+    )
+    return [doc for doc, _ in candidates[:limit]]
+
+
+def _conversation_context_prompt(req: QueryRequest) -> str:
+    """Return recent chat context for reference resolution, not grounding."""
+    context = (req.conversation_context or "").strip()
+    if not context:
+        return ""
+    return (
+        "Conversation context (not authoritative; use only to resolve references):\n"
+        f"{context}\n\n"
+    )
+
+
+async def _cleanup_orphan_upload_dirs() -> None:
+    """Remove temp upload folders left behind by interrupted server processes."""
+    temp_root = Path(tempfile.gettempdir())
+    for path in temp_root.glob(f"{UPLOAD_TEMP_PREFIX}*"):
+        if path.is_dir():
+            await asyncio.to_thread(shutil.rmtree, path, ignore_errors=True)
 
 
 @asynccontextmanager
@@ -192,6 +233,7 @@ async def lifespan(app: FastAPI):
     Doing this in the lifespan (not at import) lets the test suite spin
     up the app without forcing every test to wait for Postgres.
     """
+    await _cleanup_orphan_upload_dirs()
     try:
         await init_db()
     except Exception as exc:
@@ -220,8 +262,12 @@ async def _ollama_healthy() -> bool:
     healthy", and we don't want to leak details to the public endpoint.
     """
     try:
-        async with httpx.AsyncClient(timeout=2) as client:
-            resp = await client.get(settings.ollama_base_url)
+        loop = asyncio.get_running_loop()
+        client = _ollama_clients.get(loop)
+        if client is None:
+            client = httpx.AsyncClient(timeout=2)
+            _ollama_clients[loop] = client
+        resp = await client.get(settings.ollama_base_url)
         return resp.status_code == 200
     except Exception:
         return False
@@ -546,7 +592,7 @@ async def ingest_upload(
             status_code=409,
             detail="An ingestion job is already running",
         )
-    tmp_root = Path(tempfile.mkdtemp(prefix="personal-copilot-upload-"))
+    tmp_root = Path(tempfile.mkdtemp(prefix=UPLOAD_TEMP_PREFIX))
     initial_files: list[dict] = []
     supported_suffixes = {".md", ".pdf"}
     max_upload_bytes = settings.max_upload_file_mb * 1024 * 1024
@@ -711,7 +757,12 @@ async def query(req: QueryRequest) -> QueryResponse:
         for i, doc in enumerate(results, 1)
     ]
     context = "\n\n".join(context_blocks)
-    user_prompt = f"Context:\n{context}\n\nQuestion: {req.question}"
+    conversation_context = _conversation_context_prompt(req)
+    user_prompt = (
+        f"Context:\n{context}\n\n"
+        f"{conversation_context}"
+        f"Question: {req.question}"
+    )
 
     # ``temperature=0`` is critical for grounded RAG — every degree of
     # creativity is a degree closer to fabrication. Don't ship a tunable

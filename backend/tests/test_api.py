@@ -89,6 +89,30 @@ async def test_lifespan_continues_when_db_initialization_fails(
         assert True
 
 
+@pytest.mark.asyncio
+async def test_lifespan_removes_orphan_upload_temp_dirs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Startup should clean temp upload folders left by crashed ingest jobs."""
+    import app.main as main_module
+
+    orphan = tmp_path / "personal-copilot-upload-leftover"
+    unrelated = tmp_path / "other-temp"
+    orphan.mkdir()
+    unrelated.mkdir()
+    (orphan / "partial.md").write_text("# Partial", encoding="utf-8")
+
+    async def fake_init_db() -> None:
+        return None
+
+    monkeypatch.setattr(main_module, "init_db", fake_init_db)
+    monkeypatch.setattr(main_module.tempfile, "gettempdir", lambda: str(tmp_path))
+
+    async with main_module.lifespan(main_module.app):
+        assert not orphan.exists()
+        assert unrelated.exists()
+
+
 def test_ingest_endpoint_accepts_folder(
     require_db,
     client: TestClient,
@@ -243,11 +267,8 @@ async def test_health_dependency_probes_fail_closed(
     import app.main as main_module
 
     class BrokenClient:
-        async def __aenter__(self):
+        async def get(self, url: str):
             raise OSError("ollama down")
-
-        async def __aexit__(self, exc_type, exc, tb) -> None:
-            return None
 
     class BrokenSession:
         async def __aenter__(self):
@@ -261,6 +282,7 @@ async def test_health_dependency_probes_fail_closed(
         "AsyncClient",
         lambda timeout: BrokenClient(),
     )
+    monkeypatch.setattr(main_module, "_ollama_clients", main_module.WeakKeyDictionary())
     monkeypatch.setattr(main_module, "AsyncSessionLocal", lambda: BrokenSession())
 
     assert await main_module._ollama_healthy() is False
@@ -300,12 +322,6 @@ async def test_ollama_health_returns_true_on_success(
         status_code = 200
 
     class HealthyClient:
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, exc_type, exc, tb) -> None:
-            return None
-
         async def get(self, url: str):
             assert url == main_module.settings.ollama_base_url
             return HealthyResponse()
@@ -315,8 +331,38 @@ async def test_ollama_health_returns_true_on_success(
         "AsyncClient",
         lambda timeout: HealthyClient(),
     )
+    monkeypatch.setattr(main_module, "_ollama_clients", main_module.WeakKeyDictionary())
 
     assert await main_module._ollama_healthy() is True
+
+
+@pytest.mark.asyncio
+async def test_ollama_health_reuses_client_within_event_loop(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Repeated /health probes should reuse the same HTTP connection pool."""
+    import app.main as main_module
+
+    class HealthyResponse:
+        status_code = 200
+
+    class HealthyClient:
+        async def get(self, url: str):
+            return HealthyResponse()
+
+    created: list[HealthyClient] = []
+
+    def make_client(timeout: int) -> HealthyClient:
+        client = HealthyClient()
+        created.append(client)
+        return client
+
+    monkeypatch.setattr(main_module, "_ollama_clients", main_module.WeakKeyDictionary())
+    monkeypatch.setattr(main_module.httpx, "AsyncClient", make_client)
+
+    assert await main_module._ollama_healthy() is True
+    assert await main_module._ollama_healthy() is True
+    assert len(created) == 1
 
 
 @pytest.mark.asyncio
@@ -1035,6 +1081,95 @@ def test_query_prioritizes_current_artifacts_then_keeps_global_fallback(
     assert [source["file_path"] for source in sources] == [
         "Kian Shivanna's OT FCA report.pdf",
         "older/profile.md",
+    ]
+
+
+def test_query_includes_conversation_context_as_non_authoritative_prompt_hint(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Conversation context should resolve references without entering embeddings."""
+    import app.main as main_module
+
+    observed: dict[str, str] = {}
+
+    class FakeRetrievalService:
+        async def retrieve(
+            self,
+            question: str,
+            top_k: int,
+            file_paths: list[str] | None = None,
+        ) -> list[Document]:
+            observed["retrieval_query"] = question
+            return [
+                Document(
+                    page_content="Kian Shivanna is the person in the report.",
+                    metadata={
+                        "file_path": "report.md",
+                        "page_number": 1,
+                        "chunk_index": 0,
+                        "score": 0.95,
+                    },
+                )
+            ]
+
+    class FakeChatOllama:
+        def __init__(self, **kwargs) -> None:
+            pass
+
+        async def ainvoke(self, messages):
+            observed["user_prompt"] = str(messages[1].content)
+            return type(
+                "FakeResponse",
+                (),
+                {"content": "Kian Shivanna is the person in the report."},
+            )()
+
+    monkeypatch.setattr(main_module, "RetrievalService", FakeRetrievalService)
+    monkeypatch.setattr(main_module, "ChatOllama", FakeChatOllama)
+
+    resp = client.post(
+        "/query",
+        json={
+            "question": "who is that person?",
+            "conversation_context": "user: I am reading the OT FCA report.",
+        },
+    )
+
+    assert resp.status_code == 200
+    assert observed["retrieval_query"] == "who is that person?"
+    assert "Conversation context" in observed["user_prompt"]
+    assert "OT FCA report" in observed["user_prompt"]
+    assert "not authoritative" in observed["user_prompt"]
+
+
+def test_merge_current_artifacts_yields_to_much_stronger_global_match() -> None:
+    """A weak current-file chunk should not outrank a much stronger global hit."""
+    from app.main import _merge_current_artifact_results
+
+    current = Document(
+        page_content="Weak current artifact match.",
+        metadata={
+            "file_path": "current.md",
+            "page_number": 1,
+            "chunk_index": 0,
+            "score": 0.51,
+        },
+    )
+    global_doc = Document(
+        page_content="Strong global match.",
+        metadata={
+            "file_path": "global.md",
+            "page_number": 1,
+            "chunk_index": 0,
+            "score": 0.99,
+        },
+    )
+
+    merged = _merge_current_artifact_results([current], [global_doc], limit=2)
+
+    assert [doc.metadata["file_path"] for doc in merged] == [
+        "global.md",
+        "current.md",
     ]
 
 
