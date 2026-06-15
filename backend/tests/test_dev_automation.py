@@ -7,6 +7,7 @@ their logs never interleave in a single terminal.
 
 import stat
 import subprocess
+import tomllib
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -14,6 +15,7 @@ BACKEND_DEV_SCRIPT = REPO_ROOT / "scripts" / "dev-backend.sh"
 FRONTEND_DEV_SCRIPT = REPO_ROOT / "scripts" / "dev-frontend.sh"
 MAKEFILE = REPO_ROOT / "Makefile"
 BACKEND_MAKEFILE = REPO_ROOT / "backend" / "Makefile"
+BACKEND_PYPROJECT = REPO_ROOT / "backend" / "pyproject.toml"
 FRONTEND_MAKEFILE = REPO_ROOT / "frontend" / "Makefile"
 FRONTEND_CLIENT = REPO_ROOT / "frontend" / "src" / "api" / "client.ts"
 FRONTEND_SETTINGS_PAGE = (
@@ -207,3 +209,12 @@ def test_ingestion_docs_describe_chunk_size_as_characters() -> None:
     assert "Characters per chunk" in config
     assert "Character budget per chunk" in ingestion
     assert "Token budget per chunk" not in ingestion
+
+
+def test_pytest_coverage_gate_requires_at_least_90_percent() -> None:
+    """The CI coverage gate should enforce the requested 90% line floor."""
+    pyproject = tomllib.loads(BACKEND_PYPROJECT.read_text())
+    addopts = pyproject["tool"]["pytest"]["ini_options"]["addopts"]
+
+    assert "--cov-fail-under=90" in addopts
+    assert "--cov-fail-under=100" not in addopts
