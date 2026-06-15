@@ -29,44 +29,20 @@ import {
 import { api, ApiError } from "./api/client";
 import type {
   HealthResponse,
-  IngestFileResult,
   IngestStatus,
   QueryMode,
-  QuerySource,
 } from "./api/client";
 import { ChatMessage } from "./components/ChatMessage";
 import { IngestPanel } from "./components/IngestPanel";
 import type { IngestPanelHandle } from "./components/IngestPanel";
 import { SettingsPage } from "./components/SettingsPage";
 import type { AppSettings } from "./components/SettingsPage";
-
-/** One entry in the chat transcript. */
-type Message = {
-  /** Stable React key — generated client-side, never round-tripped. */
-  id: string;
-  /** Who said it. Drives bubble alignment in `ChatMessage`. */
-  role: "user" | "assistant";
-  /** Message body. Plain text for users, Markdown for the assistant. */
-  content: string;
-  /** Citations attached to an assistant message. Undefined for users. */
-  sources?: QuerySource[];
-};
-
-/** UI-side record of a folder ingested from a conversation. */
-type ConversationArtifact = {
-  id: string;
-  folderLabel: string;
-  createdAt: string;
-  files: IngestFileResult[];
-};
-
-/** One local chat conversation. */
-type Conversation = {
-  id: string;
-  title: string;
-  messages: Message[];
-  artifacts: ConversationArtifact[];
-};
+import { applyConversationUpdate } from "./conversationState";
+import type {
+  Conversation,
+  ConversationArtifact,
+  Message,
+} from "./conversationState";
 
 /** How often to re-probe `/health`. */
 const HEALTH_INTERVAL_MS = 30_000;
@@ -310,11 +286,12 @@ function App() {
     if (el) el.scrollTop = el.scrollHeight;
   }, [activeConversation?.messages.length, loading, activeId]);
 
-  function updateActiveConversation(update: (conversation: Conversation) => Conversation) {
+  function updateActiveConversation(
+    update: (conversation: Conversation) => Conversation,
+    targetId: string = activeId,
+  ) {
     setConversations((prev) =>
-      prev.map((conversation) =>
-        conversation.id === activeId ? update(conversation) : conversation,
-      ),
+      applyConversationUpdate(prev, activeId, update, targetId),
     );
   }
 
@@ -326,6 +303,7 @@ function App() {
   }
 
   async function handleSend() {
+    const chatId = activeId;
     const question = input.trim();
     if (!question || loading || !activeConversation) return;
     const userMsg: Message = {
@@ -333,14 +311,17 @@ function App() {
       role: "user",
       content: question,
     };
-    updateActiveConversation((conversation) => ({
-      ...conversation,
-      title:
-        conversation.messages.length === 0
-          ? question.slice(0, 42)
-          : conversation.title,
-      messages: [...conversation.messages, userMsg],
-    }));
+    updateActiveConversation(
+      (conversation) => ({
+        ...conversation,
+        title:
+          conversation.messages.length === 0
+            ? question.slice(0, 42)
+            : conversation.title,
+        messages: [...conversation.messages, userMsg],
+      }),
+      chatId,
+    );
     setInput("");
     setLoading(true);
     try {
@@ -349,18 +330,21 @@ function App() {
         mode,
         ...queryHints(activeConversation),
       });
-      updateActiveConversation((conversation) => ({
-        ...conversation,
-        messages: [
-          ...conversation.messages,
-          {
-            id: crypto.randomUUID(),
-            role: "assistant",
-            content: res.answer,
-            sources: res.sources,
-          },
-        ],
-      }));
+      updateActiveConversation(
+        (conversation) => ({
+          ...conversation,
+          messages: [
+            ...conversation.messages,
+            {
+              id: crypto.randomUUID(),
+              role: "assistant",
+              content: res.answer,
+              sources: res.sources,
+            },
+          ],
+        }),
+        chatId,
+      );
     } catch (err) {
       const message =
         err instanceof ApiError
@@ -368,13 +352,16 @@ function App() {
           : err instanceof Error
             ? `Error: ${err.message}`
             : "Error: query failed";
-      updateActiveConversation((conversation) => ({
-        ...conversation,
-        messages: [
-          ...conversation.messages,
-          { id: crypto.randomUUID(), role: "assistant", content: message },
-        ],
-      }));
+      updateActiveConversation(
+        (conversation) => ({
+          ...conversation,
+          messages: [
+            ...conversation.messages,
+            { id: crypto.randomUUID(), role: "assistant", content: message },
+          ],
+        }),
+        chatId,
+      );
     } finally {
       setLoading(false);
     }
