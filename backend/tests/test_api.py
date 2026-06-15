@@ -739,8 +739,20 @@ def test_query_greeting_returns_conversational_reply(client: TestClient) -> None
     assert body["sources"] == []
 
 
-def test_query_retrieval_text_uses_clean_user_question_only() -> None:
-    """Retrieval embedding should not be diluted by UI metadata strings."""
+def test_query_retrieval_text_uses_question_only_without_hints() -> None:
+    """Simple standalone questions should stay clean for embedding retrieval."""
+    from app.main import _build_retrieval_query
+    from app.models.schemas import QueryRequest
+
+    req = QueryRequest(question="What is Sat building?")
+
+    retrieval_query = _build_retrieval_query(req)
+
+    assert retrieval_query == "What is Sat building?"
+
+
+def test_query_retrieval_text_includes_artifact_hints_for_vague_followups() -> None:
+    """Vague follow-ups should carry current-chat files and context into retrieval."""
     from app.main import _build_retrieval_query
     from app.models.schemas import QueryRequest
 
@@ -752,7 +764,9 @@ def test_query_retrieval_text_uses_clean_user_question_only() -> None:
 
     retrieval_query = _build_retrieval_query(req)
 
-    assert retrieval_query == "who is that person?"
+    assert "Question: who is that person?" in retrieval_query
+    assert "Kian Shivanna's OT FCA report.pdf" in retrieval_query
+    assert "OT FCA report" in retrieval_query
 
 
 @pytest.mark.parametrize("question", ["", "   "])
@@ -870,6 +884,82 @@ def test_query_uses_mode_top_k_when_mode_present(
 
     assert resp.status_code == 200
     assert observed["top_k"] == 5
+
+
+def test_query_prioritizes_current_artifacts_then_keeps_global_fallback(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Current-chat files should rank first without excluding stored chunks."""
+    import app.main as main_module
+
+    observed: dict[str, int | str] = {}
+
+    class FakeRetrievalService:
+        async def retrieve(self, question: str, top_k: int) -> list[Document]:
+            observed["question"] = question
+            observed["top_k"] = top_k
+            return [
+                Document(
+                    page_content="Older stored profile context.",
+                    metadata={
+                        "file_path": "older/profile.md",
+                        "page_number": 1,
+                        "chunk_index": 0,
+                        "score": 0.92,
+                    },
+                ),
+                Document(
+                    page_content="Kian Shivanna is the person in the report.",
+                    metadata={
+                        "file_path": "Kian Shivanna's OT FCA report.pdf",
+                        "page_number": 1,
+                        "chunk_index": 0,
+                        "score": 0.88,
+                    },
+                ),
+                Document(
+                    page_content="Another stored chunk.",
+                    metadata={
+                        "file_path": "older/notes.md",
+                        "page_number": 1,
+                        "chunk_index": 0,
+                        "score": 0.86,
+                    },
+                ),
+            ]
+
+    class FakeChatOllama:
+        def __init__(self, **kwargs) -> None:
+            pass
+
+        async def ainvoke(self, messages):
+            return type(
+                "FakeResponse",
+                (),
+                {"content": "Kian Shivanna is the person in the report."},
+            )()
+
+    monkeypatch.setattr(main_module, "RetrievalService", FakeRetrievalService)
+    monkeypatch.setattr(main_module, "ChatOllama", FakeChatOllama)
+
+    resp = client.post(
+        "/query",
+        json={
+            "question": "who is that person?",
+            "top_k": 2,
+            "conversation_context": "We just ingested the OT FCA report.",
+            "artifact_files": ["Kian Shivanna's OT FCA report.pdf"],
+        },
+    )
+
+    assert resp.status_code == 200
+    assert observed["top_k"] > 2
+    assert "Kian Shivanna's OT FCA report.pdf" in str(observed["question"])
+    sources = resp.json()["sources"]
+    assert [source["file_path"] for source in sources] == [
+        "Kian Shivanna's OT FCA report.pdf",
+        "older/profile.md",
+    ]
 
 
 def test_query_grounded_answer(

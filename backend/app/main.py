@@ -25,6 +25,7 @@ from threading import RLock
 import httpx
 from fastapi import BackgroundTasks, FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from langchain_core.documents import Document
 from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_ollama import ChatOllama
 from sqlalchemy import text
@@ -118,6 +119,7 @@ GREETING_INPUTS = {
     "good afternoon",
     "good evening",
 }
+MAX_RETRIEVAL_HINT_CHARS = 2000
 
 
 def _is_small_talk(question: str) -> bool:
@@ -127,14 +129,88 @@ def _is_small_talk(question: str) -> bool:
 
 
 def _build_retrieval_query(req: QueryRequest) -> str:
-    """Return the clean user question for embedding-based retrieval.
+    """Return the embedding query, enriched with current-chat hints when present.
 
-    The final answer still receives only retrieved document chunks as
-    authoritative context. UI hints such as active file names and recent
-    chat context are deliberately kept out of the embedding text because
-    they can dilute the query vector with metadata terms.
+    The final LLM prompt still receives only retrieved document chunks as
+    authoritative context. Artifact filenames and recent chat text are
+    retrieval hints only: they help vague follow-ups like "who is that
+    person?" point at the file the user just ingested.
     """
-    return req.question
+    artifact_files = _clean_artifact_files(req.artifact_files)
+    context = (req.conversation_context or "").strip()
+    if not artifact_files and not context:
+        return req.question
+
+    parts = [f"Question: {req.question}"]
+    if artifact_files:
+        formatted_files = "\n".join(f"- {file_path}" for file_path in artifact_files)
+        parts.append(f"Current chat ingested files:\n{formatted_files}")
+    if context:
+        parts.append(f"Recent conversation:\n{context[-MAX_RETRIEVAL_HINT_CHARS:]}")
+    return "\n\n".join(parts)
+
+
+def _clean_artifact_files(artifact_files: list[str]) -> list[str]:
+    """Return non-empty artifact paths in original order without duplicates."""
+    seen: set[str] = set()
+    cleaned: list[str] = []
+    for file_path in artifact_files:
+        stripped = file_path.strip()
+        normalized = _normalize_file_path(stripped)
+        if not stripped or normalized in seen:
+            continue
+        seen.add(normalized)
+        cleaned.append(stripped)
+    return cleaned
+
+
+def _normalize_file_path(file_path: str) -> str:
+    """Normalize paths for current-artifact matching across OS separators."""
+    return file_path.replace("\\", "/").strip().lower().strip("/")
+
+
+def _matches_current_artifact(file_path: str, artifact_files: list[str]) -> bool:
+    """Return true when a retrieved chunk belongs to a current-chat artifact."""
+    normalized_file = _normalize_file_path(file_path)
+    for artifact in artifact_files:
+        normalized_artifact = _normalize_file_path(artifact)
+        if normalized_file == normalized_artifact:
+            return True
+        if normalized_file.endswith(f"/{normalized_artifact}"):
+            return True
+        if normalized_artifact.endswith(f"/{normalized_file}"):
+            return True
+    return False
+
+
+def _candidate_top_k(effective_top_k: int, req: QueryRequest) -> int:
+    """Fetch extra candidates when hints exist so artifact chunks can surface."""
+    context = (req.conversation_context or "").strip()
+    if not _clean_artifact_files(req.artifact_files) and not context:
+        return effective_top_k
+    return min(50, max(effective_top_k, effective_top_k * 3))
+
+
+def _prioritize_current_artifacts(
+    results: list[Document], artifact_files: list[str], limit: int
+) -> list[Document]:
+    """Put current-chat artifact chunks first, then keep global fallback chunks."""
+    cleaned_artifacts = _clean_artifact_files(artifact_files)
+    if not cleaned_artifacts:
+        return results[:limit]
+
+    indexed_results = list(enumerate(results))
+    indexed_results.sort(
+        key=lambda item: (
+            0
+            if _matches_current_artifact(
+                item[1].metadata["file_path"], cleaned_artifacts
+            )
+            else 1,
+            item[0],
+        )
+    )
+    return [doc for _, doc in indexed_results[:limit]]
 
 
 @asynccontextmanager
@@ -578,12 +654,17 @@ async def query(req: QueryRequest) -> QueryResponse:
 
     started_at = time.perf_counter()
     retrieval_query = _build_retrieval_query(req)
-    results = await RetrievalService().retrieve(retrieval_query, top_k=effective_top_k)
+    candidate_top_k = _candidate_top_k(effective_top_k, req)
+    results = await RetrievalService().retrieve(retrieval_query, top_k=candidate_top_k)
+    results = _prioritize_current_artifacts(
+        results, artifact_files=req.artifact_files, limit=effective_top_k
+    )
     retrieval_ms = int((time.perf_counter() - started_at) * 1000)
     logger.info(
-        "query mode=%s top_k=%s retrieval=%sms results=%s scores=%s",
+        "query mode=%s top_k=%s candidate_top_k=%s retrieval=%sms results=%s scores=%s",
         req.mode,
         effective_top_k,
+        candidate_top_k,
         retrieval_ms,
         len(results),
         [
