@@ -22,8 +22,10 @@ we compute ``score = 1 - distance``. Values land in ``[-1, 1]`` with 1
 meaning identical and 0 meaning orthogonal.
 """
 
+import asyncio
 from collections.abc import Iterable
 from typing import Any
+from weakref import WeakKeyDictionary
 
 from langchain_core.documents import Document
 from sqlalchemy import select
@@ -33,7 +35,19 @@ from app.core.database import AsyncSessionLocal
 from app.models.chunk import ChunkRecord
 from app.services.ingestion import get_embeddings
 
-_embeddings_cache = None
+_embeddings_cache: WeakKeyDictionary[asyncio.AbstractEventLoop, Any] = (
+    WeakKeyDictionary()
+)
+
+
+def _get_embeddings_for_running_loop() -> Any:
+    """Return an Ollama embeddings client scoped to the active event loop."""
+    loop = asyncio.get_running_loop()
+    embeddings = _embeddings_cache.get(loop)
+    if embeddings is None:
+        embeddings = get_embeddings()
+        _embeddings_cache[loop] = embeddings
+    return embeddings
 
 
 def _rows_to_documents(rows: Iterable[Any], min_score: float) -> list[Document]:
@@ -62,14 +76,6 @@ def _rows_to_documents(rows: Iterable[Any], min_score: float) -> list[Document]:
 class RetrievalService:
     """Top-k cosine retrieval over the ``chunks`` table."""
 
-    def __init__(self) -> None:
-        # Reuse the Ollama embeddings client across request-scoped
-        # RetrievalService instances so its HTTP pool stays warm.
-        global _embeddings_cache
-        if _embeddings_cache is None:
-            _embeddings_cache = get_embeddings()
-        self._embeddings = _embeddings_cache
-
     async def retrieve(self, question: str, top_k: int = 10) -> list[Document]:
         """Embed ``question`` and return the ``top_k`` most-similar chunks.
 
@@ -87,9 +93,9 @@ class RetrievalService:
         """
         top_k = max(1, top_k)
 
-        # One round-trip to Ollama for the query vector. Cheap relative
-        # to the SQL roundtrip on Phase 1 hardware.
-        query_vec = await self._embeddings.aembed_query(question)
+        # One round-trip to Ollama for the query vector. Cache the client
+        # per loop because httpx/anyio async transports are loop-bound.
+        query_vec = await _get_embeddings_for_running_loop().aembed_query(question)
 
         # ``cosine_distance`` is provided by ``pgvector.sqlalchemy``;
         # it compiles down to the ``<=>`` operator at SQL time. We label

@@ -5,8 +5,10 @@ query). The seeded_retrieval fixture ingests a known document into a
 clean test database, then hands tests a RetrievalService instance.
 """
 
+import asyncio
 from pathlib import Path
 from types import SimpleNamespace
+from weakref import WeakKeyDictionary
 
 import pytest
 import pytest_asyncio
@@ -141,28 +143,63 @@ async def test_no_results_for_irrelevant_query(
         )
 
 
-def test_retrieval_service_reuses_embeddings_client(
+async def test_retrieval_service_reuses_embeddings_client_within_event_loop(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """RetrievalService instances should share the Ollama embeddings client."""
+    """RetrievalService calls in one loop should share the Ollama client."""
     import app.services.retrieval as retrieval_module
     from app.services.retrieval import RetrievalService
 
-    created: list[object] = []
+    created: list[FakeQueryEmbeddings] = []
 
-    def fake_get_embeddings() -> object:
-        client = object()
+    def fake_get_embeddings() -> FakeQueryEmbeddings:
+        client = FakeQueryEmbeddings()
         created.append(client)
         return client
 
-    monkeypatch.setattr(retrieval_module, "_embeddings_cache", None, raising=False)
+    monkeypatch.setattr(retrieval_module, "_embeddings_cache", WeakKeyDictionary())
     monkeypatch.setattr(retrieval_module, "get_embeddings", fake_get_embeddings)
+    monkeypatch.setattr(
+        retrieval_module,
+        "AsyncSessionLocal",
+        lambda: FakeRetrievalSession(),
+    )
 
-    first = RetrievalService()
-    second = RetrievalService()
+    await RetrievalService().retrieve("What does Sat build?", top_k=1)
+    await RetrievalService().retrieve("What does Sat build?", top_k=1)
 
     assert len(created) == 1
-    assert first._embeddings is second._embeddings
+
+
+def test_retrieval_service_does_not_share_embeddings_across_event_loops(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Ollama async clients must not leak across TestClient/pytest loop boundaries."""
+    import app.services.retrieval as retrieval_module
+    from app.services.retrieval import RetrievalService
+
+    created: list[FakeQueryEmbeddings] = []
+
+    def fake_get_embeddings() -> FakeQueryEmbeddings:
+        client = FakeQueryEmbeddings()
+        created.append(client)
+        return client
+
+    monkeypatch.setattr(retrieval_module, "_embeddings_cache", WeakKeyDictionary())
+    monkeypatch.setattr(retrieval_module, "get_embeddings", fake_get_embeddings)
+    monkeypatch.setattr(
+        retrieval_module,
+        "AsyncSessionLocal",
+        lambda: FakeRetrievalSession(),
+    )
+
+    async def run_query() -> None:
+        await RetrievalService().retrieve("What does Sat build?", top_k=1)
+
+    asyncio.run(run_query())
+    asyncio.run(run_query())
+
+    assert len(created) == 2
 
 
 def test_rows_to_documents_filters_below_similarity_threshold() -> None:
@@ -197,7 +234,8 @@ async def test_retrieve_embeds_query_and_maps_rows(
     import app.services.retrieval as retrieval_module
     from app.services.retrieval import RetrievalService
 
-    monkeypatch.setattr(retrieval_module, "_embeddings_cache", FakeQueryEmbeddings())
+    monkeypatch.setattr(retrieval_module, "_embeddings_cache", WeakKeyDictionary())
+    monkeypatch.setattr(retrieval_module, "get_embeddings", FakeQueryEmbeddings)
     monkeypatch.setattr(
         retrieval_module,
         "AsyncSessionLocal",
@@ -218,7 +256,8 @@ async def test_retrieve_clamps_direct_top_k_to_at_least_one(
     import app.services.retrieval as retrieval_module
     from app.services.retrieval import RetrievalService
 
-    monkeypatch.setattr(retrieval_module, "_embeddings_cache", FakeQueryEmbeddings())
+    monkeypatch.setattr(retrieval_module, "_embeddings_cache", WeakKeyDictionary())
+    monkeypatch.setattr(retrieval_module, "get_embeddings", FakeQueryEmbeddings)
     monkeypatch.setattr(
         retrieval_module,
         "AsyncSessionLocal",
@@ -237,7 +276,8 @@ async def test_retrieve_applies_similarity_threshold_in_sql(
     import app.services.retrieval as retrieval_module
     from app.services.retrieval import RetrievalService
 
-    monkeypatch.setattr(retrieval_module, "_embeddings_cache", FakeQueryEmbeddings())
+    monkeypatch.setattr(retrieval_module, "_embeddings_cache", WeakKeyDictionary())
+    monkeypatch.setattr(retrieval_module, "get_embeddings", FakeQueryEmbeddings)
     monkeypatch.setattr(retrieval_module.settings, "retrieval_min_score", 0.75)
     monkeypatch.setattr(
         retrieval_module,
