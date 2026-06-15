@@ -21,6 +21,7 @@ FRONTEND_SETTINGS_PAGE = (
 )
 FRONTEND_PACKAGE = REPO_ROOT / "frontend" / "package.json"
 FRONTEND_CSS = REPO_ROOT / "frontend" / "src" / "index.css"
+AGENTS_MD = REPO_ROOT / "AGENTS.md"
 
 
 def test_dev_scripts_exist_and_have_valid_shell_syntax() -> None:
@@ -102,6 +103,27 @@ def test_frontend_request_merges_default_and_custom_headers() -> None:
     assert "new Headers(init?.headers)" in client
     assert 'h.has("content-type")' in client
     assert 'h.set("content-type", "application/json")' in client
+
+
+def test_frontend_client_handles_non_json_error_bodies() -> None:
+    """Proxy HTML/text failures should surface as ApiError detail, not SyntaxError."""
+    client = FRONTEND_CLIENT.read_text()
+
+    assert "function parseResponseBody" in client
+    assert "try {" in client and "JSON.parse(text)" in client
+    assert "catch {" in client
+    assert "detail: text" in client
+    assert "const body = parseResponseBody(text)" in client
+
+
+def test_agents_env_example_uses_local_ollama_llm_defaults() -> None:
+    """Repository instructions must match the local-first Ollama stack."""
+    agents = AGENTS_MD.read_text()
+
+    assert "LLM_MODEL=qwen3:14b" in agents
+    assert "LLM_PROVIDER=ollama" in agents
+    assert "OPENAI_API_KEY=sk-..." not in agents
+    assert "LLM_MODEL=gpt-4o-mini" not in agents
 
 
 def test_frontend_settings_keep_overlap_below_chunk_size() -> None:

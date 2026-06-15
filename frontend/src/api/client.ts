@@ -160,6 +160,23 @@ export class ApiError extends Error {
 }
 
 /**
+ * Parse a fetch response body without assuming every failure is JSON.
+ *
+ * FastAPI normally returns JSON errors, but reverse proxies and dev
+ * servers can return HTML or plain text. Preserving that text as
+ * `detail` lets the UI show a useful `ApiError` instead of crashing on
+ * a `SyntaxError`.
+ */
+function parseResponseBody(text: string): unknown {
+  if (!text) return null;
+  try {
+    return JSON.parse(text);
+  } catch {
+    return { detail: text };
+  }
+}
+
+/**
  * Internal fetch wrapper. Returns the parsed JSON body on 2xx,
  * throws `ApiError` otherwise.
  *
@@ -182,7 +199,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   });
   // Read body once. Empty bodies (204, etc.) parse to `null`.
   const text = await res.text();
-  const body = text ? JSON.parse(text) : null;
+  const body = parseResponseBody(text);
   if (!res.ok) {
     // FastAPI wraps validation/business errors as `{detail: ...}`.
     // Pull it out so the UI can show something useful; fall back to
@@ -225,7 +242,7 @@ async function ingestUpload(
     body: form,
   });
   const text = await res.text();
-  const body = text ? JSON.parse(text) : null;
+  const body = parseResponseBody(text);
   if (!res.ok) {
     const detail =
       body && typeof body === "object" && "detail" in body
