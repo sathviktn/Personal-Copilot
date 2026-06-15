@@ -52,6 +52,7 @@ class Settings(BaseSettings):
     # context, small enough that the model doesn't truncate.
     chunk_size: int = Field(
         default=400,
+        gt=0,
         validation_alias=AliasChoices("CHUNK_SIZE", "chunk_size"),
     )
 
@@ -60,6 +61,7 @@ class Settings(BaseSettings):
     # size is the conventional default.
     chunk_overlap: int = Field(
         default=50,
+        ge=0,
         validation_alias=AliasChoices("CHUNK_OVERLAP", "chunk_overlap"),
     )
 
@@ -68,6 +70,7 @@ class Settings(BaseSettings):
     # ingestion so one huge PDF cannot exhaust local memory or disk.
     max_upload_file_mb: int = Field(
         default=10,
+        gt=0,
         validation_alias=AliasChoices("MAX_UPLOAD_FILE_MB", "max_upload_file_mb"),
     )
 
@@ -76,6 +79,8 @@ class Settings(BaseSettings):
     # making the "no results" path unreachable on non-empty databases.
     retrieval_min_score: float = Field(
         default=0.5,
+        ge=-1.0,
+        le=1.0,
         validation_alias=AliasChoices("RETRIEVAL_MIN_SCORE", "retrieval_min_score"),
     )
 
@@ -122,6 +127,19 @@ class Settings(BaseSettings):
         validation_alias=AliasChoices(
             "POSTGRES_DSN", "DATABASE_URL", "postgres_dsn"
         ),
+    )
+
+    # CORS origins allowed to call the local API. The default covers
+    # Vite's common dev ports on localhost and loopback; deployments can
+    # override this with a JSON list in ``CORS_ORIGINS``.
+    cors_origins: list[str] = Field(
+        default=[
+            "http://localhost:5173",
+            "http://localhost:5174",
+            "http://127.0.0.1:5173",
+            "http://127.0.0.1:5174",
+        ],
+        validation_alias=AliasChoices("CORS_ORIGINS", "cors_origins"),
     )
 
     @model_validator(mode="after")

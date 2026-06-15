@@ -155,16 +155,11 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="Personal Copilot API", version=VERSION, lifespan=lifespan)
 
-# CORS for the Vite dev server. Phase 1 is local-only; Phase 4 swaps
-# this for an allow-list driven by ``settings``.
+# CORS for the configured frontend origins. Defaults cover the Vite dev
+# server, while Phase 4 deployments can set ``CORS_ORIGINS``.
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://localhost:5173",
-        "http://localhost:5174",
-        "http://127.0.0.1:5173",
-        "http://127.0.0.1:5174",
-    ],
+    allow_origins=settings.cors_origins,
     allow_methods=["*"],
     allow_headers=["*"],
 )

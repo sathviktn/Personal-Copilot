@@ -76,7 +76,8 @@ class RetrievalService:
         Args:
             question: Natural-language query string.
             top_k: Number of chunks to return. Bounded 1..50 at the API
-                layer (:class:`~app.models.schemas.QueryRequest`).
+                layer (:class:`~app.models.schemas.QueryRequest`) and clamped
+                to at least 1 here for direct service callers.
 
         Returns:
             Up to ``top_k`` LangChain ``Document``s, ordered by
@@ -84,6 +85,8 @@ class RetrievalService:
             ``chunk_index``, ``page_number``, and ``source_type`` in
             ``metadata``.
         """
+        top_k = max(1, top_k)
+
         # One round-trip to Ollama for the query vector. Cheap relative
         # to the SQL roundtrip on Phase 1 hardware.
         query_vec = await self._embeddings.aembed_query(question)

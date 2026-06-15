@@ -584,15 +584,16 @@ def test_cors_allows_localhost_and_loopback_dev_origins() -> None:
     """Developers may open Vite through localhost or 127.0.0.1."""
     from starlette.middleware.cors import CORSMiddleware
 
-    from app.main import app
+    import app.main as main_module
 
     cors_middleware = next(
         middleware
-        for middleware in app.user_middleware
+        for middleware in main_module.app.user_middleware
         if middleware.cls is CORSMiddleware
     )
 
-    assert set(cors_middleware.kwargs["allow_origins"]) == {
+    assert cors_middleware.kwargs["allow_origins"] is main_module.settings.cors_origins
+    assert set(main_module.settings.cors_origins) == {
         "http://localhost:5173",
         "http://localhost:5174",
         "http://127.0.0.1:5173",

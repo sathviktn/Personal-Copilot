@@ -109,3 +109,12 @@ def test_frontend_markdown_typography_plugin_is_configured() -> None:
 
     assert '"@tailwindcss/typography"' in package_json
     assert '@plugin "@tailwindcss/typography";' in index_css
+
+
+def test_pytest_conftest_allows_test_database_url_override() -> None:
+    """CI should be able to point DB-gated tests at a custom Postgres DSN."""
+    conftest = (REPO_ROOT / "backend" / "tests" / "conftest.py").read_text()
+
+    assert "os.environ.get(" in conftest
+    assert '"TEST_DATABASE_URL"' in conftest
+    assert 'os.environ["DATABASE_URL"] = TEST_DATABASE_URL' in conftest

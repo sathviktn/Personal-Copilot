@@ -46,6 +46,22 @@ class FakeRetrievalSession:
         return FakeRetrievalResult()
 
 
+class CapturingRetrievalSession:
+    """AsyncSession stand-in that records the SQLAlchemy statement."""
+
+    last_stmt = None
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, exc_type, exc, tb) -> None:
+        return None
+
+    async def execute(self, stmt) -> FakeRetrievalResult:
+        type(self).last_stmt = stmt
+        return FakeRetrievalResult()
+
+
 @pytest_asyncio.fixture
 async def seeded_retrieval(tmp_path: Path):
     """Ingest a known document into a clean test DB and yield a retriever."""
@@ -193,3 +209,24 @@ async def test_retrieve_embeds_query_and_maps_rows(
     assert len(docs) == 1
     assert docs[0].page_content == "Sat builds local RAG"
     assert docs[0].metadata["score"] == pytest.approx(0.9)
+
+
+async def test_retrieve_clamps_direct_top_k_to_at_least_one(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Direct service callers should not be able to send invalid LIMIT values."""
+    import app.services.retrieval as retrieval_module
+    from app.services.retrieval import RetrievalService
+
+    monkeypatch.setattr(retrieval_module, "_embeddings_cache", FakeQueryEmbeddings())
+    monkeypatch.setattr(
+        retrieval_module,
+        "AsyncSessionLocal",
+        lambda: CapturingRetrievalSession(),
+    )
+
+    await RetrievalService().retrieve("What does Sat build?", top_k=0)
+
+    compiled = str(CapturingRetrievalSession.last_stmt.compile())
+    assert "LIMIT :param_1" in compiled
+    assert CapturingRetrievalSession.last_stmt._limit_clause.value == 1

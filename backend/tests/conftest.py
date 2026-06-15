@@ -14,7 +14,10 @@ import httpx
 import pytest
 from sqlalchemy import delete
 
-TEST_DATABASE_URL = "postgresql://copilot:copilot@localhost:5432/copilot_test"
+TEST_DATABASE_URL = os.environ.get(
+    "TEST_DATABASE_URL",
+    "postgresql://copilot:copilot@localhost:5432/copilot_test",
+)
 
 # Tests must not read/write the dev corpus. Set this before any app module
 # imports `settings`, because Pydantic gives environment variables precedence
