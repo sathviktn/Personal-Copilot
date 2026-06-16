@@ -27,6 +27,8 @@ services:
       DATABASE_URL: postgresql://copilot:copilot@postgres:5432/copilot
       OLLAMA_BASE_URL: http://host.docker.internal:11434
       DOCS_FOLDER: /workspace
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     ports:
       - "8000:8000"
     depends_on:

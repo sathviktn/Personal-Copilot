@@ -15,6 +15,7 @@ import pytest_asyncio
 from fastapi import HTTPException, UploadFile
 from fastapi.testclient import TestClient
 from langchain_core.documents import Document
+from test_google_drive_auth import FakeGoogleDriveHttpClient
 
 
 class FakeEmbeddings:
@@ -71,6 +72,97 @@ def test_health_endpoint(client: TestClient) -> None:
 
     assert resp.status_code == 200
     assert resp.json()["status"] == "ok"
+
+
+def test_google_drive_auth_url_requires_config(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The auth URL endpoint reports missing Google OAuth env vars clearly."""
+    import app.main as main_module
+
+    monkeypatch.setattr(main_module.settings, "google_drive_client_id", "")
+    monkeypatch.setattr(main_module.settings, "google_drive_client_secret", "")
+
+    resp = client.get("/google-drive/auth/url")
+
+    assert resp.status_code == 400
+    assert "GOOGLE_CLIENT_ID" in resp.json()["detail"]
+
+
+def test_google_drive_auth_url_endpoint_returns_url(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The auth URL endpoint exposes the browser URL without leaking secrets."""
+    import app.main as main_module
+
+    monkeypatch.setattr(main_module.settings, "google_drive_client_id", "client-123")
+    monkeypatch.setattr(
+        main_module.settings, "google_drive_client_secret", "secret-456"
+    )
+    monkeypatch.setattr(
+        main_module.settings,
+        "google_drive_redirect_uri",
+        "http://localhost:8000/google-drive/auth/callback",
+    )
+    monkeypatch.setattr(
+        main_module.settings,
+        "google_drive_token_path",
+        str(tmp_path / "google-drive-token.json"),
+    )
+
+    resp = client.get("/google-drive/auth/url", params={"state": "local-dev"})
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["authorization_url"].startswith(
+        "https://accounts.google.com/o/oauth2/v2/auth?"
+    )
+    assert "client-123" in body["authorization_url"]
+    assert "secret-456" not in body["authorization_url"]
+
+
+def test_google_drive_auth_callback_saves_token(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The OAuth callback endpoint exchanges the code and stores token JSON."""
+    import app.main as main_module
+
+    token_path = tmp_path / "google-drive-token.json"
+    monkeypatch.setattr(main_module.settings, "google_drive_client_id", "client-123")
+    monkeypatch.setattr(
+        main_module.settings, "google_drive_client_secret", "secret-456"
+    )
+    monkeypatch.setattr(
+        main_module.settings,
+        "google_drive_redirect_uri",
+        "http://localhost:8000/google-drive/auth/callback",
+    )
+    monkeypatch.setattr(
+        main_module.settings,
+        "google_drive_token_path",
+        str(token_path),
+    )
+    main_module.app.state.http_client = FakeGoogleDriveHttpClient(
+        payload={
+            "access_token": "access-token",
+            "refresh_token": "refresh-token",
+            "expires_in": 3600,
+            "token_type": "Bearer",
+        }
+    )
+
+    resp = client.get(
+        "/google-drive/auth/callback",
+        params={"code": "oauth-code", "state": "local-dev"},
+    )
+
+    assert resp.status_code == 200
+    assert resp.json() == {
+        "status": "authenticated",
+        "token_saved": True,
+        "token_path": str(token_path),
+    }
+    assert token_path.exists()
 
 
 @pytest.mark.asyncio
@@ -176,6 +268,36 @@ def test_watcher_status_endpoint(client: TestClient) -> None:
 
     assert resp.status_code == 200
     assert resp.json()["state"] in {"idle", "running", "error"}
+
+
+@pytest.mark.asyncio
+async def test_watcher_loop_marks_status_error_on_poll_failure(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Polling failures should stop reporting the watcher as running."""
+    import app.main as main_module
+    from app.services.watcher import WatcherService
+
+    async def fail_ingest(_: Path) -> None:
+        raise RuntimeError("database unavailable")
+
+    note = tmp_path / "notes.md"
+    note.write_text("# Before", encoding="utf-8")
+    watcher = WatcherService(
+        folder_path=tmp_path,
+        on_change=fail_ingest,
+        debounce_seconds=0,
+    )
+    watcher.start()
+    note.write_text("# After", encoding="utf-8")
+    monkeypatch.setattr(main_module, "_watcher", watcher)
+
+    await main_module._watcher_loop()
+
+    status = watcher.status()
+    assert status.state == "error"
+    assert status.error == "database unavailable"
 
 
 def test_ingest_upload_accepts_folder_files(

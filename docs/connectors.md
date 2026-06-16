@@ -30,7 +30,7 @@ Recursively walks `root_path`, loads supported file types, and yields documents.
 | `metadata["source"]` | Path **relative to `root_path`**, overriding the absolute path that loaders set by default |
 | Unsupported files | Silently skipped (no exception) |
 
-## Typed but disabled: Google Drive
+## Google Drive auth foundation
 
 The API schema includes:
 
@@ -38,7 +38,16 @@ The API schema includes:
 {"type": "google_drive", "folder_id": "root"}
 ```
 
-Connector construction raises `NotImplementedError` until Phase 2.x adds OAuth, token storage, and deterministic integration tests. The frontend keeps Google Drive disabled so users do not mistake the typed placeholder for a working connector.
+Phase 2.x now includes the OAuth/token foundation:
+
+| Piece | Detail |
+|---|---|
+| Auth URL | `GET /google-drive/auth/url` builds the Google OAuth browser URL from env config |
+| Callback | `GET /google-drive/auth/callback?code=...` exchanges the code and writes token JSON locally |
+| Token file | `GOOGLE_DRIVE_TOKEN_PATH`, default `.local/google-drive-token.json` |
+| Scope | Google Drive readonly |
+
+Connector construction still raises `NotImplementedError` until the next slice adds token-backed Drive listing/loading and deterministic connector tests. The frontend keeps Google Drive disabled so users do not mistake auth plumbing for a working ingestion source.
 
 ## Related
 - [Architecture](architecture.md)

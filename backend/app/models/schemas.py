@@ -144,6 +144,20 @@ class HealthResponse(BaseModel):
     db: bool
 
 
+class GoogleDriveAuthUrlResponse(BaseModel):
+    """Response from `GET /google-drive/auth/url`."""
+
+    authorization_url: str
+
+
+class GoogleDriveAuthCallbackResponse(BaseModel):
+    """Response from the Google Drive OAuth callback endpoint."""
+
+    status: str
+    token_saved: bool
+    token_path: str
+
+
 class WikiCompileResponse(BaseModel):
     """Response from `POST /wiki/compile`."""
 

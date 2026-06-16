@@ -35,12 +35,41 @@ Queues a raw document re-index. Returns immediately; the actual work runs as a F
 {"status": "started"}
 ```
 
-Phase 1 payloads such as `{"folder_path": "/abs/path", "source_type": "local"}` remain supported for compatibility. Google Drive is typed in the schema but disabled until Phase 2.x adds OAuth.
+Phase 1 payloads such as `{"folder_path": "/abs/path", "source_type": "local"}` remain supported for compatibility. Google Drive is typed in the schema but ingestion remains disabled until token-backed Drive listing/loading lands.
 
 ```bash
 curl -X POST http://localhost:8000/ingest \
   -H 'content-type: application/json' \
   -d '{"source": {"type": "local", "folder_path": "./workspace"}}'
+```
+
+## Google Drive OAuth Endpoints
+
+Phase 2.x includes Google Drive OAuth/token handling before enabling Drive ingestion. Configure these env vars first:
+
+```env
+GOOGLE_CLIENT_ID=
+GOOGLE_CLIENT_SECRET=
+GOOGLE_REDIRECT_URI=http://localhost:8000/google-drive/auth/callback
+GOOGLE_DRIVE_TOKEN_PATH=.local/google-drive-token.json
+```
+
+`GET /google-drive/auth/url` returns the browser URL used to start OAuth. The URL includes the client ID, redirect URI, readonly Drive scope, and optional `state`; it never includes the client secret.
+
+```json
+{
+  "authorization_url": "https://accounts.google.com/o/oauth2/v2/auth?..."
+}
+```
+
+`GET /google-drive/auth/callback?code=...` exchanges Google's callback code and writes the returned token JSON to `GOOGLE_DRIVE_TOKEN_PATH`. The response confirms persistence without returning access or refresh tokens.
+
+```json
+{
+  "status": "authenticated",
+  "token_saved": true,
+  "token_path": ".local/google-drive-token.json"
+}
 ```
 
 ## `POST /wiki/compile`

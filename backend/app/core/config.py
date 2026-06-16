@@ -136,6 +136,34 @@ class Settings(BaseSettings):
         validation_alias=AliasChoices("DOCS_FOLDER", "docs_folder"),
     )
 
+    # Google Drive OAuth stays opt-in for Phase 2.x. Empty credentials
+    # keep the connector disabled while still allowing deterministic
+    # auth-service tests with explicitly injected values.
+    google_drive_client_id: str = Field(
+        default="",
+        validation_alias=AliasChoices(
+            "GOOGLE_CLIENT_ID", "google_drive_client_id"
+        ),
+    )
+    google_drive_client_secret: str = Field(
+        default="",
+        validation_alias=AliasChoices(
+            "GOOGLE_CLIENT_SECRET", "google_drive_client_secret"
+        ),
+    )
+    google_drive_redirect_uri: str = Field(
+        default="http://localhost:8000/google-drive/auth/callback",
+        validation_alias=AliasChoices(
+            "GOOGLE_REDIRECT_URI", "google_drive_redirect_uri"
+        ),
+    )
+    google_drive_token_path: str = Field(
+        default=".local/google-drive-token.json",
+        validation_alias=AliasChoices(
+            "GOOGLE_DRIVE_TOKEN_PATH", "google_drive_token_path"
+        ),
+    )
+
     # CORS origins allowed to call the local API. The default covers
     # Vite's common dev ports on localhost and loopback; deployments can
     # override this with a JSON list in ``CORS_ORIGINS``.

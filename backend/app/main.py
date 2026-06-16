@@ -40,6 +40,8 @@ from app.core.config import settings
 from app.core.database import AsyncSessionLocal, engine, init_db
 from app.models.chunk import ChunkRecord
 from app.models.schemas import (
+    GoogleDriveAuthCallbackResponse,
+    GoogleDriveAuthUrlResponse,
     HealthResponse,
     IngestRequest,
     QueryRequest,
@@ -47,6 +49,10 @@ from app.models.schemas import (
     WatcherStatusResponse,
     WikiCompileResponse,
     WikiStatusResponse,
+)
+from app.services.google_drive_auth import (
+    GoogleDriveAuthError,
+    GoogleDriveAuthService,
 )
 from app.services.ingestion import IngestService
 from app.services.rag_service import (
@@ -172,6 +178,81 @@ async def health(request: Request) -> HealthResponse:
         ollama=ollama,
         db=await _db_healthy(),
     )
+
+
+@app.get(
+    "/google-drive/auth/url",
+    response_model=GoogleDriveAuthUrlResponse,
+)
+async def google_drive_auth_url(
+    state: str | None = None,
+) -> GoogleDriveAuthUrlResponse:
+    """Return the Google Drive OAuth browser URL.
+
+    The endpoint does not redirect automatically. The frontend can show
+    or open the URL while keeping the backend responsible for OAuth
+    config validation.
+    """
+    try:
+        authorization_url = GoogleDriveAuthService().build_authorization_url(
+            state=state
+        )
+    except GoogleDriveAuthError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return GoogleDriveAuthUrlResponse(authorization_url=authorization_url)
+
+
+@app.get(
+    "/google-drive/auth/callback",
+    response_model=GoogleDriveAuthCallbackResponse,
+)
+async def google_drive_auth_callback(
+    request: Request,
+    code: str,
+    state: str | None = None,
+) -> GoogleDriveAuthCallbackResponse:
+    """Exchange Google's OAuth callback code and save the local token JSON."""
+    del state
+    google_drive_auth = GoogleDriveAuthService()
+    try:
+        await _exchange_google_drive_auth_code(
+            google_drive_auth=google_drive_auth,
+            request=request,
+            code=code,
+        )
+    except GoogleDriveAuthError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except httpx.HTTPError as exc:
+        logger.error("Google Drive token exchange failed: %s", exc)
+        raise HTTPException(
+            status_code=502,
+            detail="Google Drive token exchange failed",
+        ) from exc
+    return GoogleDriveAuthCallbackResponse(
+        status="authenticated",
+        token_saved=google_drive_auth.has_token(),
+        token_path=str(google_drive_auth.google_drive_token_path),
+    )
+
+
+async def _exchange_google_drive_auth_code(
+    google_drive_auth: GoogleDriveAuthService,
+    request: Request,
+    code: str,
+) -> None:
+    """Exchange a callback code with a shared or short-lived HTTP client."""
+    http_client = getattr(request.app.state, "http_client", None)
+    if http_client is not None:
+        await google_drive_auth.exchange_code_for_token(
+            code=code,
+            http_client=http_client,
+        )
+        return
+    async with httpx.AsyncClient(timeout=10) as transient_client:
+        await google_drive_auth.exchange_code_for_token(
+            code=code,
+            http_client=transient_client,
+        )
 
 
 # Process-local ingestion state. Phase 2 is single-process and single-user, so
@@ -571,7 +652,9 @@ async def _raw_documents_from_db() -> list[Document]:
     async with AsyncSessionLocal() as session:
         rows = (
             await session.execute(
-                select(ChunkRecord).where(ChunkRecord.namespace == "raw")
+                select(ChunkRecord)
+                .where(ChunkRecord.namespace == "raw")
+                .order_by(ChunkRecord.file_path, ChunkRecord.chunk_index)
             )
         ).scalars().all()
     return [
@@ -637,8 +720,10 @@ async def _watcher_loop() -> None:
             await asyncio.sleep(WATCHER_POLL_SECONDS)
     except asyncio.CancelledError:
         raise
-    except Exception:
+    except Exception as exc:
         logger.exception("watcher polling failed")
+        if _watcher is not None:
+            _watcher.mark_error(str(exc))
 
 
 @app.post("/watcher/start", response_model=WatcherStatusResponse)
