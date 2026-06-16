@@ -52,13 +52,14 @@ Included:
 - Local embeddings and local LLM calls through Ollama
 - pgvector similarity search
 - FastAPI `/health`, `/ingest`, `/ingest/status`, `/wiki/compile`, `/wiki/status`, `/watcher/start`, `/watcher/stop`, `/watcher/status`, and `/query`
+- Google Drive OAuth/token endpoints for the next connector slice
 - React chat UI with citation cards and ingest progress
 - Sidebar controls for manual wiki compile and opt-in watcher state
 - Pytest coverage for parser, chunking, metadata, embeddings, retrieval, and API behavior
 - GitHub Actions for backend and frontend checks
 
 Deferred:
-- Real Google Drive OAuth connector
+- Token-backed Google Drive document listing/loading
 - Slack connector
 - Auth, multi-user mode, hosted demo, Kubernetes, Terraform
 

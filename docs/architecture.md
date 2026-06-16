@@ -23,7 +23,7 @@ workspace/
 
 - **Privacy first:** documents, embeddings, vector search, and generation all run locally by default.
 - **Typed storage:** pgvector rows use explicit metadata columns instead of an opaque JSON blob so ingestion, retrieval, and future source summaries remain easy to query.
-- **Small Phase 2 surface:** local folders only, no auth, no cloud, no multi-user mode, and no hosted live demo. Google Drive is typed but disabled until OAuth lands.
+- **Small Phase 2 surface:** local folders are the only ingestion source, with no app auth, no multi-user mode, and no hosted live demo. Google Drive OAuth/token handling exists as Phase 2.x groundwork, but Drive ingestion stays disabled until token-backed listing/loading lands.
 - **Grounding over fluency:** the assistant refuses unsupported questions instead of filling gaps with model knowledge.
 - **Namespace separation:** raw and wiki chunks share one table but are separated by `namespace`, which keeps retrieval reusable and migration to a future vector store simple.
 

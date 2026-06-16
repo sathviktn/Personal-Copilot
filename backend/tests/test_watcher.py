@@ -61,3 +61,27 @@ async def test_watcher_poll_once_detects_changed_supported_files(
 
     assert changed == [note]
     assert service.status().last_event_path == str(note)
+
+
+async def test_watcher_poll_once_detects_deleted_supported_files(
+    tmp_path: Path,
+) -> None:
+    """Polling dispatches deleted supported paths so raw indexes can refresh."""
+    from app.services.watcher import WatcherService
+
+    changed: list[Path] = []
+    service = WatcherService(
+        folder_path=tmp_path,
+        on_change=lambda path: changed.append(path),
+        debounce_seconds=0,
+    )
+    note = tmp_path / "notes.md"
+    note.write_text("# Before", encoding="utf-8")
+
+    service.start()
+    note.unlink()
+
+    await service.poll_once()
+
+    assert changed == [note]
+    assert service.status().last_event_path == str(note)

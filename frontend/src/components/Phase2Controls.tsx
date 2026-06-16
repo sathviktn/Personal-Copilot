@@ -31,6 +31,7 @@ export function Phase2Controls() {
     ]);
     setWiki(wikiStatus);
     setWatcher(watcherStatus);
+    setError(null);
   }
 
   useEffect(() => {
@@ -44,6 +45,7 @@ export function Phase2Controls() {
         if (!cancelled) {
           setWiki(wikiStatus);
           setWatcher(watcherStatus);
+          setError(null);
         }
       } catch {
         if (!cancelled) setError("Phase 2 status unavailable");

@@ -62,3 +62,33 @@ async def test_wiki_compiler_adds_corpus_index_page() -> None:
     index = pages[-1]
     assert index.metadata["file_path"] == "wiki/index.md"
     assert "projects/copilot.md" in index.page_content
+
+
+async def test_wiki_compiler_groups_raw_chunks_by_file() -> None:
+    """Multiple raw chunks from one file should produce one synthesized page."""
+    from app.services.wiki_compiler import WikiCompiler
+
+    fake_llm = FakeWikiLLM()
+    pages = await WikiCompiler(llm=fake_llm).generate_pages(
+        [
+            Document(
+                page_content="First chunk",
+                metadata={"file_path": "about-me/bio.md", "chunk_index": 0},
+            ),
+            Document(
+                page_content="Second chunk",
+                metadata={"file_path": "about-me/bio.md", "chunk_index": 1},
+            ),
+            Document(
+                page_content="Project chunk",
+                metadata={"file_path": "projects/copilot.md", "chunk_index": 0},
+            ),
+        ]
+    )
+
+    generated_pages = pages[:-1]
+    assert len(generated_pages) == 2
+    assert len(fake_llm.prompts) == 2
+    assert "First chunk\n\nSecond chunk" in fake_llm.prompts[0]
+    assert generated_pages[0].metadata["raw_source"] == "about-me/bio.md"
+    assert generated_pages[1].metadata["raw_source"] == "projects/copilot.md"

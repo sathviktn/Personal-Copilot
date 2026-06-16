@@ -59,16 +59,21 @@ class WikiCompiler:
 
     async def generate_pages(self, raw_docs: list[Document]) -> list[Document]:
         """Generate wiki page documents plus a stable corpus index page."""
-        pages: list[Document] = []
+        by_file: dict[str, list[Document]] = {}
         for doc in raw_docs:
             file_path = str(
                 doc.metadata.get("file_path")
                 or doc.metadata.get("source")
                 or "unknown.md"
             )
+            by_file.setdefault(file_path, []).append(doc)
+
+        pages: list[Document] = []
+        for file_path, docs_for_file in by_file.items():
+            full_content = "\n\n".join(doc.page_content for doc in docs_for_file)
             prompt = WIKI_PROMPT.format(
                 file_path=file_path,
-                content=doc.page_content,
+                content=full_content,
             )
             markdown = await self.llm.ainvoke(prompt)
             pages.append(

@@ -74,33 +74,38 @@ class WatcherService:
 
     def snapshot(self) -> None:
         """Record current supported files and mtimes without dispatching."""
-        self._seen = {
-            path: path.stat().st_mtime
-            for path in self._supported_files()
-            if path.exists()
-        }
+        self._seen = self._scan_files()
 
     async def poll_once(self) -> None:
         """Scan once and dispatch files whose mtimes changed since snapshot."""
         if self._status.state != "running":
             return
         try:
-            current = {
-                path: path.stat().st_mtime
-                for path in self._supported_files()
-                if path.exists()
-            }
+            current = await asyncio.to_thread(self._scan_files)
             changed = [
                 path
                 for path, mtime in current.items()
                 if self._seen.get(path) != mtime
             ]
+            deleted = [path for path in self._seen if path not in current]
             self._seen = current
-            for path in changed:
+            for path in changed + deleted:
                 await self.handle_path_changed(path)
         except OSError as exc:
-            self._status.state = "error"
-            self._status.error = str(exc)
+            self.mark_error(str(exc))
+
+    def mark_error(self, error: str) -> None:
+        """Mark the watcher failed so status callers can surface the issue."""
+        self._status.state = "error"
+        self._status.error = error
+
+    def _scan_files(self) -> dict[Path, float]:
+        """Blocking helper that snapshots supported files and mtimes."""
+        return {
+            path: path.stat().st_mtime
+            for path in self._supported_files()
+            if path.exists()
+        }
 
     def _supported_files(self) -> list[Path]:
         """Return supported files under the watched folder in stable order."""
