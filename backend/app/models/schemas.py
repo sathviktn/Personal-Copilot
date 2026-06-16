@@ -13,7 +13,7 @@ When adding a field, also update:
 
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 
 class LocalSourceConfig(BaseModel):
@@ -76,15 +76,33 @@ class IngestResponse(BaseModel):
 class QueryRequest(BaseModel):
     """Body of ``POST /query``."""
 
-    # The user's natural-language question. No length cap server-side;
-    # context-window limits are enforced implicitly by retrieval.
-    question: str
+    # The user's natural-language question. Context-window limits are
+    # enforced implicitly by retrieval.
+    question: str = Field(min_length=1)
 
-    # Number of chunks to retrieve and feed to the LLM. Lower bound 1
-    # (zero would always trigger the refusal path); upper bound 50 caps
-    # context size at well under qwen3:14b's 128k window even with long
-    # chunks.
-    top_k: int = Field(default=5, ge=1, le=50)
+    # Retrieval depth mode. Phase 2 still sends this through RagService,
+    # which maps it to top-k/context-window behavior internally.
+    mode: Literal["fast", "medium", "high"] = "medium"
+
+    # Explicit top_k override kept for API backwards compatibility and
+    # test fixtures. When ``mode`` is set the per-mode default takes
+    # precedence; this field is only honoured if mode is omitted entirely.
+    top_k: int = Field(default=10, ge=1, le=50)
+
+    # Recent chat/artifact hints from the frontend. These are used only
+    # to improve retrieval for vague follow-ups like "who is that person?";
+    # final answers must still come from retrieved document chunks.
+    conversation_context: str | None = None
+    artifact_files: list[str] = Field(default_factory=list)
+
+    @field_validator("question")
+    @classmethod
+    def _reject_blank_question(cls, value: str) -> str:
+        """Reject whitespace-only questions before expensive model calls."""
+        stripped = value.strip()
+        if not stripped:
+            raise ValueError("question must not be blank")
+        return stripped
 
 
 class QuerySource(BaseModel):

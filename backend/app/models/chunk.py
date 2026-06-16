@@ -34,11 +34,10 @@ class ChunkRecord(Base):
     """One embedded chunk of one document.
 
     Idempotent re-ingestion relies on the ``(file_path)`` index: the
-    ingestion service deletes every existing row whose ``file_path`` is
-    in the touched set, then inserts the freshly chunked rows, all in
-    one transaction. This guarantees the corpus and the row set are
-    always consistent — there is no half-state where some chunks are
-    stale and some are fresh.
+    ingestion service deletes the existing rows for a single successful
+    file, then inserts that file's freshly chunked rows in one
+    transaction. A failed file can be skipped without affecting other
+    files in the same folder ingest.
     """
 
     __tablename__ = "chunks"

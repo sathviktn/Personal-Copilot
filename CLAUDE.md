@@ -264,7 +264,7 @@ query
 | Phase | What gets built | Key skills demonstrated |
 |---|---|---|
 | 1 | TDD ingestion + RAG + FastAPI + React + Docker + CI | LangChain, pgvector, TDD, FastAPI, Docker |
-| 2 | LLM Wiki layer + folder watcher + Google Drive connector | Karpathy Wiki, connector architecture, automation |
+| 2 | LLM Wiki layer + folder watcher + Google Drive connector + light/dark theme toggle + conversation persistence (PostgreSQL) | Karpathy Wiki, connector architecture, automation |
 | 3 | Kubernetes deployment (local kind cluster) | K8s manifests, StatefulSet, CronJob, Ingress |
 | 4 | Terraform IaC + LLM observability + DeepEval golden set | Terraform, MLOps, eval pipelines |
 | 5 | Voice interface (Whisper STT + ElevenLabs TTS) | Multimodal, streaming, Jarvis UX |

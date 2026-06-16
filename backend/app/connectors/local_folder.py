@@ -12,6 +12,7 @@ typed Google Drive stub, but real Drive ingestion stays disabled until
 OAuth and token persistence are implemented.
 """
 
+import os
 from collections.abc import Iterable
 from pathlib import Path
 
@@ -39,6 +40,10 @@ class LocalFolderConnector:
         # at construction time, so subsequent ``relative_to`` calls are
         # well-defined regardless of how the caller passed the path.
         self.root_path = Path(root_path).resolve()
+        if not self.root_path.exists():
+            raise FileNotFoundError(f"Directory does not exist: {self.root_path}")
+        if not self.root_path.is_dir():
+            raise NotADirectoryError(f"Path is not a directory: {self.root_path}")
 
     def list_documents(self) -> Iterable[Document]:
         """Yield every supported document under the root, in walk order.
@@ -49,40 +54,57 @@ class LocalFolderConnector:
         ``source`` to reset ``chunk_index`` per file.
         """
         for file_path in self._iter_files():
-            loader = self._loader_for(file_path)
-            # Unsupported extension — skip silently rather than raise.
-            # New extensions land via _loader_for, not error handling.
-            if loader is None:
-                continue
-            relative = str(file_path.relative_to(self.root_path))
-            for doc in loader.load():
-                # Stamp the relative path so downstream code is filesystem-
-                # independent. Loaders default ``source`` to the absolute
-                # path; we overwrite it.
-                doc.metadata["source"] = relative
-                yield doc
+            yield from self.load_file(file_path)
+
+    def iter_supported_files(self) -> Iterable[Path]:
+        """Yield files that have a loader, preserving the connector walk order."""
+        for file_path in self._iter_files():
+            if self._loader_for(file_path) is not None:
+                yield file_path
+
+    def load_file(self, file_path: Path) -> list[Document]:
+        """Load one supported file and stamp vault-relative metadata.
+
+        Args:
+            file_path: Absolute or root-relative path to a supported file.
+
+        Returns:
+            Loaded LangChain documents, with ``metadata["source"]`` set to
+            the path relative to ``self.root_path``.
+        """
+        resolved = Path(file_path).resolve()
+        loader = self._loader_for(resolved)
+        if loader is None:
+            return []
+        if not resolved.is_relative_to(self.root_path):
+            return []
+        relative = resolved.relative_to(self.root_path).as_posix()
+        documents = loader.load()
+        for doc in documents:
+            # Stamp the relative path so downstream code is filesystem-
+            # independent. Loaders default ``source`` to the absolute
+            # path; we overwrite it.
+            doc.metadata["source"] = relative
+        return documents
 
     def _iter_files(self) -> Iterable[Path]:
         """Walk ``self.root_path`` and yield files, skipping dot-folders.
 
-        ``rglob("*")`` walks the whole tree; we filter to regular files
-        and reject any path whose *parent* chain contains a name starting
-        with ``.``. The file's own name is allowed to start with ``.``
-        in principle, but no supported loader handles dotfiles anyway.
+        ``os.walk`` lets us prune hidden directories in-place before
+        traversal descends into them. That matters for large vaults where
+        tool folders like ``.git`` or ``.obsidian`` can dwarf user docs.
         """
-        for path in self.root_path.rglob("*"):
-            if not path.is_file():
-                continue
-            # Parts of the relative path *excluding* the filename. We
-            # check every directory component because a top-level
-            # ``.git`` excludes everything beneath it.
-            rel_parts = path.relative_to(self.root_path).parts[:-1]
-            if any(part.startswith(".") for part in rel_parts):
-                continue
-            yield path
+        for root, dirs, files in os.walk(self.root_path):
+            # Mutating ``dirs`` controls os.walk's recursion; filtering a
+            # yielded path after the fact would still pay the I/O cost.
+            dirs[:] = [dirname for dirname in dirs if not dirname.startswith(".")]
+            for filename in files:
+                if filename.startswith("."):
+                    continue
+                yield Path(root) / filename
 
     @staticmethod
-    def _loader_for(path: Path):
+    def _loader_for(path: Path) -> TextLoader | PyPDFLoader | None:
         """Return a LangChain loader instance for the given file, or None.
 
         Returning ``None`` is how ``list_documents`` discovers and

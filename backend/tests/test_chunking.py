@@ -4,6 +4,7 @@ CHUNK_SIZE is measured in characters (LangChain's default `len` function);
 we treat that as a token-as-character proxy for Phase 1.
 """
 
+import pytest
 from langchain_core.documents import Document
 
 
@@ -80,3 +81,115 @@ def test_empty_doc_returns_no_chunks() -> None:
     chunks = chunk_documents([doc])
 
     assert chunks == []
+
+
+def test_nul_bytes_removed_before_database_insert() -> None:
+    """Postgres text columns reject NUL bytes emitted by some PDF extractors."""
+    from app.services.ingestion import chunk_documents
+
+    doc = Document(
+        page_content="safe prefix\x00unsafe separator\x00safe suffix",
+        metadata={"source": "nul-byte.pdf"},
+    )
+
+    chunks = chunk_documents([doc])
+
+    assert chunks
+    assert all("\x00" not in chunk.page_content for chunk in chunks)
+
+
+def test_chunk_settings_defaults_match_documented_env_values() -> None:
+    """Runtime defaults should match README/docs/.env.example quickstart values."""
+    from app.core.config import Settings
+
+    settings = Settings(_env_file=None)
+
+    assert settings.chunk_size == 400
+    assert settings.chunk_overlap == 50
+
+
+def test_settings_exposes_configurable_cors_origins() -> None:
+    """CORS origins should be configurable without editing FastAPI wiring."""
+    from app.core.config import Settings
+
+    settings = Settings(
+        cors_origins=["http://localhost:3000", "https://copilot.example.com"],
+        _env_file=None,
+    )
+
+    assert settings.cors_origins == [
+        "http://localhost:3000",
+        "https://copilot.example.com",
+    ]
+
+
+def test_settings_loads_cors_origins_from_environment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """CORS_ORIGINS should accept a JSON list from env/.env settings."""
+    from app.core.config import Settings
+
+    monkeypatch.setenv(
+        "CORS_ORIGINS",
+        '["http://localhost:3000","https://copilot.example.com"]',
+    )
+
+    settings = Settings(_env_file=None)
+
+    assert settings.cors_origins == [
+        "http://localhost:3000",
+        "https://copilot.example.com",
+    ]
+
+
+def test_chunk_overlap_must_be_smaller_than_chunk_size() -> None:
+    """Invalid user settings should fail before LangChain splitter construction."""
+    from app.services.ingestion import chunk_documents
+
+    doc = Document(page_content="small note", metadata={"source": "notes.md"})
+
+    try:
+        chunk_documents([doc], chunk_size=100, chunk_overlap=100)
+    except ValueError as exc:
+        assert "chunk_overlap must be smaller than chunk_size" in str(exc)
+    else:
+        raise AssertionError("expected invalid chunk settings to raise ValueError")
+
+
+def test_settings_reject_invalid_chunk_overlap() -> None:
+    """Bad env settings should fail during config loading, before runtime ingest."""
+    from pydantic import ValidationError
+
+    from app.core.config import Settings
+
+    try:
+        Settings(chunk_size=100, chunk_overlap=100, _env_file=None)
+    except ValidationError as exc:
+        assert "chunk_overlap must be smaller than chunk_size" in str(exc)
+    else:
+        raise AssertionError("expected invalid settings to raise ValidationError")
+
+
+@pytest.mark.parametrize(
+    ("field_name", "value"),
+    [
+        ("chunk_size", 0),
+        ("chunk_overlap", -1),
+        ("max_upload_file_mb", 0),
+        ("retrieval_min_score", 1.01),
+        ("retrieval_min_score", -1.01),
+    ],
+)
+def test_settings_reject_defensively_invalid_values(
+    field_name: str, value: int | float
+) -> None:
+    """Settings constraints should reject values that would break downstream code."""
+    from pydantic import ValidationError
+
+    from app.core.config import Settings
+
+    try:
+        Settings(**{field_name: value}, _env_file=None)
+    except ValidationError:
+        return
+    raise AssertionError(f"expected invalid {field_name}={value!r} to raise")

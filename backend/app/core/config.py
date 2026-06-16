@@ -21,7 +21,9 @@ Two non-obvious design choices live here:
    ``postgres_dsn``). Both bind to the same field; neither has to change.
 """
 
-from pydantic import AliasChoices, Field
+from typing import Self
+
+from pydantic import AliasChoices, Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -45,20 +47,49 @@ class Settings(BaseSettings):
         case_sensitive=False,
     )
 
-    # Tokens per chunk fed into the embedding model. 512 is the sweet spot
-    # for nomic-embed-text — large enough to carry a paragraph's worth of
-    # context, small enough that the model doesn't truncate.
+    # Characters per chunk fed into LangChain's character splitter. The
+    # default is intentionally small for local demos; larger corpora can
+    # raise CHUNK_SIZE without changing code.
     chunk_size: int = Field(
-        default=512,
+        default=400,
+        gt=0,
         validation_alias=AliasChoices("CHUNK_SIZE", "chunk_size"),
     )
 
-    # Token overlap between adjacent chunks. The overlap is what stops a
-    # sentence at a chunk boundary from being unfindable; ~12% of chunk
-    # size is the conventional default.
+    # Character overlap between adjacent chunks. The overlap is what
+    # stops a sentence at a chunk boundary from being unfindable.
     chunk_overlap: int = Field(
-        default=64,
+        default=50,
+        ge=0,
         validation_alias=AliasChoices("CHUNK_OVERLAP", "chunk_overlap"),
+    )
+
+    # Maximum size for each browser-uploaded file. The upload endpoint
+    # streams files to disk and rejects anything over this limit before
+    # ingestion so one huge PDF cannot exhaust local memory or disk.
+    max_upload_file_mb: int = Field(
+        default=10,
+        gt=0,
+        validation_alias=AliasChoices("MAX_UPLOAD_FILE_MB", "max_upload_file_mb"),
+    )
+
+    # Minimum cosine similarity required for a retrieved chunk to reach
+    # the LLM context. Keeps irrelevant nearest-neighbour rows from
+    # making the "no results" path unreachable on non-empty databases.
+    retrieval_min_score: float = Field(
+        default=0.5,
+        ge=-1.0,
+        le=1.0,
+        validation_alias=AliasChoices("RETRIEVAL_MIN_SCORE", "retrieval_min_score"),
+    )
+
+    # Maximum number of files embedded at the same time during folder
+    # ingestion. Ollama runs locally, so a small cap improves throughput
+    # without swamping the model server or opening too many DB sessions.
+    ingest_concurrency: int = Field(
+        default=4,
+        ge=1,
+        validation_alias=AliasChoices("INGEST_CONCURRENCY", "ingest_concurrency"),
     )
 
     # Base URL of the Ollama HTTP server (model serving + embeddings).
@@ -104,6 +135,26 @@ class Settings(BaseSettings):
         default="./workspace",
         validation_alias=AliasChoices("DOCS_FOLDER", "docs_folder"),
     )
+
+    # CORS origins allowed to call the local API. The default covers
+    # Vite's common dev ports on localhost and loopback; deployments can
+    # override this with a JSON list in ``CORS_ORIGINS``.
+    cors_origins: list[str] = Field(
+        default=[
+            "http://localhost:5173",
+            "http://localhost:5174",
+            "http://127.0.0.1:5173",
+            "http://127.0.0.1:5174",
+        ],
+        validation_alias=AliasChoices("CORS_ORIGINS", "cors_origins"),
+    )
+
+    @model_validator(mode="after")
+    def _validate_chunk_window(self) -> Self:
+        """Ensure user-provided chunk settings cannot crash the splitter."""
+        if self.chunk_overlap >= self.chunk_size:
+            raise ValueError("chunk_overlap must be smaller than chunk_size")
+        return self
 
 
 # Module-level singleton. Importing ``settings`` from anywhere in the app

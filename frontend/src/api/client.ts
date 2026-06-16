@@ -26,7 +26,10 @@
  * env var prefixed with `VITE_` is exposed to client code). The default
  * matches `uvicorn`'s default bind in the README quickstart.
  */
-const BASE_URL = import.meta.env.VITE_API_URL ?? "http://localhost:8000";
+const BASE_URL = (import.meta.env.VITE_API_URL ?? "http://localhost:8000").replace(
+  /\/+$/,
+  "",
+);
 
 /** Response body of `GET /health`. */
 export interface HealthResponse {
@@ -64,12 +67,34 @@ export interface IngestResponse {
   status: string;
 }
 
+/** One file row produced by an ingest job. */
+export interface IngestFileResult {
+  /** File path relative to the selected folder. */
+  file_path: string;
+  /** Whether this file was indexed or skipped with an error. */
+  status: "ingested" | "failed";
+  /** Number of chunks written for this file. */
+  chunks: number;
+  /** Short failure reason, or null for successful files. */
+  error: string | null;
+}
+
+/** Retrieval depth mode sent with every query. */
+export type QueryMode = "fast" | "medium" | "high";
+
 /** Request body of `POST /query`. */
 export interface QueryRequest {
   /** The user's natural-language question. */
   question: string;
-  /** Number of chunks to retrieve. Server bounds to 1..50. */
-  top_k?: number;
+  /**
+   * Retrieval depth mode. Controls top_k, LLM context window, and
+   * answer-style instruction on the backend. Defaults to "medium".
+   */
+  mode?: QueryMode;
+  /** Recent chat text used to improve retrieval for vague follow-ups. */
+  conversation_context?: string;
+  /** Files ingested from this chat, used as retrieval hints. */
+  artifact_files?: string[];
 }
 
 /**
@@ -110,12 +135,16 @@ export interface IngestStatus {
   state: IngestState;
   /** 0–100 percentage. */
   progress: number;
+  /** Human-readable selected folder label. */
+  folder_label: string | null;
   /** Total files the connector found. */
   documents: number;
   /** Files whose chunks have been embedded so far. */
   documents_done: number;
   /** Total chunks written (only meaningful once state === "done"). */
   chunks: number;
+  /** Per-file artifact rows for the active ingest job. */
+  files: IngestFileResult[];
   /** Short error message; null on success. */
   error: string | null;
 }
@@ -163,6 +192,23 @@ export class ApiError extends Error {
 }
 
 /**
+ * Parse a fetch response body without assuming every failure is JSON.
+ *
+ * FastAPI normally returns JSON errors, but reverse proxies and dev
+ * servers can return HTML or plain text. Preserving that text as
+ * `detail` lets the UI show a useful `ApiError` instead of crashing on
+ * a `SyntaxError`.
+ */
+function parseResponseBody(text: string): unknown {
+  if (!text) return null;
+  try {
+    return JSON.parse(text);
+  } catch {
+    return { detail: text };
+  }
+}
+
+/**
  * Internal fetch wrapper. Returns the parsed JSON body on 2xx,
  * throws `ApiError` otherwise.
  *
@@ -172,14 +218,20 @@ export class ApiError extends Error {
  */
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${BASE_URL}${path}`, {
+    ...init,
     // Default to JSON; callers that need a different content type can
     // override via `init.headers`.
-    headers: { "content-type": "application/json" },
-    ...init,
+    headers: (() => {
+      const h = new Headers(init?.headers);
+      if (!h.has("content-type")) {
+        h.set("content-type", "application/json");
+      }
+      return h;
+    })(),
   });
   // Read body once. Empty bodies (204, etc.) parse to `null`.
   const text = await res.text();
-  const body = text ? JSON.parse(text) : null;
+  const body = parseResponseBody(text);
   if (!res.ok) {
     // FastAPI wraps validation/business errors as `{detail: ...}`.
     // Pull it out so the UI can show something useful; fall back to
@@ -191,6 +243,46 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     throw new ApiError(`${res.status} ${detail}`, res.status, body);
   }
   return body as T;
+}
+
+/**
+ * Upload browser-selected folder files to the backend.
+ *
+ * Browsers expose `webkitRelativePath`, not an absolute local folder
+ * path. The backend reconstructs those relative paths in a temporary
+ * folder and runs the normal ingestion pipeline over that temp tree.
+ */
+async function ingestUpload(
+  files: File[],
+  folderLabel: string,
+  chunkSize?: number,
+  chunkOverlap?: number,
+) {
+  const form = new FormData();
+  form.append("folder_label", folderLabel);
+  if (chunkSize !== undefined) form.append("chunk_size", String(chunkSize));
+  if (chunkOverlap !== undefined) form.append("chunk_overlap", String(chunkOverlap));
+  for (const file of files) {
+    const relativePath =
+      (file as File & { webkitRelativePath?: string }).webkitRelativePath ||
+      file.name;
+    form.append("relative_paths", relativePath);
+    form.append("files", file, file.name);
+  }
+  const res = await fetch(`${BASE_URL}/ingest/upload`, {
+    method: "POST",
+    body: form,
+  });
+  const text = await res.text();
+  const body = parseResponseBody(text);
+  if (!res.ok) {
+    const detail =
+      body && typeof body === "object" && "detail" in body
+        ? String((body as { detail: unknown }).detail)
+        : res.statusText;
+    throw new ApiError(`${res.status} ${detail}`, res.status, body);
+  }
+  return body as IngestResponse;
 }
 
 /**
@@ -210,6 +302,10 @@ export const api = {
       method: "POST",
       body: JSON.stringify(req),
     }),
+
+  /** Upload files from a browser folder picker and ingest them. */
+  ingestUpload: (files: File[], folderLabel: string, chunkSize?: number, chunkOverlap?: number) =>
+    ingestUpload(files, folderLabel, chunkSize, chunkOverlap),
 
   /** Ask a grounded question over the indexed corpus. */
   query: (req: QueryRequest) =>

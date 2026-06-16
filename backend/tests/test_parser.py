@@ -5,9 +5,12 @@ preservation. The connector is built on LangChain's TextLoader and
 PyPDFLoader under the hood.
 """
 
+import inspect
 from pathlib import Path
+from typing import get_type_hints
 
 import pytest
+from langchain_community.document_loaders import PyPDFLoader, TextLoader
 
 
 def _build_minimal_pdf(text: str) -> bytes:
@@ -103,6 +106,56 @@ def test_obsidian_hidden_folders_skipped(vault: Path) -> None:
     )
 
 
+def test_hidden_files_are_skipped(tmp_path: Path) -> None:
+    """Dotfiles should not be loaded even when they have a supported suffix."""
+    from app.connectors.local_folder import LocalFolderConnector
+
+    (tmp_path / ".secret.md").write_text("hidden", encoding="utf-8")
+    (tmp_path / "visible.md").write_text("visible", encoding="utf-8")
+
+    connector = LocalFolderConnector(root_path=tmp_path)
+    sources = [doc.metadata["source"] for doc in connector.list_documents()]
+
+    assert sources == ["visible.md"]
+
+
+def test_iter_supported_files_filters_unsupported_files(tmp_path: Path) -> None:
+    """Only files with a configured loader should reach ingestion."""
+    from app.connectors.local_folder import LocalFolderConnector
+
+    (tmp_path / "notes.md").write_text("notes", encoding="utf-8")
+    (tmp_path / "archive.zip").write_text("zip", encoding="utf-8")
+
+    connector = LocalFolderConnector(root_path=tmp_path)
+    supported = [path.name for path in connector.iter_supported_files()]
+
+    assert supported == ["notes.md"]
+
+
+def test_load_file_returns_empty_for_unsupported_file(tmp_path: Path) -> None:
+    """Unsupported files should be ignored by host-path ingestion."""
+    from app.connectors.local_folder import LocalFolderConnector
+
+    unsupported = tmp_path / "archive.zip"
+    unsupported.write_text("zip", encoding="utf-8")
+    connector = LocalFolderConnector(root_path=tmp_path)
+
+    assert connector.load_file(unsupported) == []
+
+
+def test_load_file_returns_empty_for_out_of_root_path(tmp_path: Path) -> None:
+    """Public file loading should reject supported files outside the vault root."""
+    from app.connectors.local_folder import LocalFolderConnector
+
+    vault = tmp_path / "vault"
+    outside = tmp_path / "outside.md"
+    vault.mkdir()
+    outside.write_text("# Outside\n\nNot part of this vault.", encoding="utf-8")
+    connector = LocalFolderConnector(root_path=vault)
+
+    assert connector.load_file(outside) == []
+
+
 def test_file_metadata_preserved(vault: Path) -> None:
     from app.connectors.local_folder import LocalFolderConnector
 
@@ -113,3 +166,40 @@ def test_file_metadata_preserved(vault: Path) -> None:
 
     assert len(md_docs) == 1
     assert md_docs[0].metadata["source"] == "notes.md"
+
+
+def test_connector_uses_posix_metadata_paths() -> None:
+    """Connector metadata paths must be slash-stable across platforms."""
+    from app.connectors.local_folder import LocalFolderConnector
+
+    source = inspect.getsource(LocalFolderConnector.load_file)
+
+    assert ".as_posix()" in source
+
+
+def test_missing_root_folder_fails_fast(tmp_path: Path) -> None:
+    """A typo in the ingest folder path should not look like a valid empty ingest."""
+    from app.connectors.local_folder import LocalFolderConnector
+
+    with pytest.raises(FileNotFoundError):
+        LocalFolderConnector(root_path=tmp_path / "missing")
+
+
+def test_file_root_path_fails_fast(tmp_path: Path) -> None:
+    """The local connector only accepts directories as ingest roots."""
+    from app.connectors.local_folder import LocalFolderConnector
+
+    file_path = tmp_path / "notes.md"
+    file_path.write_text("# Notes\n")
+
+    with pytest.raises(NotADirectoryError):
+        LocalFolderConnector(root_path=file_path)
+
+
+def test_loader_for_return_type_is_documented() -> None:
+    """The private loader factory still follows the repo-wide type-hint rule."""
+    from app.connectors.local_folder import LocalFolderConnector
+
+    hints = get_type_hints(LocalFolderConnector._loader_for)
+
+    assert hints["return"] == TextLoader | PyPDFLoader | None

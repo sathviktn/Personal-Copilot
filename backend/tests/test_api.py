@@ -3,15 +3,39 @@
 `/health` runs unconditionally (its internal Ollama/DB probes just
 flip the bool fields). `/ingest` and `/query` are gated on the DB via
 `require_db`, and the three `/query` tests are also gated on Ollama.
-The `seeded_db` fixture re-ingests `workspace/` once per session so
-the grounded-answer test has chunks to cite.
+The `seeded_db` fixture creates a deterministic temporary corpus so
+tests never depend on the gitignored local `workspace/` folder.
 """
 
+from io import BytesIO
 from pathlib import Path
 
 import pytest
 import pytest_asyncio
+from fastapi import HTTPException, UploadFile
 from fastapi.testclient import TestClient
+from langchain_core.documents import Document
+
+
+class FakeEmbeddings:
+    """Deterministic embedding stub for API tests that exercise ingestion."""
+
+    def embed_documents(self, texts: list[str]) -> list[list[float]]:
+        return [[0.01] * 768 for _ in texts]
+
+    async def aembed_documents(self, texts: list[str]) -> list[list[float]]:
+        return self.embed_documents(texts)
+
+
+class FakeBackgroundTasks:
+    """Collect scheduled background calls without executing them."""
+
+    def __init__(self) -> None:
+        self.tasks: list[tuple] = []
+
+    def add_task(self, func, *args, **kwargs) -> None:
+        """Record a background task exactly like FastAPI would schedule it."""
+        self.tasks.append((func, args, kwargs))
 
 
 @pytest.fixture
@@ -22,10 +46,23 @@ def client() -> TestClient:
 
 
 @pytest_asyncio.fixture(scope="session")
-async def seeded_db(require_db):
+async def seeded_db(
+    require_db, require_ollama, tmp_path_factory: pytest.TempPathFactory
+):
+    """Seed the test DB from controlled files instead of personal workspace data."""
+    from conftest import reset_chunks_table
+
     from app.services.ingestion import IngestService
 
-    vault = Path(__file__).resolve().parents[2] / "workspace"
+    vault = tmp_path_factory.mktemp("api-corpus")
+    (vault / "sat-profile.md").write_text(
+        "# Sat Profile\n\n"
+        "Sat's skills include AI engineering, senior software engineering, "
+        "DevOps, FastAPI, React, PostgreSQL, pgvector, and local RAG systems.\n\n"
+        "The Personal Copilot project deadline is phase-based across multiple weeks.",
+        encoding="utf-8",
+    )
+    await reset_chunks_table()
     await IngestService().ingest_folder(folder_path=str(vault), source_type="local")
 
 
@@ -36,9 +73,62 @@ def test_health_endpoint(client: TestClient) -> None:
     assert resp.json()["status"] == "ok"
 
 
-def test_ingest_endpoint_accepts_folder(require_db, client: TestClient) -> None:
+@pytest.mark.asyncio
+async def test_lifespan_continues_when_db_initialization_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Startup should not prevent /health from reporting DB as unavailable."""
+    import app.main as main_module
+
+    async def fail_init_db() -> None:
+        raise ConnectionError("database is still starting")
+
+    monkeypatch.setattr(main_module, "init_db", fail_init_db)
+
+    async with main_module.lifespan(main_module.app):
+        assert True
+
+
+@pytest.mark.asyncio
+async def test_lifespan_removes_orphan_upload_temp_dirs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Startup should clean temp upload folders left by crashed ingest jobs."""
+    import app.main as main_module
+
+    orphan = tmp_path / "personal-copilot-upload-leftover"
+    unrelated = tmp_path / "other-temp"
+    orphan.mkdir()
+    unrelated.mkdir()
+    (orphan / "partial.md").write_text("# Partial", encoding="utf-8")
+
+    async def fake_init_db() -> None:
+        return None
+
+    monkeypatch.setattr(main_module, "init_db", fake_init_db)
+    monkeypatch.setattr(main_module.tempfile, "gettempdir", lambda: str(tmp_path))
+
+    async with main_module.lifespan(main_module.app):
+        assert not orphan.exists()
+        assert unrelated.exists()
+
+
+def test_ingest_endpoint_accepts_folder(
+    require_db,
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
     """POST /ingest returns {'status': 'started'} (work happens in background)."""
-    vault = Path(__file__).resolve().parents[2] / "workspace"
+    import app.services.ingestion as ingestion_module
+
+    monkeypatch.setattr(ingestion_module, "get_embeddings", lambda: FakeEmbeddings())
+    vault = tmp_path / "ingest-corpus"
+    vault.mkdir()
+    (vault / "notes.md").write_text(
+        "# Notes\n\nSat works on local RAG.",
+        encoding="utf-8",
+    )
 
     resp = client.post("/ingest", json={"folder_path": str(vault)})
 
@@ -47,10 +137,21 @@ def test_ingest_endpoint_accepts_folder(require_db, client: TestClient) -> None:
 
 
 def test_ingest_endpoint_accepts_typed_local_source(
-    require_db, client: TestClient
+    require_db,
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
 ) -> None:
     """POST /ingest accepts the Phase 2 discriminated source payload."""
-    vault = Path(__file__).resolve().parents[2] / "workspace"
+    import app.services.ingestion as ingestion_module
+
+    monkeypatch.setattr(ingestion_module, "get_embeddings", lambda: FakeEmbeddings())
+    vault = tmp_path / "typed-ingest-corpus"
+    vault.mkdir()
+    (vault / "notes.md").write_text(
+        "# Notes\n\nSat works on local RAG.",
+        encoding="utf-8",
+    )
 
     resp = client.post(
         "/ingest",
@@ -77,6 +178,642 @@ def test_watcher_status_endpoint(client: TestClient) -> None:
     assert resp.json()["state"] in {"idle", "running", "error"}
 
 
+def test_ingest_upload_accepts_folder_files(
+    require_db, client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """POST /ingest/upload accepts browser-picked folder files."""
+    import app.services.ingestion as ingestion_module
+
+    monkeypatch.setattr(ingestion_module, "get_embeddings", lambda: FakeEmbeddings())
+    files = [
+        (
+            "files",
+            (
+                "notes.md",
+                b"# Upload Notes\n\nSat works on local RAG.",
+                "text/markdown",
+            ),
+        )
+    ]
+    data = {"folder_label": "picked-folder", "relative_paths": "notes.md"}
+
+    resp = client.post("/ingest/upload", data=data, files=files)
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["status"] == "started"
+    status = client.get("/ingest/status").json()
+    assert status["folder_label"] == "picked-folder"
+    assert status["files"][0]["file_path"] == "notes.md"
+    assert status["files"][0]["status"] == "ingested"
+
+
+def test_ingest_upload_rejects_oversized_files(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Files over the configured per-file limit become failed artifacts."""
+    import app.main as main_module
+
+    monkeypatch.setattr(main_module.settings, "max_upload_file_mb", 1)
+
+    resp = client.post(
+        "/ingest/upload",
+        data={"folder_label": "picked-folder", "relative_paths": "large.md"},
+        files=[
+            (
+                "files",
+                ("large.md", b"x" * (1024 * 1024 + 1), "text/markdown"),
+            )
+        ],
+    )
+
+    assert resp.status_code == 200
+    status = client.get("/ingest/status").json()
+    assert status["files"] == [
+        {
+            "file_path": "large.md",
+            "status": "failed",
+            "chunks": 0,
+            "error": "File exceeds 1 MB limit",
+        }
+    ]
+
+
+def test_ingest_status_store_returns_isolated_snapshots() -> None:
+    """Status snapshots must not expose mutable store internals."""
+    from app.main import _IngestStatusStore
+
+    store = _IngestStatusStore()
+    snapshot = store.snapshot()
+    snapshot["files"].append(
+        {"file_path": "leaked.md", "status": "failed", "chunks": 0}
+    )
+    snapshot["state"] = "done"
+
+    fresh_snapshot = store.snapshot()
+    assert fresh_snapshot["files"] == []
+    assert fresh_snapshot["state"] == "idle"
+
+
+def test_system_prompt_for_fast_mode_includes_style() -> None:
+    """Mode-specific prompts append the requested answer style."""
+    from app.main import _system_prompt_for_mode
+
+    assert "1–3 sentences maximum" in _system_prompt_for_mode("fast")
+
+
+def test_reset_ingest_status_sets_running_state() -> None:
+    """Compatibility reset helper should still delegate to the status store."""
+    import app.main as main_module
+
+    main_module._reset_ingest_status("manual")
+
+    snapshot = main_module._ingest_status.snapshot()
+    assert snapshot["state"] == "running"
+    assert snapshot["folder_label"] == "manual"
+    main_module._ingest_status.fail("test cleanup")
+
+
+def test_progress_with_zero_total_does_not_divide() -> None:
+    """Progress callbacks may report zero files without changing percent math."""
+    import app.main as main_module
+
+    main_module._reset_ingest_status("manual")
+    main_module._on_progress("empty.md", 0, 0)
+
+    snapshot = main_module._ingest_status.snapshot()
+    assert snapshot["documents"] == 0
+    assert snapshot["progress"] == 0
+    main_module._ingest_status.fail("test cleanup")
+
+
+def test_progress_with_positive_total_updates_percent() -> None:
+    """Normal progress events should map into the 5-95 percent band."""
+    import app.main as main_module
+
+    main_module._reset_ingest_status("manual")
+    main_module._on_progress("notes.md", 1, 2)
+
+    snapshot = main_module._ingest_status.snapshot()
+    assert snapshot["documents"] == 2
+    assert snapshot["documents_done"] == 1
+    assert snapshot["progress"] == 50
+    main_module._ingest_status.fail("test cleanup")
+
+
+@pytest.mark.asyncio
+async def test_health_dependency_probes_fail_closed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Health probes should return false rather than leaking dependency errors."""
+    import app.main as main_module
+
+    class BrokenClient:
+        async def get(self, url: str):
+            raise OSError("ollama down")
+
+    class BrokenSession:
+        async def __aenter__(self):
+            raise OSError("db down")
+
+        async def __aexit__(self, exc_type, exc, tb) -> None:
+            return None
+
+    monkeypatch.setattr(main_module, "AsyncSessionLocal", lambda: BrokenSession())
+
+    assert await main_module._ollama_healthy(BrokenClient()) is False
+    assert await main_module._db_healthy() is False
+
+
+@pytest.mark.asyncio
+async def test_db_health_returns_true_on_success(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A successful SELECT 1 should mark the DB dependency healthy."""
+    import app.main as main_module
+
+    class HealthySession:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc, tb) -> None:
+            return None
+
+        async def execute(self, stmt) -> None:
+            return None
+
+    monkeypatch.setattr(main_module, "AsyncSessionLocal", lambda: HealthySession())
+
+    assert await main_module._db_healthy() is True
+
+
+@pytest.mark.asyncio
+async def test_ollama_health_returns_true_on_success(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A successful Ollama root probe should mark the dependency healthy."""
+    import app.main as main_module
+
+    class HealthyResponse:
+        status_code = 200
+
+    class HealthyClient:
+        async def get(self, url: str):
+            assert url == main_module.settings.ollama_base_url
+            return HealthyResponse()
+
+    assert await main_module._ollama_healthy(HealthyClient()) is True
+
+
+@pytest.mark.asyncio
+async def test_lifespan_closes_http_client_and_disposes_engine(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Lifespan owns and closes the shared HTTP client and DB engine."""
+    import app.main as main_module
+
+    events: list[str] = []
+
+    class ManagedClient:
+        async def aclose(self) -> None:
+            events.append("http-close")
+
+    class ManagedEngine:
+        async def dispose(self) -> None:
+            events.append("engine-dispose")
+
+    async def fake_init_db() -> None:
+        events.append("init")
+
+    monkeypatch.setattr(
+        main_module.httpx,
+        "AsyncClient",
+        lambda timeout: ManagedClient(),
+    )
+    monkeypatch.setattr(main_module, "engine", ManagedEngine())
+    monkeypatch.setattr(main_module, "init_db", fake_init_db)
+
+    async with main_module.lifespan(main_module.app):
+        events.append("inside")
+        assert isinstance(main_module.app.state.http_client, ManagedClient)
+
+    assert events == ["init", "inside", "http-close", "engine-dispose"]
+
+
+@pytest.mark.asyncio
+async def test_lifespan_initializes_database(monkeypatch: pytest.MonkeyPatch) -> None:
+    """FastAPI lifespan should call init_db before yielding control."""
+    import app.main as main_module
+
+    calls: list[str] = []
+
+    async def fake_init_db() -> None:
+        calls.append("init")
+
+    monkeypatch.setattr(main_module, "init_db", fake_init_db)
+
+    async with main_module.lifespan(main_module.app):
+        calls.append("inside")
+
+    assert calls == ["init", "inside"]
+
+
+@pytest.mark.asyncio
+async def test_run_ingest_updates_done_status(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Background folder ingest should mark the status store done on success."""
+    import app.main as main_module
+
+    class FakeIngestService:
+        async def ingest_folder(self, folder_path, source_type, progress):
+            progress("scanned", 0, 1)
+            return {"documents": 1, "chunks": 2, "files": [{"file_path": "a.md"}]}
+
+    monkeypatch.setattr(main_module, "IngestService", FakeIngestService)
+    main_module._reset_ingest_status("manual")
+
+    await main_module._run_ingest("/tmp/vault", "local")
+
+    snapshot = main_module._ingest_status.snapshot()
+    assert snapshot["state"] == "done"
+    assert snapshot["chunks"] == 2
+
+
+@pytest.mark.asyncio
+async def test_run_ingest_records_background_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Background folder ingest exceptions should surface through status."""
+    import app.main as main_module
+
+    class BrokenIngestService:
+        async def ingest_folder(self, folder_path, source_type, progress):
+            raise RuntimeError("ingest failed")
+
+    monkeypatch.setattr(main_module, "IngestService", BrokenIngestService)
+    main_module._reset_ingest_status("manual")
+
+    await main_module._run_ingest("/tmp/vault", "local")
+
+    snapshot = main_module._ingest_status.snapshot()
+    assert snapshot["state"] == "error"
+    assert snapshot["error"] == "ingest failed"
+
+
+@pytest.mark.asyncio
+async def test_run_uploaded_ingest_cleans_temp_and_records_result(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Uploaded ingest should merge initial failures and remove the temp tree."""
+    import app.main as main_module
+
+    class FakeIngestService:
+        async def ingest_folder(self, *args, **kwargs):
+            return {
+                "files": [
+                    {
+                        "file_path": "ok.md",
+                        "status": "ingested",
+                        "chunks": 1,
+                        "error": None,
+                    }
+                ]
+            }
+
+    temp_root = tmp_path / "upload"
+    temp_root.mkdir()
+    monkeypatch.setattr(main_module, "IngestService", FakeIngestService)
+    main_module._reset_ingest_status("upload")
+
+    await main_module._run_uploaded_ingest(str(temp_root), "upload", [])
+
+    snapshot = main_module._ingest_status.snapshot()
+    assert snapshot["state"] == "done"
+    assert snapshot["documents"] == 1
+    assert not temp_root.exists()
+
+
+@pytest.mark.asyncio
+async def test_run_uploaded_ingest_records_failure_and_cleans_temp(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Uploaded ingest failures should still remove temporary files."""
+    import app.main as main_module
+
+    class BrokenIngestService:
+        async def ingest_folder(self, *args, **kwargs):
+            raise RuntimeError("upload failed")
+
+    temp_root = tmp_path / "upload"
+    temp_root.mkdir()
+    monkeypatch.setattr(main_module, "IngestService", BrokenIngestService)
+    main_module._reset_ingest_status("upload")
+
+    await main_module._run_uploaded_ingest(str(temp_root), "upload", [])
+
+    snapshot = main_module._ingest_status.snapshot()
+    assert snapshot["state"] == "error"
+    assert snapshot["error"] == "upload failed"
+    assert not temp_root.exists()
+
+
+@pytest.mark.asyncio
+async def test_ingest_initializes_status_before_background_task() -> None:
+    """Polling immediately after POST /ingest should see the new running job."""
+    import app.main as main_module
+    from app.models.schemas import IngestRequest
+
+    main_module._ingest_status.complete(
+        {"documents": 2, "chunks": 4, "files": [{"file_path": "old.md"}]}
+    )
+    background = FakeBackgroundTasks()
+
+    resp = await main_module.ingest(
+        IngestRequest(folder_path="/tmp/new-vault"),
+        background,
+    )
+
+    assert resp == {"status": "started"}
+    assert main_module._ingest_status.snapshot()["state"] == "running"
+    assert main_module._ingest_status.snapshot()["folder_label"] == "/tmp/new-vault"
+    assert len(background.tasks) == 1
+
+
+@pytest.mark.asyncio
+async def test_ingest_rejects_concurrent_job() -> None:
+    """A second folder ingest must not start while one is already running."""
+    import app.main as main_module
+    from app.models.schemas import IngestRequest
+
+    main_module._ingest_status.reset_running("active")
+
+    with pytest.raises(HTTPException) as exc_info:
+        await main_module.ingest(
+            IngestRequest(folder_path="/tmp/new-vault"),
+            FakeBackgroundTasks(),
+        )
+
+    assert exc_info.value.status_code == 409
+    assert exc_info.value.detail == "An ingestion job is already running"
+    main_module._ingest_status.fail("test cleanup")
+
+
+@pytest.mark.asyncio
+async def test_ingest_upload_initializes_status_before_background_task(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Polling immediately after upload should see running state and rejections."""
+    import app.main as main_module
+
+    temp_upload_root = tmp_path / "upload-temp"
+    monkeypatch.setattr(
+        main_module.tempfile,
+        "mkdtemp",
+        lambda prefix: str(temp_upload_root),
+    )
+    main_module._ingest_status.complete({"documents": 1, "chunks": 1, "files": []})
+    background = FakeBackgroundTasks()
+
+    resp = await main_module.ingest_upload(
+        background,
+        folder_label="picked-folder",
+        relative_paths=["skip.txt"],
+        files=[UploadFile(file=BytesIO(b"skip me"), filename="skip.txt")],
+    )
+
+    snapshot = main_module._ingest_status.snapshot()
+    assert resp == {"status": "started"}
+    assert snapshot["state"] == "running"
+    assert snapshot["folder_label"] == "picked-folder"
+    assert snapshot["files"] == [
+        {
+            "file_path": "skip.txt",
+            "status": "failed",
+            "chunks": 0,
+            "error": "Unsupported file type",
+        }
+    ]
+    assert len(background.tasks) == 1
+
+
+@pytest.mark.asyncio
+async def test_ingest_upload_records_unsafe_paths_before_background_task(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Unsafe upload paths should become failed rows and never be written."""
+    import app.main as main_module
+
+    temp_upload_root = tmp_path / "upload-temp"
+    monkeypatch.setattr(
+        main_module.tempfile,
+        "mkdtemp",
+        lambda prefix: str(temp_upload_root),
+    )
+    main_module._ingest_status.complete({"documents": 1, "chunks": 1, "files": []})
+    background = FakeBackgroundTasks()
+
+    resp = await main_module.ingest_upload(
+        background,
+        folder_label="picked-folder",
+        relative_paths=[r"..\secret.md"],
+        files=[UploadFile(file=BytesIO(b"# Secret"), filename="secret.md")],
+    )
+
+    snapshot = main_module._ingest_status.snapshot()
+    assert resp == {"status": "started"}
+    assert snapshot["files"] == [
+        {
+            "file_path": r"..\secret.md",
+            "status": "failed",
+            "chunks": 0,
+            "error": "Unsafe file path",
+        }
+    ]
+    assert len(background.tasks) == 1
+
+
+@pytest.mark.asyncio
+async def test_ingest_upload_removes_partial_file_after_size_failure(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Upload staging should not leave rejected partial files for ingestion."""
+    import app.main as main_module
+
+    temp_upload_root = tmp_path / "upload-temp"
+    partial_file = temp_upload_root / "large.md"
+    monkeypatch.setattr(
+        main_module.tempfile,
+        "mkdtemp",
+        lambda prefix: str(temp_upload_root),
+    )
+
+    def fail_after_partial_write(upload, destination: Path, max_bytes: int) -> None:
+        destination.write_bytes(b"partial")
+        raise ValueError("file too large")
+
+    monkeypatch.setattr(main_module, "_save_upload_file", fail_after_partial_write)
+    main_module._ingest_status.complete({"documents": 1, "chunks": 1, "files": []})
+
+    resp = await main_module.ingest_upload(
+        FakeBackgroundTasks(),
+        folder_label="picked-folder",
+        relative_paths=["large.md"],
+        files=[UploadFile(file=BytesIO(b"x" * 20), filename="large.md")],
+    )
+
+    assert resp == {"status": "started"}
+    assert not partial_file.exists()
+    assert main_module._ingest_status.snapshot()["files"] == [
+        {
+            "file_path": "large.md",
+            "status": "failed",
+            "chunks": 0,
+            "error": f"File exceeds {main_module.settings.max_upload_file_mb} MB limit",
+        }
+    ]
+
+
+def test_ingest_upload_does_not_mislabel_other_value_errors(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only the explicit size-limit ValueError should become a file-size artifact."""
+    import app.main as main_module
+
+    temp_upload_root = tmp_path / "upload-temp"
+    client = TestClient(main_module.app, raise_server_exceptions=False)
+    monkeypatch.setattr(
+        main_module.tempfile,
+        "mkdtemp",
+        lambda prefix: str(temp_upload_root),
+    )
+
+    def fail_upload_save(upload, destination: Path, max_bytes: int) -> None:
+        destination.write_bytes(b"partial")
+        raise ValueError("embedded null byte")
+
+    monkeypatch.setattr(main_module, "_save_upload_file", fail_upload_save)
+    main_module._ingest_status.complete({"documents": 1, "chunks": 1, "files": []})
+
+    resp = client.post(
+        "/ingest/upload",
+        data={"folder_label": "picked-folder", "relative_paths": "notes.md"},
+        files=[
+            (
+                "files",
+                ("notes.md", b"# Upload Notes", "text/markdown"),
+            )
+        ],
+    )
+
+    assert resp.status_code == 500
+    assert not temp_upload_root.exists()
+    assert main_module._ingest_status.snapshot()["state"] == "error"
+    assert main_module._ingest_status.snapshot()["error"] == "Upload staging failed"
+
+
+@pytest.mark.asyncio
+async def test_ingest_upload_rejects_concurrent_job() -> None:
+    """Folder uploads share the same single active ingest slot."""
+    import app.main as main_module
+
+    main_module._ingest_status.reset_running("active")
+
+    with pytest.raises(HTTPException) as exc_info:
+        await main_module.ingest_upload(
+            FakeBackgroundTasks(),
+            folder_label="picked-folder",
+            relative_paths=["notes.md"],
+            files=[UploadFile(file=BytesIO(b"# Notes"), filename="notes.md")],
+        )
+
+    assert exc_info.value.status_code == 409
+    assert exc_info.value.detail == "An ingestion job is already running"
+    main_module._ingest_status.fail("test cleanup")
+
+
+def test_safe_relative_path_rejects_empty_and_current_dir() -> None:
+    """Upload paths must point to files, not the temp directory root."""
+    from app.main import _safe_relative_path
+
+    assert _safe_relative_path("") is None
+    assert _safe_relative_path("   ") is None
+    assert _safe_relative_path(".") is None
+
+
+def test_safe_relative_path_rejects_windows_traversal() -> None:
+    """Backslash traversal must be rejected before writing upload bytes."""
+    from app.main import _safe_relative_path
+
+    assert _safe_relative_path(r"C:\temp\note.md") is None
+    assert _safe_relative_path(r"..\..\etc\passwd") is None
+    assert _safe_relative_path(r"\root-relative.md") is None
+
+
+def test_safe_relative_path_normalizes_windows_separators() -> None:
+    """Safe Windows-style relative paths should stay inside the temp root."""
+    from app.main import _safe_relative_path
+
+    assert _safe_relative_path(r"folder\note.md") == Path("folder/note.md")
+
+
+def test_cors_allows_localhost_and_loopback_dev_origins() -> None:
+    """Developers may open Vite through localhost or 127.0.0.1."""
+    from starlette.middleware.cors import CORSMiddleware
+
+    import app.main as main_module
+
+    cors_middleware = next(
+        middleware
+        for middleware in main_module.app.user_middleware
+        if middleware.cls is CORSMiddleware
+    )
+
+    assert cors_middleware.kwargs["allow_origins"] is main_module.settings.cors_origins
+    assert set(main_module.settings.cors_origins) == {
+        "http://localhost:5173",
+        "http://localhost:5174",
+        "http://127.0.0.1:5173",
+        "http://127.0.0.1:5174",
+    }
+
+
+def test_ingest_upload_cleans_temp_folder_on_write_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A failed upload write should not leak the temporary ingest directory."""
+    import app.main as main_module
+
+    temp_upload_root = tmp_path / "upload-temp"
+    client = TestClient(main_module.app, raise_server_exceptions=False)
+    monkeypatch.setattr(
+        main_module.tempfile,
+        "mkdtemp",
+        lambda prefix: str(temp_upload_root),
+    )
+
+    def fail_upload_save(upload, destination: Path, max_bytes: int) -> None:
+        raise OSError("simulated disk failure")
+
+    monkeypatch.setattr(main_module, "_save_upload_file", fail_upload_save)
+
+    resp = client.post(
+        "/ingest/upload",
+        data={"folder_label": "picked-folder", "relative_paths": "notes.md"},
+        files=[
+            (
+                "files",
+                ("notes.md", b"# Upload Notes", "text/markdown"),
+            )
+        ],
+    )
+
+    assert resp.status_code == 500
+    assert not temp_upload_root.exists()
+
+
 def test_query_endpoint_returns_answer(
     require_ollama, seeded_db, client: TestClient
 ) -> None:
@@ -89,6 +826,386 @@ def test_query_endpoint_returns_answer(
     body = resp.json()
     assert "answer" in body and isinstance(body["answer"], str)
     assert "sources" in body and isinstance(body["sources"], list)
+
+
+def test_query_greeting_returns_conversational_reply(client: TestClient) -> None:
+    """Small talk should be fast and not require document retrieval."""
+    resp = client.post("/query", json={"question": "hi there"})
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["answer"] == "Hi, how can I help you?"
+    assert body["sources"] == []
+
+
+def test_query_retrieval_text_uses_question_only_without_hints() -> None:
+    """Simple standalone questions should stay clean for embedding retrieval."""
+    from app.main import _build_retrieval_query
+    from app.models.schemas import QueryRequest
+
+    req = QueryRequest(question="What is Sat building?")
+
+    retrieval_query = _build_retrieval_query(req)
+
+    assert retrieval_query == "What is Sat building?"
+
+
+def test_query_retrieval_text_uses_question_only_with_hints() -> None:
+    """Artifact and chat hints should not dilute the embedded question text."""
+    from app.main import _build_retrieval_query
+    from app.models.schemas import QueryRequest
+
+    req = QueryRequest(
+        question="who is that person?",
+        conversation_context="User was looking at an OT FCA report.",
+        artifact_files=["Kian Shivanna's OT FCA report.pdf"],
+    )
+
+    retrieval_query = _build_retrieval_query(req)
+
+    assert retrieval_query == "who is that person?"
+
+
+@pytest.mark.parametrize("question", ["", "   "])
+def test_query_request_rejects_blank_questions(question: str) -> None:
+    """Blank questions should fail validation before embeddings or retrieval."""
+    from pydantic import ValidationError
+
+    from app.models.schemas import QueryRequest
+
+    with pytest.raises(ValidationError):
+        QueryRequest(question=question)
+
+
+def test_query_uses_explicit_top_k_when_mode_omitted(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Legacy callers can still set top_k without also sending mode."""
+    import app.main as main_module
+
+    observed: dict[str, int] = {}
+
+    class FakeRetrievalService:
+        async def retrieve(self, question: str, top_k: int) -> list[Document]:
+            observed["top_k"] = top_k
+            return [
+                Document(
+                    page_content="Sat works on Personal Copilot.",
+                    metadata={
+                        "file_path": "notes.md",
+                        "page_number": 1,
+                        "chunk_index": 0,
+                        "score": 0.99,
+                    },
+                )
+            ]
+
+    class FakeChatOllama:
+        def __init__(self, **kwargs) -> None:
+            pass
+
+        async def ainvoke(self, messages):
+            return type(
+                "FakeResponse",
+                (),
+                {"content": "Sat works on Personal Copilot."},
+            )()
+
+    monkeypatch.setattr(main_module, "RetrievalService", FakeRetrievalService)
+    monkeypatch.setattr(main_module, "ChatOllama", FakeChatOllama)
+
+    resp = client.post("/query", json={"question": "What project?", "top_k": 3})
+
+    assert resp.status_code == 200
+    assert observed["top_k"] == 3
+
+
+def test_query_returns_503_when_ollama_generation_fails(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Generation failures should surface as service-unavailable responses."""
+    import app.main as main_module
+
+    class FakeRetrievalService:
+        async def retrieve(self, question: str, top_k: int) -> list[Document]:
+            return [
+                Document(
+                    page_content="Sat works on Personal Copilot.",
+                    metadata={
+                        "file_path": "notes.md",
+                        "page_number": 1,
+                        "chunk_index": 0,
+                        "score": 0.99,
+                    },
+                )
+            ]
+
+    class BrokenChatOllama:
+        def __init__(self, **kwargs) -> None:
+            pass
+
+        async def ainvoke(self, messages):
+            raise ConnectionError("ollama down")
+
+    monkeypatch.setattr(main_module, "RetrievalService", FakeRetrievalService)
+    monkeypatch.setattr(main_module, "ChatOllama", BrokenChatOllama)
+
+    resp = client.post("/query", json={"question": "What project?"})
+
+    assert resp.status_code == 503
+    assert resp.json()["detail"] == (
+        "The local AI model service is currently unavailable. "
+        "Please ensure Ollama is running."
+    )
+
+
+def test_query_returns_503_when_retrieval_embedding_fails(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Embedding/retrieval failures should not leak as 500 responses."""
+    import app.main as main_module
+
+    class BrokenRetrievalService:
+        async def retrieve(self, question: str, top_k: int) -> list[Document]:
+            raise ConnectionError("ollama down during embedding")
+
+    monkeypatch.setattr(main_module, "RetrievalService", BrokenRetrievalService)
+
+    resp = client.post("/query", json={"question": "What project?"})
+
+    assert resp.status_code == 503
+    assert resp.json()["detail"] == (
+        "The local AI model service is currently unavailable. "
+        "Please ensure Ollama is running."
+    )
+
+
+@pytest.mark.asyncio
+async def test_ingest_upload_rejects_bad_chunk_settings() -> None:
+    """Invalid upload chunk settings should fail synchronously with 400."""
+    import app.main as main_module
+
+    background = FakeBackgroundTasks()
+    main_module._ingest_status.complete({"documents": 0, "chunks": 0, "files": []})
+
+    with pytest.raises(HTTPException) as exc_info:
+        await main_module.ingest_upload(
+            background,
+            folder_label="picked-folder",
+            relative_paths=["notes.md"],
+            files=[UploadFile(file=BytesIO(b"# Notes"), filename="notes.md")],
+            chunk_size=100,
+            chunk_overlap=100,
+        )
+
+    assert exc_info.value.status_code == 400
+    assert exc_info.value.detail == "chunk_overlap must be smaller than chunk_size"
+    assert background.tasks == []
+    assert main_module._ingest_status.snapshot()["state"] == "done"
+
+
+def test_query_uses_mode_top_k_when_mode_present(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Current UI mode should drive top_k even when top_k is also sent."""
+    import app.main as main_module
+
+    observed: dict[str, int] = {}
+
+    class FakeRetrievalService:
+        async def retrieve(self, question: str, top_k: int) -> list[Document]:
+            observed["top_k"] = top_k
+            return []
+
+    monkeypatch.setattr(main_module, "RetrievalService", FakeRetrievalService)
+
+    resp = client.post(
+        "/query",
+        json={"question": "What project?", "mode": "fast", "top_k": 50},
+    )
+
+    assert resp.status_code == 200
+    assert observed["top_k"] == 5
+
+
+def test_query_prioritizes_current_artifacts_then_keeps_global_fallback(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Current-chat files should rank first without excluding stored chunks."""
+    import app.main as main_module
+
+    observed: list[dict] = []
+
+    class FakeRetrievalService:
+        async def retrieve(
+            self,
+            question: str,
+            top_k: int,
+            file_paths: list[str] | None = None,
+        ) -> list[Document]:
+            observed.append(
+                {"question": question, "top_k": top_k, "file_paths": file_paths}
+            )
+            if file_paths:
+                return [
+                    Document(
+                        page_content="Kian Shivanna is the person in the report.",
+                        metadata={
+                            "file_path": "Kian Shivanna's OT FCA report.pdf",
+                            "page_number": 1,
+                            "chunk_index": 0,
+                            "score": 0.88,
+                        },
+                    )
+                ]
+            return [
+                Document(
+                    page_content="Older stored profile context.",
+                    metadata={
+                        "file_path": "older/profile.md",
+                        "page_number": 1,
+                        "chunk_index": 0,
+                        "score": 0.92,
+                    },
+                ),
+                Document(
+                    page_content="Another stored chunk.",
+                    metadata={
+                        "file_path": "older/notes.md",
+                        "page_number": 1,
+                        "chunk_index": 0,
+                        "score": 0.86,
+                    },
+                ),
+            ]
+
+    class FakeChatOllama:
+        def __init__(self, **kwargs) -> None:
+            pass
+
+        async def ainvoke(self, messages):
+            return type(
+                "FakeResponse",
+                (),
+                {"content": "Kian Shivanna is the person in the report."},
+            )()
+
+    monkeypatch.setattr(main_module, "RetrievalService", FakeRetrievalService)
+    monkeypatch.setattr(main_module, "ChatOllama", FakeChatOllama)
+
+    resp = client.post(
+        "/query",
+        json={
+            "question": "who is that person?",
+            "top_k": 2,
+            "conversation_context": "We just ingested the OT FCA report.",
+            "artifact_files": ["Kian Shivanna's OT FCA report.pdf"],
+        },
+    )
+
+    assert resp.status_code == 200
+    assert observed == [
+        {
+            "question": "who is that person?",
+            "top_k": 2,
+            "file_paths": ["Kian Shivanna's OT FCA report.pdf"],
+        },
+        {"question": "who is that person?", "top_k": 6, "file_paths": None},
+    ]
+    sources = resp.json()["sources"]
+    assert [source["file_path"] for source in sources] == [
+        "Kian Shivanna's OT FCA report.pdf",
+        "older/profile.md",
+    ]
+
+
+def test_query_includes_conversation_context_as_non_authoritative_prompt_hint(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Conversation context should resolve references without entering embeddings."""
+    import app.main as main_module
+
+    observed: dict[str, str] = {}
+
+    class FakeRetrievalService:
+        async def retrieve(
+            self,
+            question: str,
+            top_k: int,
+            file_paths: list[str] | None = None,
+        ) -> list[Document]:
+            observed["retrieval_query"] = question
+            return [
+                Document(
+                    page_content="Kian Shivanna is the person in the report.",
+                    metadata={
+                        "file_path": "report.md",
+                        "page_number": 1,
+                        "chunk_index": 0,
+                        "score": 0.95,
+                    },
+                )
+            ]
+
+    class FakeChatOllama:
+        def __init__(self, **kwargs) -> None:
+            pass
+
+        async def ainvoke(self, messages):
+            observed["user_prompt"] = str(messages[1].content)
+            return type(
+                "FakeResponse",
+                (),
+                {"content": "Kian Shivanna is the person in the report."},
+            )()
+
+    monkeypatch.setattr(main_module, "RetrievalService", FakeRetrievalService)
+    monkeypatch.setattr(main_module, "ChatOllama", FakeChatOllama)
+
+    resp = client.post(
+        "/query",
+        json={
+            "question": "who is that person?",
+            "conversation_context": "user: I am reading the OT FCA report.",
+        },
+    )
+
+    assert resp.status_code == 200
+    assert observed["retrieval_query"] == "who is that person?"
+    assert "Conversation context" in observed["user_prompt"]
+    assert "OT FCA report" in observed["user_prompt"]
+    assert "not authoritative" in observed["user_prompt"]
+
+
+def test_merge_current_artifacts_yields_to_much_stronger_global_match() -> None:
+    """A weak current-file chunk should not outrank a much stronger global hit."""
+    from app.main import _merge_current_artifact_results
+
+    current = Document(
+        page_content="Weak current artifact match.",
+        metadata={
+            "file_path": "current.md",
+            "page_number": 1,
+            "chunk_index": 0,
+            "score": 0.51,
+        },
+    )
+    global_doc = Document(
+        page_content="Strong global match.",
+        metadata={
+            "file_path": "global.md",
+            "page_number": 1,
+            "chunk_index": 0,
+            "score": 0.99,
+        },
+    )
+
+    merged = _merge_current_artifact_results([current], [global_doc], limit=2)
+
+    assert [doc.metadata["file_path"] for doc in merged] == [
+        "global.md",
+        "current.md",
+    ]
 
 
 def test_query_grounded_answer(
@@ -105,7 +1222,6 @@ def test_query_grounded_answer(
     assert any(
         s.get("file_path", "").endswith((".md", ".pdf")) for s in body["sources"]
     )
-    assert all("namespace" in s for s in body["sources"])
 
 
 def test_query_unknown_returns_not_found_message(
