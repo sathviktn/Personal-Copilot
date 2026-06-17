@@ -5,6 +5,8 @@ deterministic. Live model quality is covered by manual evals later; unit
 tests here protect the contract.
 """
 
+import asyncio
+
 from langchain_core.documents import Document
 
 
@@ -92,3 +94,34 @@ async def test_wiki_compiler_groups_raw_chunks_by_file() -> None:
     assert "First chunk\n\nSecond chunk" in fake_llm.prompts[0]
     assert generated_pages[0].metadata["raw_source"] == "about-me/bio.md"
     assert generated_pages[1].metadata["raw_source"] == "projects/copilot.md"
+
+
+async def test_wiki_compiler_generates_pages_concurrently() -> None:
+    """Independent file wiki prompts should start before earlier ones finish."""
+    from app.services.wiki_compiler import WikiCompiler
+
+    started: list[str] = []
+    release = asyncio.Event()
+
+    class BlockingWikiLLM:
+        async def ainvoke(self, prompt: str) -> str:
+            file_path = prompt.split("Document path: ", 1)[1].splitlines()[0]
+            started.append(file_path)
+            if len(started) == 2:
+                release.set()
+            await release.wait()
+            return "# Page"
+
+    compiler = WikiCompiler(llm=BlockingWikiLLM())
+    pages = await asyncio.wait_for(
+        compiler.generate_pages(
+            [
+                Document(page_content="A", metadata={"file_path": "a.md"}),
+                Document(page_content="B", metadata={"file_path": "b.md"}),
+            ]
+        ),
+        timeout=1,
+    )
+
+    assert started == ["a.md", "b.md"]
+    assert len(pages) == 3

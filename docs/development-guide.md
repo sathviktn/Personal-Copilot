@@ -36,8 +36,11 @@ cd backend && uv run pytest tests/test_parser.py -v
 # Lint
 cd backend && uv run ruff check .
 
-# Dev server (after main.py exists)
+# Backend API
 cd backend && uv run uvicorn app.main:app --reload
+
+# Frontend dev server (http://localhost:5175)
+cd frontend && npm install && npm run dev
 
 # Start Postgres + pgvector
 docker compose -f infra/docker/docker-compose.yml up postgres -d
@@ -52,3 +55,11 @@ ollama serve &
 ## Related
 - [Architecture](architecture.md)
 - [Connectors](connectors.md)
+
+## Local dev ports
+
+- Frontend: `http://localhost:5175`
+- Backend: `http://localhost:8000`
+
+Vite proxies `/health`, `/ingest`, `/google-drive`, `/wiki`, `/watcher`, and
+`/query` to the backend in local dev, so the browser can stay on one origin.

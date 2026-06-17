@@ -1,9 +1,8 @@
 """Phase 2 connector contract and request-schema tests.
 
-The connector layer grows from one concrete local-folder reader into a
-small source abstraction. These tests pin that boundary before
-implementation so new connectors can be added without changing the
-ingestion service's public shape.
+The connector layer now supports both local folders and Google Drive.
+These tests keep the discriminated request model and connector factory
+aligned so future source additions do not break the existing contract.
 """
 
 from pathlib import Path
@@ -40,15 +39,18 @@ def test_legacy_ingest_payload_is_preserved_for_phase_1_clients(
     assert req.source.folder_path == str(tmp_path)
 
 
-def test_google_drive_source_is_typed_but_disabled() -> None:
-    """Drive config parses, but connector construction is explicitly blocked."""
+def test_google_drive_source_builds_real_connector() -> None:
+    """Drive config should build the concrete connector implementation."""
     from app.connectors.base import connector_from_source
+    from app.connectors.google_drive import GoogleDriveConnector
     from app.models.schemas import GoogleDriveSourceConfig
 
     source = GoogleDriveSourceConfig(folder_id="root")
 
-    with pytest.raises(NotImplementedError, match="Google Drive"):
-        connector_from_source(source)
+    connector = connector_from_source(source)
+
+    assert isinstance(connector, GoogleDriveConnector)
+    assert connector.folder_id == "root"
 
 
 def test_unknown_source_type_is_rejected() -> None:

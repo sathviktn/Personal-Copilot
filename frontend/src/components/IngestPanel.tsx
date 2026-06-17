@@ -17,6 +17,7 @@ import {
   useState,
 } from "react";
 import {
+  FileUp,
   CheckCircle2,
   FolderOpen,
   Loader2,
@@ -45,6 +46,8 @@ interface IngestPanelProps {
 export interface IngestPanelHandle {
   /** Open the native browser folder picker for the active chat. */
   openPicker: () => void;
+  /** Open the native browser file picker for one or more files. */
+  openFilePicker: () => void;
 }
 
 /** File input with Chromium's folder-picking extension. */
@@ -64,6 +67,12 @@ function folderLabel(files: File[]): string {
   const relative = first.webkitRelativePath;
   if (!relative) return "Selected folder";
   return relative.split("/")[0] || "Selected folder";
+}
+
+/** Return the display name for a manual file selection. */
+function filesLabel(files: File[]): string {
+  if (files.length === 1) return files[0].name;
+  return "Selected files";
 }
 
 /** Split file artifacts into successful and failed groups. */
@@ -136,7 +145,8 @@ function FileResultList({
  */
 export const IngestPanel = forwardRef<IngestPanelHandle, IngestPanelProps>(
   function IngestPanel({ onIngestComplete, showButton = true, chunkSize, chunkOverlap }, ref) {
-  const inputRef = useRef<DirectoryInput | null>(null);
+  const folderInputRef = useRef<DirectoryInput | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const pollRef = useRef<number | null>(null);
   const pollStartRef = useRef<number>(0);
   const completeFiredRef = useRef(false);
@@ -169,10 +179,19 @@ export const IngestPanel = forwardRef<IngestPanelHandle, IngestPanelProps>(
 
   const openPicker = useCallback(() => {
     if (status.state === "running") return;
-    inputRef.current?.click();
+    folderInputRef.current?.click();
   }, [status.state]);
 
-  useImperativeHandle(ref, () => ({ openPicker }), [openPicker]);
+  const openFilePicker = useCallback(() => {
+    if (status.state === "running") return;
+    fileInputRef.current?.click();
+  }, [status.state]);
+
+  useImperativeHandle(
+    ref,
+    () => ({ openPicker, openFilePicker }),
+    [openPicker, openFilePicker],
+  );
 
   function startPolling() {
     stopPolling();
@@ -209,12 +228,7 @@ export const IngestPanel = forwardRef<IngestPanelHandle, IngestPanelProps>(
     pollRef.current = window.setTimeout(poll, POLL_INTERVAL_MS);
   }
 
-  async function handleFilesSelected(e: React.ChangeEvent<HTMLInputElement>) {
-    const files = Array.from(e.target.files ?? []);
-    e.target.value = "";
-    if (files.length === 0 || status.state === "running") return;
-
-    const label = folderLabel(files);
+  async function beginUpload(files: File[], label: string) {
     setSubmitError(null);
     setStatus({
       state: "running",
@@ -242,6 +256,23 @@ export const IngestPanel = forwardRef<IngestPanelHandle, IngestPanelProps>(
     }
   }
 
+  async function handleFolderSelected(e: React.ChangeEvent<HTMLInputElement>) {
+    const files = Array.from(e.target.files ?? []);
+    e.target.value = "";
+    if (files.length === 0 || status.state === "running") return;
+
+    const label = folderLabel(files);
+    await beginUpload(files, label);
+  }
+
+  async function handleFilesSelected(e: React.ChangeEvent<HTMLInputElement>) {
+    const files = Array.from(e.target.files ?? []);
+    e.target.value = "";
+    if (files.length === 0 || status.state === "running") return;
+
+    await beginUpload(files, filesLabel(files));
+  }
+
   const running = status.state === "running";
   const { ingested, failed } = grouped(status.files);
   const fillColour =
@@ -256,30 +287,54 @@ export const IngestPanel = forwardRef<IngestPanelHandle, IngestPanelProps>(
   return (
     <div className="space-y-3">
       <input
-        ref={inputRef}
+        ref={folderInputRef}
         type="file"
         multiple
         className="hidden"
+        aria-label="Choose folder to ingest"
         // React does not type Chromium's directory picker attributes.
         referrerPolicy="no-referrer"
-        onChange={handleFilesSelected}
+        onChange={handleFolderSelected}
         {...{ webkitdirectory: "", directory: "" }}
+      />
+      <input
+        ref={fileInputRef}
+        type="file"
+        multiple
+        className="hidden"
+        aria-label="Choose files to ingest"
+        onChange={handleFilesSelected}
       />
 
       {showButton && (
-        <button
-          type="button"
-          onClick={openPicker}
-          disabled={running}
-          className="flex w-full items-center justify-center gap-2 rounded-md bg-neutral-900 px-3 py-2 text-sm font-medium text-white hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-50"
-        >
-          {running ? (
-            <Loader2 size={16} className="animate-spin" />
-          ) : (
-            <FolderOpen size={16} />
-          )}
-          {running ? "Ingesting folder" : "Choose Folder"}
-        </button>
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            onClick={openPicker}
+            disabled={running}
+            className="flex w-full items-center justify-center gap-2 rounded-md bg-neutral-900 px-3 py-2 text-sm font-medium text-white hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {running ? (
+              <Loader2 size={16} className="animate-spin" />
+            ) : (
+              <FolderOpen size={16} />
+            )}
+            {running ? "Ingesting" : "Choose Folder"}
+          </button>
+          <button
+            type="button"
+            onClick={openFilePicker}
+            disabled={running}
+            className="flex w-full items-center justify-center gap-2 rounded-md border border-neutral-300 bg-white px-3 py-2 text-sm font-medium text-neutral-800 hover:border-neutral-500 hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {running ? (
+              <Loader2 size={16} className="animate-spin" />
+            ) : (
+              <FileUp size={16} />
+            )}
+            {running ? "Ingesting" : "Choose Files"}
+          </button>
+        </div>
       )}
 
       {submitError && <p className="text-xs text-red-700">{submitError}</p>}

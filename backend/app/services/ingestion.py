@@ -25,7 +25,7 @@ from langchain_ollama import OllamaEmbeddings
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from sqlalchemy import delete
 
-from app.connectors.base import connector_from_source
+from app.connectors.base import AsyncSourceConnector, connector_from_source
 from app.connectors.local_folder import LocalFolderConnector
 from app.core.config import settings
 from app.core.database import AsyncSessionLocal
@@ -141,6 +141,11 @@ async def _embed_chunks_batched(
 class IngestService:
     """End-to-end source ingestion: connector -> chunk -> embed -> pgvector."""
 
+    @staticmethod
+    def _relative_path(root_path: Path, file_path: Path) -> str:
+        """Return the source-relative path stored in chunk metadata."""
+        return file_path.relative_to(root_path).as_posix()
+
     async def _ingest_file(
         self,
         file_path: Path,
@@ -152,7 +157,7 @@ class IngestService:
         chunk_overlap: int | None = None,
     ) -> dict:
         """Load, chunk, embed, and store one local file."""
-        relative_path = file_path.relative_to(connector.root_path).as_posix()
+        relative_path = self._relative_path(connector.root_path, file_path)
         try:
             documents = await asyncio.to_thread(connector.load_file, file_path)
             chunks = chunk_documents(
@@ -218,6 +223,55 @@ class IngestService:
                     for chunk, vector in zip(chunks, vectors, strict=True)
                 )
 
+    async def delete_file_chunks(
+        self,
+        relative_path: str,
+        namespace: str = "raw",
+    ) -> None:
+        """Delete all chunks for one source-relative path inside one namespace."""
+        async with AsyncSessionLocal() as session:
+            async with session.begin():
+                await session.execute(
+                    delete(ChunkRecord).where(
+                        ChunkRecord.namespace == namespace,
+                        ChunkRecord.file_path == relative_path,
+                    )
+                )
+
+    async def ingest_local_path(
+        self,
+        folder_path: Path | str,
+        file_path: Path | str,
+        namespace: str = "raw",
+    ) -> dict:
+        """Re-index one supported file under an existing local folder."""
+        from app.core.database import init_db
+
+        root_path = Path(folder_path)
+        target_path = Path(file_path)
+        await init_db()
+        connector = LocalFolderConnector(root_path=root_path)
+        embeddings = get_embeddings()
+        return await self._ingest_file(
+            file_path=target_path,
+            connector=connector,
+            embeddings=embeddings,
+            source_type="local",
+            namespace=namespace,
+        )
+
+    async def delete_local_path(
+        self,
+        folder_path: Path | str,
+        file_path: Path | str,
+        namespace: str = "raw",
+    ) -> None:
+        """Delete one local file's chunks after the source file was removed."""
+        root_path = Path(folder_path)
+        target_path = Path(file_path)
+        relative_path = self._relative_path(root_path, target_path)
+        await self.delete_file_chunks(relative_path=relative_path, namespace=namespace)
+
     async def ingest_folder(
         self,
         folder_path: Path | str,
@@ -250,25 +304,15 @@ class IngestService:
             """Ingest one file while respecting the folder-level concurrency cap."""
             nonlocal completed_count
             async with semaphore:
-                try:
-                    result = await self._ingest_file(
-                        file_path=file_path,
-                        connector=connector,
-                        embeddings=embeddings,
-                        source_type=source_type,
-                        namespace=namespace,
-                        chunk_size=chunk_size,
-                        chunk_overlap=chunk_overlap,
-                    )
-                except TypeError:
-                    result = await self._ingest_file(
-                        file_path=file_path,
-                        connector=connector,
-                        embeddings=embeddings,
-                        source_type=source_type,
-                        chunk_size=chunk_size,
-                        chunk_overlap=chunk_overlap,
-                    )
+                result = await self._ingest_file(
+                    file_path=file_path,
+                    connector=connector,
+                    embeddings=embeddings,
+                    source_type=source_type,
+                    namespace=namespace,
+                    chunk_size=chunk_size,
+                    chunk_overlap=chunk_overlap,
+                )
             async with counter_lock:
                 completed_count += 1
                 done_idx = completed_count
@@ -306,7 +350,10 @@ class IngestService:
             )
 
         connector = connector_from_source(source)
-        documents = list(connector.list_documents())
+        if isinstance(connector, AsyncSourceConnector):
+            documents = await connector.alist_documents()
+        else:
+            documents = await asyncio.to_thread(list, connector.list_documents())
         chunks = chunk_documents(
             documents,
             source_type=effective_source_type,

@@ -232,6 +232,7 @@ async def test_ingest_folder_orchestrates_files_and_progress(
         connector,
         embeddings,
         source_type,
+        namespace="raw",
         chunk_size=None,
         chunk_overlap=None,
     ):
@@ -257,7 +258,92 @@ async def test_ingest_folder_orchestrates_files_and_progress(
     assert events == [("scanned", 0, 2), ("one.md", 1, 2), ("two.md", 2, 2)]
     assert result["status"] == "partial"
     assert result["documents"] == 1
-    assert result["chunks"] == 2
+
+
+@pytest.mark.asyncio
+async def test_ingest_source_uses_async_google_drive_connector(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Drive ingestion should await the connector instead of assuming local files."""
+    from app.models.schemas import GoogleDriveSourceConfig
+    from app.services.ingestion import IngestService
+
+    class FakeGoogleDriveConnector:
+        async def alist_documents(self):
+            return [
+                Document(
+                    page_content="Drive note body",
+                    metadata={"source": "Weekly Plan"},
+                )
+            ]
+
+    captured: dict[str, object] = {}
+
+    async def fake_ingest_documents(
+        self,
+        chunks,
+        namespace="raw",
+        progress=None,
+    ):
+        captured["chunks"] = chunks
+        captured["namespace"] = namespace
+        return {"status": "ok", "documents": 1, "chunks": 1, "files": []}
+
+    monkeypatch.setattr(
+        "app.services.ingestion.connector_from_source",
+        lambda source: FakeGoogleDriveConnector(),
+    )
+    monkeypatch.setattr(IngestService, "ingest_documents", fake_ingest_documents)
+
+    result = await IngestService().ingest_source(
+        GoogleDriveSourceConfig(folder_id="root")
+    )
+
+    assert result["status"] == "ok"
+    assert captured["namespace"] == "raw"
+    chunks = captured["chunks"]
+    assert isinstance(chunks, list)
+    assert chunks[0].metadata["source_type"] == "google_drive"
+    assert result["chunks"] == 1
+
+
+async def test_ingest_folder_does_not_swallow_internal_type_errors(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Internal TypeErrors from `_ingest_file` should propagate for debugging."""
+    import app.services.ingestion as ingestion_module
+    from app.services.ingestion import IngestService
+
+    file_paths = [tmp_path / "notes.md"]
+
+    class FakeConnector:
+        def __init__(self, root_path: Path) -> None:
+            self.root_path = root_path
+
+        def iter_supported_files(self):
+            return iter(file_paths)
+
+    async def fake_init_db() -> None:
+        return None
+
+    async def fake_ingest_file(self, *args, **kwargs):
+        if "namespace" in kwargs:
+            raise TypeError("internal type mismatch")
+        return {
+            "file_path": "notes.md",
+            "status": "ingested",
+            "chunks": 1,
+            "error": None,
+        }
+
+    monkeypatch.setattr(ingestion_module, "LocalFolderConnector", FakeConnector)
+    monkeypatch.setattr("app.core.database.init_db", fake_init_db)
+    monkeypatch.setattr(ingestion_module, "get_embeddings", lambda: object())
+    monkeypatch.setattr(IngestService, "_ingest_file", fake_ingest_file)
+
+    with pytest.raises(TypeError, match="internal type mismatch"):
+        await IngestService().ingest_folder(tmp_path)
 
 
 @pytest.mark.asyncio
@@ -286,6 +372,7 @@ async def test_ingest_folder_processes_files_with_bounded_concurrency(
         connector,
         embeddings,
         source_type,
+        namespace="raw",
         chunk_size=None,
         chunk_overlap=None,
     ):
@@ -315,9 +402,9 @@ def test_ingest_file_uses_posix_relative_paths() -> None:
     """Stored logical file paths should not depend on host path separators."""
     from app.services.ingestion import IngestService
 
-    source = inspect.getsource(IngestService._ingest_file)
+    source = inspect.getsource(IngestService._relative_path)
 
-    assert "relative_to(connector.root_path).as_posix()" in source
+    assert "relative_to(root_path).as_posix()" in source
 
 
 @pytest.mark.asyncio

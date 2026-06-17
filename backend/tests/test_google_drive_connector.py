@@ -1,0 +1,183 @@
+"""Tests for the token-backed Google Drive connector.
+
+These tests keep Phase 2's last connector slice deterministic: Drive
+listing, nested folder traversal, and content loading all run against a
+small fake HTTP client rather than a real Google account.
+"""
+
+import pytest
+from test_parser import _build_minimal_pdf
+
+
+class FakeGoogleDriveResponse:
+    """Minimal HTTP response double for Drive list/download calls."""
+
+    def __init__(
+        self,
+        *,
+        json_payload: dict | None = None,
+        content: bytes = b"",
+        text: str | None = None,
+    ) -> None:
+        self._json_payload = json_payload
+        self.content = content
+        self.text = (
+            text
+            if text is not None
+            else content.decode("utf-8", errors="ignore")
+        )
+
+    def raise_for_status(self) -> None:
+        """Match the subset of the httpx response API used in tests."""
+        return None
+
+    def json(self) -> dict:
+        """Return the deterministic JSON payload configured by the test."""
+        if self._json_payload is None:
+            raise AssertionError("json() called on a non-JSON fake response")
+        return self._json_payload
+
+
+class FakeGoogleDriveConnectorHttpClient:
+    """Route fake Drive API GET requests by URL and query parameters."""
+
+    def __init__(self) -> None:
+        self.get_requests: list[dict] = []
+
+    async def get(
+        self,
+        url: str,
+        *,
+        headers: dict[str, str],
+        params: dict[str, str] | None = None,
+    ) -> FakeGoogleDriveResponse:
+        """Record one GET and return the matching fake Drive response."""
+        self.get_requests.append(
+            {
+                "url": url,
+                "headers": headers,
+                "params": params,
+            }
+        )
+
+        if url.endswith("/drive/v3/files") and params is not None:
+            query = params["q"]
+            if "'root' in parents" in query:
+                return FakeGoogleDriveResponse(
+                    json_payload={
+                        "files": [
+                            {
+                                "id": "folder-1",
+                                "name": "Projects",
+                                "mimeType": "application/vnd.google-apps.folder",
+                            },
+                            {
+                                "id": "file-1",
+                                "name": "notes.md",
+                                "mimeType": "text/markdown",
+                            },
+                        ]
+                    }
+                )
+            if "'folder-1' in parents" in query:
+                return FakeGoogleDriveResponse(
+                    json_payload={
+                        "files": [
+                            {
+                                "id": "file-2",
+                                "name": "Weekly Plan",
+                                "mimeType": "application/vnd.google-apps.document",
+                            },
+                            {
+                                "id": "file-3",
+                                "name": "report.pdf",
+                                "mimeType": "application/pdf",
+                            },
+                        ]
+                    }
+                )
+            raise AssertionError(f"Unexpected Drive list query: {query}")
+
+        if url.endswith("/drive/v3/files/file-1") and params == {"alt": "media"}:
+            return FakeGoogleDriveResponse(content=b"# Notes\n\nDrive markdown body.\n")
+
+        if url.endswith("/drive/v3/files/file-2/export"):
+            assert params == {"mimeType": "text/plain"}
+            return FakeGoogleDriveResponse(content=b"Google Doc body")
+
+        if url.endswith("/drive/v3/files/file-3") and params == {"alt": "media"}:
+            return FakeGoogleDriveResponse(content=_build_minimal_pdf("Drive PDF body"))
+
+        raise AssertionError(f"Unexpected Drive GET request: {url} {params}")
+
+
+@pytest.mark.asyncio
+async def test_google_drive_connector_lists_supported_documents(tmp_path) -> None:
+    """The connector should recurse folders and load text, Docs, and PDFs."""
+    from app.connectors.google_drive import GoogleDriveConnector
+    from app.services.google_drive_auth import GoogleDriveAuthService
+
+    token_path = tmp_path / "google-drive-token.json"
+    token_path.write_text('{"access_token": "drive-access-token"}', encoding="utf-8")
+    connector = GoogleDriveConnector(
+        folder_id="root",
+        google_drive_auth=GoogleDriveAuthService(
+            google_drive_client_id="client-123",
+            google_drive_client_secret="secret-456",
+            google_drive_redirect_uri="http://localhost:8000/google-drive/auth/callback",
+            google_drive_token_path=token_path,
+        ),
+        http_client=FakeGoogleDriveConnectorHttpClient(),
+    )
+
+    documents = await connector.alist_documents()
+
+    assert [doc.metadata["source"] for doc in documents] == [
+        "notes.md",
+        "Projects/Weekly Plan",
+        "Projects/report.pdf",
+    ]
+    assert "Drive markdown body" in documents[0].page_content
+    assert documents[1].page_content == "Google Doc body"
+    assert "Drive PDF body" in documents[2].page_content
+
+
+@pytest.mark.asyncio
+async def test_google_drive_connector_skips_unsupported_files(tmp_path) -> None:
+    """Unsupported Drive MIME types should not abort ingestion."""
+    from app.connectors.google_drive import GoogleDriveConnector
+    from app.services.google_drive_auth import GoogleDriveAuthService
+
+    class UnsupportedOnlyHttpClient(FakeGoogleDriveConnectorHttpClient):
+        async def get(self, url: str, *, headers: dict[str, str], params=None):
+            self.get_requests.append(
+                {"url": url, "headers": headers, "params": params}
+            )
+            if url.endswith("/drive/v3/files"):
+                return FakeGoogleDriveResponse(
+                    json_payload={
+                        "files": [
+                            {
+                                "id": "sheet-1",
+                                "name": "Budget",
+                                "mimeType": "application/vnd.google-apps.spreadsheet",
+                            }
+                        ]
+                    }
+                )
+            raise AssertionError(f"Unexpected Drive GET request: {url} {params}")
+
+    token_path = tmp_path / "google-drive-token.json"
+    token_path.write_text('{"access_token": "drive-access-token"}', encoding="utf-8")
+    connector = GoogleDriveConnector(
+        folder_id="root",
+        google_drive_auth=GoogleDriveAuthService(
+            google_drive_client_id="client-123",
+            google_drive_client_secret="secret-456",
+            google_drive_redirect_uri="http://localhost:8000/google-drive/auth/callback",
+            google_drive_token_path=token_path,
+        ),
+        http_client=UnsupportedOnlyHttpClient(),
+    )
+
+    assert await connector.alist_documents() == []

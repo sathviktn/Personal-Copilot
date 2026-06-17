@@ -264,7 +264,7 @@ query
 | Phase | What gets built | Key skills demonstrated |
 |---|---|---|
 | 1 | TDD ingestion + RAG + FastAPI + React + Docker + CI | LangChain, pgvector, TDD, FastAPI, Docker |
-| 2 | LLM Wiki layer + folder watcher + Google Drive connector | Karpathy Wiki, connector architecture, automation |
+| 2 | LLM Wiki layer + folder watcher + local upload + Google Drive connector | Karpathy Wiki, connector architecture, automation |
 | 3 | Kubernetes deployment (local kind cluster) | K8s manifests, StatefulSet, CronJob, Ingress |
 | 4 | Terraform IaC + LLM observability + DeepEval golden set | Terraform, MLOps, eval pipelines |
 | 5 | Voice interface (Whisper STT + ElevenLabs TTS) | Multimodal, streaming, Jarvis UX |
@@ -353,4 +353,4 @@ cd frontend && npm run dev
 - [x] ARM64 backend/frontend Dockerfiles + Compose using host Ollama
 
 ### Next File To Build
-Phase 2.x starts with real Google Drive OAuth/token handling. Do not fake Drive ingestion; keep the disabled stub until auth, token persistence, and deterministic tests exist.
+Phase 2 is complete when local folder upload, Google Drive ingestion, wiki compile, and watcher flows all work with deterministic tests. Do not widen Phase 2 into Slack or broader third-party connectors.

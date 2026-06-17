@@ -6,6 +6,7 @@ chunks. Generation is dependency-injected so tests use a fake LLM while
 the app uses local Ollama.
 """
 
+import asyncio
 from typing import Protocol
 
 from langchain_core.documents import Document
@@ -68,27 +69,31 @@ class WikiCompiler:
             )
             by_file.setdefault(file_path, []).append(doc)
 
-        pages: list[Document] = []
-        for file_path, docs_for_file in by_file.items():
+        async def generate_page(
+            file_path: str, docs_for_file: list[Document]
+        ) -> Document:
             full_content = "\n\n".join(doc.page_content for doc in docs_for_file)
             prompt = WIKI_PROMPT.format(
                 file_path=file_path,
                 content=full_content,
             )
             markdown = await self.llm.ainvoke(prompt)
-            pages.append(
-                Document(
-                    page_content=markdown,
-                    metadata={
-                        "source": f"wiki/{file_path}",
-                        "file_path": f"wiki/{file_path}",
-                        "source_type": "wiki",
-                        "namespace": "wiki",
-                        "raw_source": file_path,
-                    },
-                )
+            return Document(
+                page_content=markdown,
+                metadata={
+                    "source": f"wiki/{file_path}",
+                    "file_path": f"wiki/{file_path}",
+                    "source_type": "wiki",
+                    "namespace": "wiki",
+                    "raw_source": file_path,
+                },
             )
 
+        pages = list(
+            await asyncio.gather(
+                *(generate_page(file_path, docs) for file_path, docs in by_file.items())
+            )
+        )
         pages.append(self._index_page(pages))
         return pages
 

@@ -24,9 +24,10 @@
  *
  * `import.meta.env.VITE_API_URL` is injected at build time by Vite (any
  * env var prefixed with `VITE_` is exposed to client code). The default
- * matches `uvicorn`'s default bind in the README quickstart.
+ * defaults to same-origin for local Vite proxying, while Docker and
+ * deployed setups can still override it with `VITE_API_URL`.
  */
-const BASE_URL = (import.meta.env.VITE_API_URL ?? "http://localhost:8000").replace(
+const BASE_URL = (import.meta.env.VITE_API_URL ?? "").replace(
   /\/+$/,
   "",
 );
@@ -50,7 +51,7 @@ export interface LocalSourceConfig {
   folder_path: string;
 }
 
-/** Typed Google Drive source config. Declared, but disabled in UI. */
+/** Typed Google Drive source config. */
 export interface GoogleDriveSourceConfig {
   type: "google_drive";
   folder_id: string;
@@ -59,6 +60,17 @@ export interface GoogleDriveSourceConfig {
 /** Request body of `POST /ingest`. */
 export interface IngestRequest {
   source: LocalSourceConfig | GoogleDriveSourceConfig;
+}
+
+/** Response body of `GET /google-drive/auth/url`. */
+export interface GoogleDriveAuthUrlResponse {
+  authorization_url: string;
+}
+
+/** Response body of `GET /google-drive/status`. */
+export interface GoogleDriveStatus {
+  connected: boolean;
+  token_path: string;
 }
 
 /** Response body of `POST /ingest`. Background tasks return immediately. */
@@ -306,6 +318,14 @@ export const api = {
   /** Upload files from a browser folder picker and ingest them. */
   ingestUpload: (files: File[], folderLabel: string, chunkSize?: number, chunkOverlap?: number) =>
     ingestUpload(files, folderLabel, chunkSize, chunkOverlap),
+
+  /** Fetch the OAuth browser URL used to connect a local Drive token. */
+  googleDriveAuthUrl: () =>
+    request<GoogleDriveAuthUrlResponse>("/google-drive/auth/url"),
+
+  /** Poll whether a local Google Drive token has already been saved. */
+  googleDriveStatus: () =>
+    request<GoogleDriveStatus>("/google-drive/status"),
 
   /** Ask a grounded question over the indexed corpus. */
   query: (req: QueryRequest) =>

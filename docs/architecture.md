@@ -1,6 +1,6 @@
 # Architecture
 
-Personal Copilot is a local-first retrieval-augmented generation system. Phase 2 keeps the architecture local and private while adding an LLM Wiki layer, opt-in folder watcher, connector abstraction, and single-command Docker startup.
+Personal Copilot is a local-first retrieval-augmented generation system. Phase 2 keeps the architecture local and private while adding an LLM Wiki layer, auto local-folder watching, connector abstraction, and single-command Docker startup.
 
 ## Phase 2 Core Flow
 
@@ -23,7 +23,7 @@ workspace/
 
 - **Privacy first:** documents, embeddings, vector search, and generation all run locally by default.
 - **Typed storage:** pgvector rows use explicit metadata columns instead of an opaque JSON blob so ingestion, retrieval, and future source summaries remain easy to query.
-- **Small Phase 2 surface:** local folders are the only ingestion source, with no app auth, no multi-user mode, and no hosted live demo. Google Drive OAuth/token handling exists as Phase 2.x groundwork, but Drive ingestion stays disabled until token-backed listing/loading lands.
+- **Small Phase 2 surface:** ingestion stays intentionally narrow: browser-uploaded local folders and token-backed Google Drive folders only. There is still no app auth, no multi-user mode, and no hosted live demo.
 - **Grounding over fluency:** the assistant refuses unsupported questions instead of filling gaps with model knowledge.
 - **Namespace separation:** raw and wiki chunks share one table but are separated by `namespace`, which keeps retrieval reusable and migration to a future vector store simple.
 

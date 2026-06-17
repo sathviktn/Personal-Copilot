@@ -35,7 +35,18 @@ Queues a raw document re-index. Returns immediately; the actual work runs as a F
 {"status": "started"}
 ```
 
-Phase 1 payloads such as `{"folder_path": "/abs/path", "source_type": "local"}` remain supported for compatibility. Google Drive is typed in the schema but ingestion remains disabled until token-backed Drive listing/loading lands.
+Phase 1 payloads such as `{"folder_path": "/abs/path", "source_type": "local"}` remain supported for compatibility.
+
+Google Drive ingestion uses the same endpoint with a typed source payload:
+
+```json
+{
+  "source": {
+    "type": "google_drive",
+    "folder_id": "root"
+  }
+}
+```
 
 ```bash
 curl -X POST http://localhost:8000/ingest \
@@ -43,9 +54,9 @@ curl -X POST http://localhost:8000/ingest \
   -d '{"source": {"type": "local", "folder_path": "./workspace"}}'
 ```
 
-## Google Drive OAuth Endpoints
+## Google Drive Endpoints
 
-Phase 2.x includes Google Drive OAuth/token handling before enabling Drive ingestion. Configure these env vars first:
+Configure these env vars first:
 
 ```env
 GOOGLE_CLIENT_ID=
@@ -72,9 +83,18 @@ GOOGLE_DRIVE_TOKEN_PATH=.local/google-drive-token.json
 }
 ```
 
+`GET /google-drive/status` lets the frontend check whether a local Drive token has already been saved.
+
+```json
+{
+  "connected": true,
+  "token_path": ".local/google-drive-token.json"
+}
+```
+
 ## `POST /wiki/compile`
 
-Queues a manual LLM Wiki compile over currently indexed raw chunks. The compiler stores generated pages as `namespace="wiki"` chunks in pgvector.
+Queues an immediate LLM Wiki compile over currently indexed raw chunks. The compiler stores generated pages as `namespace="wiki"` chunks in pgvector.
 
 ```json
 {"status": "started", "pages": 0, "chunks": 0}
@@ -96,7 +116,7 @@ Returns the wiki compiler lifecycle state.
 
 ## Watcher Endpoints
 
-The folder watcher is opt-in and watches the configured `DOCS_FOLDER`.
+The folder watcher can still be controlled manually, but successful local-folder ingests now auto-start it for that folder. The watcher only reprocesses changed or deleted supported files, then schedules a debounced wiki rebuild.
 
 ```http
 POST /watcher/start
