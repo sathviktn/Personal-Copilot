@@ -16,6 +16,7 @@ Two design choices matter here:
 """
 
 import asyncio
+import logging
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -24,6 +25,8 @@ from langchain_community.document_loaders import PyPDFLoader
 from langchain_core.documents import Document
 
 from app.services.google_drive_auth import GoogleDriveAuthService
+
+logger = logging.getLogger(__name__)
 
 GOOGLE_DRIVE_FILES_URL = "https://www.googleapis.com/drive/v3/files"
 GOOGLE_DRIVE_EXPORT_URL = "https://www.googleapis.com/drive/v3/files/{file_id}/export"
@@ -73,9 +76,13 @@ class GoogleDriveConnector:
         headers = {"Authorization": f"Bearer {access_token}"}
         documents: list[Document] = []
         queue: list[tuple[str, Path]] = [(self.folder_id, Path())]
+        visited_folders: set[str] = set()
 
         while queue:
             current_folder_id, relative_folder = queue.pop(0)
+            if current_folder_id in visited_folders:
+                continue
+            visited_folders.add(current_folder_id)
             for item in await self._list_folder_items(
                 http_client=http_client,
                 headers=headers,
@@ -89,15 +96,23 @@ class GoogleDriveConnector:
                     continue
                 if mime_type not in SUPPORTED_GOOGLE_DRIVE_MIME_TYPES:
                     continue
-                documents.extend(
-                    await self._load_file(
-                        http_client=http_client,
-                        headers=headers,
-                        file_id=str(item["id"]),
-                        file_path=item_path.as_posix(),
-                        mime_type=mime_type,
+                try:
+                    documents.extend(
+                        await self._load_file(
+                            http_client=http_client,
+                            headers=headers,
+                            file_id=str(item["id"]),
+                            file_path=item_path.as_posix(),
+                            mime_type=mime_type,
+                        )
                     )
-                )
+                except Exception as exc:
+                    logger.warning(
+                        "skipping Google Drive file %s (%s): %s",
+                        item_path.as_posix(),
+                        item.get("id", "unknown"),
+                        exc,
+                    )
 
         return documents
 

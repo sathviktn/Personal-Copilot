@@ -173,6 +173,7 @@ class IngestService:
             await self._replace_file_chunks(
                 relative_path=relative_path,
                 namespace=namespace,
+                source_type=source_type,
                 chunks=chunks,
                 vectors=vectors,
             )
@@ -196,6 +197,7 @@ class IngestService:
         self,
         relative_path: str,
         namespace: str,
+        source_type: str,
         chunks: list[Document],
         vectors: list[list[float]],
     ) -> None:
@@ -206,6 +208,7 @@ class IngestService:
                     delete(ChunkRecord).where(
                         ChunkRecord.namespace == namespace,
                         ChunkRecord.file_path == relative_path,
+                        ChunkRecord.source_type == source_type,
                     )
                 )
                 session.add_all(
@@ -226,6 +229,7 @@ class IngestService:
     async def delete_file_chunks(
         self,
         relative_path: str,
+        source_type: str,
         namespace: str = "raw",
     ) -> None:
         """Delete all chunks for one source-relative path inside one namespace."""
@@ -235,6 +239,7 @@ class IngestService:
                     delete(ChunkRecord).where(
                         ChunkRecord.namespace == namespace,
                         ChunkRecord.file_path == relative_path,
+                        ChunkRecord.source_type == source_type,
                     )
                 )
 
@@ -270,7 +275,11 @@ class IngestService:
         root_path = Path(folder_path)
         target_path = Path(file_path)
         relative_path = self._relative_path(root_path, target_path)
-        await self.delete_file_chunks(relative_path=relative_path, namespace=namespace)
+        await self.delete_file_chunks(
+            relative_path=relative_path,
+            source_type="local",
+            namespace=namespace,
+        )
 
     async def ingest_folder(
         self,
@@ -393,6 +402,7 @@ class IngestService:
                 await self._replace_file_chunks(
                     relative_path=file_path,
                     namespace=namespace,
+                    source_type=file_chunks[0].metadata["source_type"],
                     chunks=file_chunks,
                     vectors=vectors,
                 )

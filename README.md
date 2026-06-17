@@ -102,7 +102,7 @@ Then in the UI:
 1. The health dot top-right of the sidebar should be green (Ollama ✓ DB ✓).
 2. Drop notes / PDFs into `./workspace/` (gitignored).
 3. In **Ingest folder**, enter the absolute path to that folder and click **Ingest**.
-4. Local-folder ingests auto-start the watcher and schedule wiki refreshes after changes settle.
+4. Local-folder ingests auto-start the watcher and schedule wiki refreshes after changes settle. The watcher only monitors external document folders or this repo's gitignored `workspace/` folder, never the application source tree.
 5. Use **Compile wiki** to force an immediate rebuild, or **Start watcher** as a manual override for `DOCS_FOLDER`.
 6. Ask a question. Citations appear under each answer.
 

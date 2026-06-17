@@ -81,6 +81,7 @@ def test_google_drive_auth_url_requires_config(
     """The auth URL endpoint reports missing Google OAuth env vars clearly."""
     import app.main as main_module
 
+    monkeypatch.setattr(main_module.settings, "google_drive_enabled", True)
     monkeypatch.setattr(main_module.settings, "google_drive_client_id", "")
     monkeypatch.setattr(main_module.settings, "google_drive_client_secret", "")
 
@@ -90,12 +91,30 @@ def test_google_drive_auth_url_requires_config(
     assert "GOOGLE_CLIENT_ID" in resp.json()["detail"]
 
 
+def test_google_drive_routes_are_disabled_by_default(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Drive auth/status routes should stay gated off until the OAuth app exists."""
+    import app.main as main_module
+
+    monkeypatch.setattr(main_module.settings, "google_drive_enabled", False)
+
+    auth_resp = client.get("/google-drive/auth/url")
+    status_resp = client.get("/google-drive/status")
+
+    assert auth_resp.status_code == 404
+    assert auth_resp.json()["detail"] == "Google Drive integration is disabled"
+    assert status_resp.status_code == 404
+    assert status_resp.json()["detail"] == "Google Drive integration is disabled"
+
+
 def test_google_drive_auth_url_endpoint_returns_url(
     client: TestClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """The auth URL endpoint exposes the browser URL without leaking secrets."""
     import app.main as main_module
 
+    monkeypatch.setattr(main_module.settings, "google_drive_enabled", True)
     monkeypatch.setattr(main_module.settings, "google_drive_client_id", "client-123")
     monkeypatch.setattr(
         main_module.settings, "google_drive_client_secret", "secret-456"
@@ -129,6 +148,7 @@ def test_google_drive_auth_callback_saves_token(
     import app.main as main_module
 
     token_path = tmp_path / "google-drive-token.json"
+    monkeypatch.setattr(main_module.settings, "google_drive_enabled", True)
     monkeypatch.setattr(main_module.settings, "google_drive_client_id", "client-123")
     monkeypatch.setattr(
         main_module.settings, "google_drive_client_secret", "secret-456"
@@ -173,6 +193,7 @@ def test_google_drive_auth_url_sets_state_cookie(
     """The auth URL endpoint generates and stores an OAuth state nonce."""
     import app.main as main_module
 
+    monkeypatch.setattr(main_module.settings, "google_drive_enabled", True)
     monkeypatch.setattr(main_module.settings, "google_drive_client_id", "client-123")
     monkeypatch.setattr(
         main_module.settings, "google_drive_client_secret", "secret-456"
@@ -198,6 +219,7 @@ def test_google_drive_auth_callback_rejects_invalid_state(
     import app.main as main_module
 
     token_path = tmp_path / "google-drive-token.json"
+    monkeypatch.setattr(main_module.settings, "google_drive_enabled", True)
     monkeypatch.setattr(main_module.settings, "google_drive_client_id", "client-123")
     monkeypatch.setattr(
         main_module.settings, "google_drive_client_secret", "secret-456"
@@ -235,6 +257,7 @@ def test_google_drive_status_reports_saved_token(
     import app.main as main_module
 
     token_path = tmp_path / "google-drive-token.json"
+    monkeypatch.setattr(main_module.settings, "google_drive_enabled", True)
     token_path.write_text('{"access_token": "drive-access-token"}', encoding="utf-8")
     monkeypatch.setattr(
         main_module.settings,
@@ -384,6 +407,49 @@ async def test_watcher_loop_marks_status_error_on_poll_failure(
     status = watcher.status()
     assert status.state == "error"
     assert status.error == "database unavailable"
+
+
+@pytest.mark.asyncio
+async def test_watcher_start_rejects_project_source_folder(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Manual watcher start must not monitor the application source tree."""
+    import app.main as main_module
+
+    monkeypatch.setattr(
+        main_module.settings,
+        "docs_folder",
+        str(main_module.PROJECT_ROOT),
+    )
+    monkeypatch.setattr(main_module, "_watcher", None)
+    monkeypatch.setattr(main_module, "_watcher_task", None)
+    monkeypatch.setattr(main_module, "_watcher_folder_path", None)
+
+    with pytest.raises(HTTPException) as exc_info:
+        await main_module.watcher_start()
+
+    assert exc_info.value.status_code == 400
+    assert "workspace/" in exc_info.value.detail
+
+
+def test_ensure_watcher_skips_project_source_folder(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Auto-start should ignore repo paths instead of watching README/docs."""
+    import app.main as main_module
+
+    class ForbiddenWatcherService:
+        def __init__(self, *args, **kwargs) -> None:
+            raise AssertionError("source folders should not be watched")
+
+    monkeypatch.setattr(main_module, "WatcherService", ForbiddenWatcherService)
+    monkeypatch.setattr(main_module, "_watcher", None)
+    monkeypatch.setattr(main_module, "_watcher_task", None)
+    monkeypatch.setattr(main_module, "_watcher_folder_path", None)
+
+    main_module._ensure_watcher_for_folder(main_module.PROJECT_ROOT / "backend")
+
+    assert main_module._watcher is None
 
 
 def test_ingest_upload_accepts_folder_files(
@@ -820,6 +886,60 @@ async def test_ingest_initializes_status_before_background_task() -> None:
     assert main_module._ingest_status.snapshot()["state"] == "running"
     assert main_module._ingest_status.snapshot()["folder_label"] == "/tmp/new-vault"
     assert len(background.tasks) == 1
+
+
+@pytest.mark.asyncio
+async def test_ingest_initializes_status_for_google_drive_background_task(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Drive ingests should expose a readable label on the polling endpoint."""
+    import app.main as main_module
+    from app.models.schemas import IngestRequest
+
+    monkeypatch.setattr(main_module.settings, "google_drive_enabled", True)
+    main_module._ingest_status.complete(
+        {"documents": 1, "chunks": 2, "files": [{"file_path": "old.md"}]}
+    )
+    background = FakeBackgroundTasks()
+
+    resp = await main_module.ingest(
+        IngestRequest.model_validate(
+            {"source": {"type": "google_drive", "folder_id": "root"}}
+        ),
+        background,
+    )
+
+    assert resp == {"status": "started"}
+    assert main_module._ingest_status.snapshot()["state"] == "running"
+    assert (
+        main_module._ingest_status.snapshot()["folder_label"]
+        == "Google Drive: root"
+    )
+    assert len(background.tasks) == 1
+
+
+@pytest.mark.asyncio
+async def test_ingest_rejects_google_drive_when_disabled(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Drive ingest requests should be blocked behind the backend feature flag."""
+    import app.main as main_module
+    from app.models.schemas import IngestRequest
+
+    monkeypatch.setattr(main_module.settings, "google_drive_enabled", False)
+    background = FakeBackgroundTasks()
+
+    with pytest.raises(HTTPException) as exc_info:
+        await main_module.ingest(
+            IngestRequest.model_validate(
+                {"source": {"type": "google_drive", "folder_id": "root"}}
+            ),
+            background,
+        )
+
+    assert exc_info.value.status_code == 404
+    assert exc_info.value.detail == "Google Drive integration is disabled"
+    assert background.tasks == []
 
 
 @pytest.mark.asyncio

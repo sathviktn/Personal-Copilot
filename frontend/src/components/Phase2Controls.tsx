@@ -8,20 +8,17 @@ import {
   BookOpenText,
   Eye,
   EyeOff,
-  FolderSync,
   Link2,
   Loader2,
   RefreshCw,
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api, ApiError } from "../api/client";
-import type {
-  GoogleDriveStatus,
-  WatcherStatus,
-  WikiStatus,
-} from "../api/client";
+import type { WatcherStatus, WikiStatus } from "../api/client";
+import type { ThemeMode } from "./SettingsPage";
 
 const POLL_INTERVAL_MS = 3000;
+const GOOGLE_DRIVE_ENABLED = import.meta.env.VITE_ENABLE_GOOGLE_DRIVE === "true";
 
 /** Render a short error/status string without growing the sidebar. */
 function compactStatus(error: string | null, fallback: string): string {
@@ -30,24 +27,21 @@ function compactStatus(error: string | null, fallback: string): string {
 }
 
 /** Sidebar widget for watcher and wiki compiler lifecycle controls. */
-export function Phase2Controls() {
+export function Phase2Controls({ theme = "light" }: { theme?: ThemeMode }) {
+  const dark = theme === "dark";
   const [wiki, setWiki] = useState<WikiStatus | null>(null);
   const [watcher, setWatcher] = useState<WatcherStatus | null>(null);
-  const [googleDrive, setGoogleDrive] = useState<GoogleDriveStatus | null>(null);
-  const [googleDriveFolderId, setGoogleDriveFolderId] = useState("root");
   const [busy, setBusy] = useState<"wiki" | "watcher" | "google_drive" | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   async function refresh() {
     try {
-      const [wikiStatus, watcherStatus, googleDriveStatus] = await Promise.all([
+      const [wikiStatus, watcherStatus] = await Promise.all([
         api.wikiStatus(),
         api.watcherStatus(),
-        api.googleDriveStatus(),
       ]);
       setWiki(wikiStatus);
       setWatcher(watcherStatus);
-      setGoogleDrive(googleDriveStatus);
       setError(null);
     } catch {
       setError("Phase 2 status unavailable");
@@ -58,15 +52,13 @@ export function Phase2Controls() {
     let cancelled = false;
     async function safeRefresh() {
       try {
-        const [wikiStatus, watcherStatus, googleDriveStatus] = await Promise.all([
+        const [wikiStatus, watcherStatus] = await Promise.all([
           api.wikiStatus(),
           api.watcherStatus(),
-          api.googleDriveStatus(),
         ]);
         if (!cancelled) {
           setWiki(wikiStatus);
           setWatcher(watcherStatus);
-          setGoogleDrive(googleDriveStatus);
           setError(null);
         }
       } catch {
@@ -121,45 +113,20 @@ export function Phase2Controls() {
     }
   }
 
-  async function ingestGoogleDriveFolder() {
-    setBusy("google_drive");
-    setError(null);
-    try {
-      await api.ingest({
-        source: {
-          type: "google_drive",
-          folder_id: googleDriveFolderId.trim() || "root",
-        },
-      });
-      await refresh();
-    } catch (err) {
-      setError(
-        err instanceof ApiError
-          ? err.message
-          : err instanceof Error
-            ? err.message
-            : "Google Drive action failed",
-      );
-    } finally {
-      setBusy(null);
-    }
-  }
-
   const watcherRunning = watcher?.state === "running";
   const wikiRunning = wiki?.state === "running" || busy === "wiki";
-  const googleDriveBusy = busy === "google_drive";
 
   return (
-    <section className="space-y-3 rounded-lg border border-neutral-200 bg-white p-4 shadow-sm">
+    <section className={dark ? "space-y-3 rounded-lg border border-neutral-800 bg-neutral-900 p-4 shadow-sm" : "space-y-3 rounded-lg border border-neutral-200 bg-white p-4 shadow-sm"}>
       <div className="flex items-center justify-between">
-        <h2 className="text-xs font-semibold uppercase text-neutral-500">
+        <h2 className={dark ? "text-xs font-semibold uppercase text-neutral-400" : "text-xs font-semibold uppercase text-neutral-500"}>
           Phase 2
         </h2>
         <button
           type="button"
           onClick={refresh}
           title="Refresh Phase 2 status"
-          className="rounded-md p-1 text-neutral-500 hover:bg-neutral-100"
+          className={dark ? "rounded-md p-1 text-neutral-400 hover:bg-neutral-800" : "rounded-md p-1 text-neutral-500 hover:bg-neutral-100"}
         >
           <RefreshCw size={14} />
         </button>
@@ -184,7 +151,11 @@ export function Phase2Controls() {
           type="button"
           onClick={() => run(watcherRunning ? "watch-stop" : "watch-start")}
           disabled={busy === "watcher"}
-          className="flex w-full items-center justify-center gap-2 rounded-md border border-neutral-300 px-3 py-2 text-xs text-neutral-800 hover:border-neutral-500 disabled:cursor-not-allowed disabled:opacity-50"
+          className={
+            dark
+              ? "flex w-full items-center justify-center gap-2 rounded-md border border-neutral-700 px-3 py-2 text-xs text-neutral-100 hover:border-neutral-500 hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-50"
+              : "flex w-full items-center justify-center gap-2 rounded-md border border-neutral-300 px-3 py-2 text-xs text-neutral-800 hover:border-neutral-500 disabled:cursor-not-allowed disabled:opacity-50"
+          }
         >
           {busy === "watcher" ? (
             <Loader2 size={14} className="animate-spin" />
@@ -196,64 +167,45 @@ export function Phase2Controls() {
           {watcherRunning ? "Stop watcher" : "Start watcher"}
         </button>
 
-        <div className="space-y-2 rounded-md border border-neutral-200 p-2">
-          <div className="flex items-center justify-between">
-            <p className="text-[11px] font-medium text-neutral-700">
-              Google Drive
-            </p>
-            <span className="text-[11px] text-neutral-500">
-              {googleDrive?.connected ? "connected" : "not connected"}
-            </span>
-          </div>
-          <input
-            type="text"
-            value={googleDriveFolderId}
-            onChange={(event) => setGoogleDriveFolderId(event.target.value)}
-            placeholder="root"
-            className="w-full rounded-md border border-neutral-300 px-2 py-1.5 text-xs text-neutral-800 outline-none focus:border-neutral-500"
-          />
-          <div className="grid grid-cols-2 gap-2">
+        {GOOGLE_DRIVE_ENABLED && (
+          <div className={dark ? "space-y-2 rounded-md border border-neutral-800 p-2" : "space-y-2 rounded-md border border-neutral-200 p-2"}>
+            <div className="flex items-center justify-between">
+              <p className={dark ? "text-[11px] font-medium text-neutral-200" : "text-[11px] font-medium text-neutral-700"}>
+                Google Drive
+              </p>
+            </div>
             <button
               type="button"
               onClick={connectGoogleDrive}
-              disabled={googleDriveBusy}
-              className="flex items-center justify-center gap-2 rounded-md border border-neutral-300 px-2 py-2 text-xs text-neutral-800 hover:border-neutral-500 disabled:cursor-not-allowed disabled:opacity-50"
+              disabled={busy === "google_drive"}
+              className={
+                dark
+                  ? "flex w-full items-center justify-center gap-2 rounded-md border border-neutral-700 px-2 py-2 text-xs text-neutral-100 hover:border-neutral-500 hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-50"
+                  : "flex w-full items-center justify-center gap-2 rounded-md border border-neutral-300 px-2 py-2 text-xs text-neutral-800 hover:border-neutral-500 disabled:cursor-not-allowed disabled:opacity-50"
+              }
             >
-              {googleDriveBusy ? (
+              {busy === "google_drive" ? (
                 <Loader2 size={14} className="animate-spin" />
               ) : (
                 <Link2 size={14} />
               )}
-              Connect
-            </button>
-            <button
-              type="button"
-              onClick={ingestGoogleDriveFolder}
-              disabled={googleDriveBusy}
-              className="flex items-center justify-center gap-2 rounded-md bg-neutral-900 px-2 py-2 text-xs text-white hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              {googleDriveBusy ? (
-                <Loader2 size={14} className="animate-spin" />
-              ) : (
-                <FolderSync size={14} />
-              )}
-              Ingest Drive
+              Connect Google Drive
             </button>
           </div>
-        </div>
+        )}
       </div>
 
-      <div className="space-y-1 text-[11px] text-neutral-500">
+      <div className={dark ? "space-y-1 text-[11px] text-neutral-400" : "space-y-1 text-[11px] text-neutral-500"}>
         <p>
           Wiki:{" "}
-          <span className="font-medium text-neutral-700">
+          <span className={dark ? "font-medium text-neutral-100" : "font-medium text-neutral-700"}>
             {wiki?.state ?? "checking"}
           </span>
           {wiki?.state === "done" && ` · ${wiki.pages} pages`}
         </p>
         <p>
           Watcher:{" "}
-          <span className="font-medium text-neutral-700">
+          <span className={dark ? "font-medium text-neutral-100" : "font-medium text-neutral-700"}>
             {watcher?.state ?? "checking"}
           </span>
         </p>

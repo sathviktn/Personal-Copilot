@@ -1,11 +1,13 @@
 import "@testing-library/jest-dom/vitest";
 
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { createRef } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { api } from "../api/client";
 import type { IngestStatus } from "../api/client";
 import { IngestPanel } from "./IngestPanel";
+import type { IngestPanelHandle } from "./IngestPanel";
 
 const doneStatus: IngestStatus = {
   state: "done",
@@ -49,6 +51,36 @@ describe("IngestPanel", () => {
         undefined,
         undefined,
       ),
+    );
+  });
+
+  it("starts google drive ingestion through the same polling flow", async () => {
+    vi.spyOn(api, "ingest").mockResolvedValue({ status: "started" });
+    vi.spyOn(api, "ingestStatus").mockResolvedValue({
+      ...doneStatus,
+      folder_label: "Google Drive: root",
+      files: [
+        {
+          file_path: "notes.md",
+          status: "ingested",
+          chunks: 2,
+          error: null,
+        },
+      ],
+    });
+    const ref = createRef<IngestPanelHandle>();
+
+    render(<IngestPanel ref={ref} />);
+
+    await ref.current?.ingestGoogleDrive("root");
+
+    await waitFor(() =>
+      expect(api.ingest).toHaveBeenCalledWith({
+        source: {
+          type: "google_drive",
+          folder_id: "root",
+        },
+      }),
     );
   });
 });
