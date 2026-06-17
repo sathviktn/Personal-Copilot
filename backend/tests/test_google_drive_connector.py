@@ -181,3 +181,102 @@ async def test_google_drive_connector_skips_unsupported_files(tmp_path) -> None:
     )
 
     assert await connector.alist_documents() == []
+
+
+@pytest.mark.asyncio
+async def test_google_drive_connector_skips_single_file_failures(tmp_path) -> None:
+    """One broken Drive file should not abort the rest of the folder ingest."""
+    from app.connectors.google_drive import GoogleDriveConnector
+    from app.services.google_drive_auth import GoogleDriveAuthService
+
+    class PartiallyBrokenHttpClient(FakeGoogleDriveConnectorHttpClient):
+        async def get(self, url: str, *, headers: dict[str, str], params=None):
+            if url.endswith("/drive/v3/files/file-2/export"):
+                raise UnicodeDecodeError("utf-8", b"\xff", 0, 1, "bad export")
+            return await super().get(url, headers=headers, params=params)
+
+    token_path = tmp_path / "google-drive-token.json"
+    token_path.write_text('{"access_token": "drive-access-token"}', encoding="utf-8")
+    connector = GoogleDriveConnector(
+        folder_id="root",
+        google_drive_auth=GoogleDriveAuthService(
+            google_drive_client_id="client-123",
+            google_drive_client_secret="secret-456",
+            google_drive_redirect_uri="http://localhost:8000/google-drive/auth/callback",
+            google_drive_token_path=token_path,
+        ),
+        http_client=PartiallyBrokenHttpClient(),
+    )
+
+    documents = await connector.alist_documents()
+
+    assert [doc.metadata["source"] for doc in documents] == [
+        "notes.md",
+        "Projects/report.pdf",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_google_drive_connector_does_not_revisit_seen_folders(tmp_path) -> None:
+    """Folder ids should only be traversed once even if Drive repeats them."""
+    from app.connectors.google_drive import GoogleDriveConnector
+    from app.services.google_drive_auth import GoogleDriveAuthService
+
+    class RepeatedFolderHttpClient(FakeGoogleDriveConnectorHttpClient):
+        def __init__(self) -> None:
+            super().__init__()
+            self.folder_1_list_calls = 0
+
+        async def get(self, url: str, *, headers: dict[str, str], params=None):
+            if url.endswith("/drive/v3/files") and params is not None:
+                query = params["q"]
+                if "'root' in parents" in query:
+                    return FakeGoogleDriveResponse(
+                        json_payload={
+                            "files": [
+                                {
+                                    "id": "folder-1",
+                                    "name": "Projects",
+                                    "mimeType": "application/vnd.google-apps.folder",
+                                },
+                                {
+                                    "id": "folder-1",
+                                    "name": "Projects alias",
+                                    "mimeType": "application/vnd.google-apps.folder",
+                                },
+                            ]
+                        }
+                    )
+                if "'folder-1' in parents" in query:
+                    self.folder_1_list_calls += 1
+                    return FakeGoogleDriveResponse(
+                        json_payload={
+                            "files": [
+                                {
+                                    "id": "file-1",
+                                    "name": "notes.md",
+                                    "mimeType": "text/markdown",
+                                }
+                            ]
+                        }
+                    )
+            return await super().get(url, headers=headers, params=params)
+
+    token_path = tmp_path / "google-drive-token.json"
+    token_path.write_text('{"access_token": "drive-access-token"}', encoding="utf-8")
+    http_client = RepeatedFolderHttpClient()
+    connector = GoogleDriveConnector(
+        folder_id="root",
+        google_drive_auth=GoogleDriveAuthService(
+            google_drive_client_id="client-123",
+            google_drive_client_secret="secret-456",
+            google_drive_redirect_uri="http://localhost:8000/google-drive/auth/callback",
+            google_drive_token_path=token_path,
+        ),
+        http_client=http_client,
+    )
+
+    documents = await connector.alist_documents()
+
+    assert [doc.metadata["source"] for doc in documents] == ["Projects/notes.md"]
+    assert http_client.folder_1_list_calls == 1

@@ -163,6 +163,12 @@ class Settings(BaseSettings):
             "GOOGLE_DRIVE_TOKEN_PATH", "google_drive_token_path"
         ),
     )
+    google_drive_enabled: bool = Field(
+        default=False,
+        validation_alias=AliasChoices(
+            "GOOGLE_DRIVE_ENABLED", "google_drive_enabled"
+        ),
+    )
 
     # CORS origins allowed to call the local API. The default covers
     # Vite's common dev ports on localhost and loopback; deployments can

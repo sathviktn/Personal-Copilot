@@ -44,6 +44,7 @@ from app.models.chunk import ChunkRecord
 from app.models.schemas import (
     GoogleDriveAuthCallbackResponse,
     GoogleDriveAuthUrlResponse,
+    GoogleDriveSourceConfig,
     GoogleDriveStatusResponse,
     HealthResponse,
     IngestRequest,
@@ -84,6 +85,51 @@ logger = logging.getLogger(__name__)
 # out of sync after a deploy. Bump on every breaking schema change.
 VERSION = "0.1.0"
 UPLOAD_TEMP_PREFIX = "personal-copilot-upload-"
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+PROJECT_WORKSPACE = (PROJECT_ROOT / "workspace").resolve()
+WATCHER_PROJECT_SOURCE_DETAIL = (
+    "Watcher can only monitor uploaded document folders or workspace/."
+)
+
+
+def _is_relative_to(path: Path, parent: Path) -> bool:
+    """Return whether ``path`` sits under ``parent`` across Python versions."""
+    try:
+        path.relative_to(parent)
+    except ValueError:
+        return False
+    return True
+
+
+def _watcher_folder_allowed(folder_path: Path) -> bool:
+    """Keep file watching focused on user documents, not app source files.
+
+    External absolute paths are valid because a user may keep documents
+    outside this repo. Paths inside the repo are only valid when they sit
+    under the gitignored ``workspace/`` folder that AGENTS.md reserves for
+    personal documents.
+    """
+    resolved_folder = folder_path.resolve()
+    if not _is_relative_to(resolved_folder, PROJECT_ROOT):
+        return True
+    return _is_relative_to(resolved_folder, PROJECT_WORKSPACE)
+
+
+def _require_watchable_folder(folder_path: Path) -> Path:
+    """Validate manual watcher targets and return their resolved path."""
+    resolved_folder = folder_path.resolve()
+    if not _watcher_folder_allowed(resolved_folder):
+        raise HTTPException(status_code=400, detail=WATCHER_PROJECT_SOURCE_DETAIL)
+    return resolved_folder
+
+
+def _require_google_drive_enabled() -> None:
+    """Reject Drive routes until the project has a real OAuth app to use."""
+    if not settings.google_drive_enabled:
+        raise HTTPException(
+            status_code=404,
+            detail="Google Drive integration is disabled",
+        )
 
 
 async def _cleanup_orphan_upload_dirs() -> None:
@@ -198,6 +244,7 @@ async def google_drive_auth_url(
     or open the URL while keeping the backend responsible for OAuth
     config validation.
     """
+    _require_google_drive_enabled()
     try:
         oauth_state = state or secrets.token_urlsafe(32)
         authorization_url = GoogleDriveAuthService().build_authorization_url(
@@ -224,6 +271,7 @@ async def google_drive_auth_callback(
     state: str | None = None,
 ) -> GoogleDriveAuthCallbackResponse:
     """Exchange Google's OAuth callback code and save the local token JSON."""
+    _require_google_drive_enabled()
     expected_state = request.cookies.get("google_drive_auth_state")
     if not state or not expected_state or state != expected_state:
         raise HTTPException(
@@ -258,6 +306,7 @@ async def google_drive_auth_callback(
 )
 async def google_drive_status() -> GoogleDriveStatusResponse:
     """Return whether a persisted Drive token currently exists locally."""
+    _require_google_drive_enabled()
     google_drive_auth = GoogleDriveAuthService()
     return GoogleDriveStatusResponse(
         connected=google_drive_auth.has_token(),
@@ -554,6 +603,9 @@ async def ingest(req: IngestRequest, background: BackgroundTasks) -> dict:
     ``/ingest/status`` for progress.
     """
     folder_label = getattr(req.source, "folder_path", None)
+    if isinstance(req.source, GoogleDriveSourceConfig):
+        _require_google_drive_enabled()
+        folder_label = f"Google Drive: {req.source.folder_id}"
     if not _ingest_status.start_running(folder_label):
         raise HTTPException(
             status_code=409,
@@ -781,6 +833,9 @@ def _ensure_watcher_for_folder(folder_path: str | Path) -> None:
     global _watcher, _watcher_task, _watcher_folder_path
 
     watched_path = Path(folder_path).resolve()
+    if not _watcher_folder_allowed(watched_path):
+        logger.info("skipping watcher for project source folder: %s", watched_path)
+        return
     if _watcher is None or _watcher_folder_path != watched_path:
         _watcher = WatcherService(
             folder_path=watched_path,
@@ -813,7 +868,7 @@ async def watcher_start() -> WatcherStatusResponse:
     """Start the local watcher polling loop manually."""
     global _watcher, _watcher_task, _watcher_folder_path
     if _watcher is None:
-        docs_folder = Path(settings.docs_folder).resolve()
+        docs_folder = _require_watchable_folder(Path(settings.docs_folder))
         _watcher = WatcherService(
             folder_path=docs_folder,
             on_change=lambda path: _watcher_ingest(path, docs_folder),
@@ -830,7 +885,7 @@ async def watcher_stop() -> WatcherStatusResponse:
     """Stop the local watcher polling loop."""
     global _watcher, _watcher_task, _watcher_folder_path
     if _watcher is None:
-        docs_folder = Path(settings.docs_folder).resolve()
+        docs_folder = _require_watchable_folder(Path(settings.docs_folder))
         _watcher = WatcherService(
             folder_path=docs_folder,
             on_change=lambda path: _watcher_ingest(path, docs_folder),

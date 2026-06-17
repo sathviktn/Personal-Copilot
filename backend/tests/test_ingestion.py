@@ -499,6 +499,60 @@ async def test_reingesting_empty_file_deletes_stale_chunks(
 
 
 @pytest.mark.asyncio
+async def test_reingest_replaces_only_matching_source_type(
+    require_db, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Local and Drive rows with the same logical path must not overwrite each other."""
+    from conftest import reset_chunks_table
+
+    import app.services.ingestion as ingestion_module
+    from app.core.database import AsyncSessionLocal
+    from app.models.chunk import ChunkRecord
+    from app.services.ingestion import IngestService, chunk_documents
+
+    monkeypatch.setattr(ingestion_module, "get_embeddings", lambda: FakeEmbeddings())
+    await reset_chunks_table()
+    service = IngestService()
+
+    await service.ingest_documents(
+        chunk_documents(
+            [Document(page_content="local first", metadata={"source": "notes.md"})],
+            source_type="local",
+        )
+    )
+    await service.ingest_documents(
+        chunk_documents(
+            [Document(page_content="drive copy", metadata={"source": "notes.md"})],
+            source_type="google_drive",
+        )
+    )
+    await service.ingest_documents(
+        chunk_documents(
+            [Document(page_content="local second", metadata={"source": "notes.md"})],
+            source_type="local",
+        )
+    )
+
+    async with AsyncSessionLocal() as session:
+        rows = (
+            (
+                await session.execute(
+                    select(ChunkRecord)
+                    .where(ChunkRecord.file_path == "notes.md")
+                    .order_by(ChunkRecord.source_type)
+                )
+            )
+            .scalars()
+            .all()
+        )
+
+    assert [(row.source_type, row.content) for row in rows] == [
+        ("google_drive", "drive copy"),
+        ("local", "local second"),
+    ]
+
+
+@pytest.mark.asyncio
 async def test_ingest_folder_fails_on_embedding_vector_count_mismatch(
     require_db, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

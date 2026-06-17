@@ -116,7 +116,7 @@ Returns the wiki compiler lifecycle state.
 
 ## Watcher Endpoints
 
-The folder watcher can still be controlled manually, but successful local-folder ingests now auto-start it for that folder. The watcher only reprocesses changed or deleted supported files, then schedules a debounced wiki rebuild.
+The folder watcher can still be controlled manually, but successful local-folder ingests now auto-start it for that folder. The watcher only reprocesses changed or deleted supported files, then schedules a debounced wiki rebuild. It accepts external document folders and this repo's gitignored `workspace/` folder; it rejects application source folders so README/docs changes do not get treated as personal knowledge.
 
 ```http
 POST /watcher/start
