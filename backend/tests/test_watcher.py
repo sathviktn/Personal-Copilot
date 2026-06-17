@@ -85,3 +85,29 @@ async def test_watcher_poll_once_detects_deleted_supported_files(
 
     assert changed == [note]
     assert service.status().last_event_path == str(note)
+
+
+async def test_watcher_poll_once_coalesces_multiple_changes_into_one_callback(
+    tmp_path: Path,
+) -> None:
+    """One poll should dispatch every changed supported file in stable order."""
+    from app.services.watcher import WatcherService
+
+    changed: list[Path] = []
+    service = WatcherService(
+        folder_path=tmp_path,
+        on_change=lambda path: changed.append(path),
+        debounce_seconds=0,
+    )
+    first = tmp_path / "a.md"
+    second = tmp_path / "b.md"
+    first.write_text("# A1", encoding="utf-8")
+    second.write_text("# B1", encoding="utf-8")
+
+    service.start()
+    first.write_text("# A2", encoding="utf-8")
+    second.write_text("# B2", encoding="utf-8")
+
+    await service.poll_once()
+
+    assert changed == [first, second]

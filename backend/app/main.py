@@ -13,6 +13,7 @@ in the indexed context.
 
 import asyncio
 import logging
+import secrets
 import shutil
 import tempfile
 from contextlib import asynccontextmanager
@@ -29,6 +30,7 @@ from fastapi import (
     Form,
     HTTPException,
     Request,
+    Response,
     UploadFile,
 )
 from fastapi.middleware.cors import CORSMiddleware
@@ -42,8 +44,10 @@ from app.models.chunk import ChunkRecord
 from app.models.schemas import (
     GoogleDriveAuthCallbackResponse,
     GoogleDriveAuthUrlResponse,
+    GoogleDriveStatusResponse,
     HealthResponse,
     IngestRequest,
+    LocalSourceConfig,
     QueryRequest,
     QueryResponse,
     WatcherStatusResponse,
@@ -185,6 +189,7 @@ async def health(request: Request) -> HealthResponse:
     response_model=GoogleDriveAuthUrlResponse,
 )
 async def google_drive_auth_url(
+    response: Response,
     state: str | None = None,
 ) -> GoogleDriveAuthUrlResponse:
     """Return the Google Drive OAuth browser URL.
@@ -194,11 +199,18 @@ async def google_drive_auth_url(
     config validation.
     """
     try:
+        oauth_state = state or secrets.token_urlsafe(32)
         authorization_url = GoogleDriveAuthService().build_authorization_url(
-            state=state
+            state=oauth_state
         )
     except GoogleDriveAuthError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    response.set_cookie(
+        "google_drive_auth_state",
+        oauth_state,
+        httponly=True,
+        samesite="lax",
+    )
     return GoogleDriveAuthUrlResponse(authorization_url=authorization_url)
 
 
@@ -212,7 +224,12 @@ async def google_drive_auth_callback(
     state: str | None = None,
 ) -> GoogleDriveAuthCallbackResponse:
     """Exchange Google's OAuth callback code and save the local token JSON."""
-    del state
+    expected_state = request.cookies.get("google_drive_auth_state")
+    if not state or not expected_state or state != expected_state:
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid Google Drive OAuth state",
+        )
     google_drive_auth = GoogleDriveAuthService()
     try:
         await _exchange_google_drive_auth_code(
@@ -231,6 +248,19 @@ async def google_drive_auth_callback(
     return GoogleDriveAuthCallbackResponse(
         status="authenticated",
         token_saved=google_drive_auth.has_token(),
+        token_path=str(google_drive_auth.google_drive_token_path),
+    )
+
+
+@app.get(
+    "/google-drive/status",
+    response_model=GoogleDriveStatusResponse,
+)
+async def google_drive_status() -> GoogleDriveStatusResponse:
+    """Return whether a persisted Drive token currently exists locally."""
+    google_drive_auth = GoogleDriveAuthService()
+    return GoogleDriveStatusResponse(
+        connected=google_drive_auth.has_token(),
         token_path=str(google_drive_auth.google_drive_token_path),
     )
 
@@ -397,12 +427,15 @@ async def _run_ingest(
     """
     log_target: object = req_or_folder
     try:
+        watched_folder: str | None = None
         if isinstance(req_or_folder, IngestRequest):
             log_target = req_or_folder.source
             result = await IngestService().ingest_source(
                 req_or_folder.source,
                 progress=_on_progress,
             )
+            if isinstance(req_or_folder.source, LocalSourceConfig):
+                watched_folder = req_or_folder.source.folder_path
         else:
             result = await IngestService().ingest_folder(
                 req_or_folder,
@@ -410,7 +443,12 @@ async def _run_ingest(
                 progress=_on_progress,
             )
             log_target = req_or_folder
+            if (source_type or "local") == "local":
+                watched_folder = req_or_folder
         _ingest_status.complete(result)
+        if watched_folder is not None:
+            _ensure_watcher_for_folder(watched_folder)
+        _schedule_wiki_compile()
     except Exception as exc:
         # Catch-all because this is a background task: an uncaught
         # exception here would vanish into the FastAPI event loop with
@@ -445,6 +483,7 @@ async def _run_uploaded_ingest(
         )
         files = [*initial_files, *result.get("files", [])]
         _ingest_status.complete_uploaded(files)
+        _schedule_wiki_compile()
     except Exception as exc:
         logger.exception("uploaded ingest failed for %s", folder_label)
         _ingest_status.fail(str(exc))
@@ -689,7 +728,7 @@ async def _run_wiki_compile() -> None:
 
 @app.post("/wiki/compile", response_model=WikiCompileResponse)
 async def compile_wiki(background: BackgroundTasks) -> WikiCompileResponse:
-    """Kick off a manual LLM Wiki compile over indexed raw chunks."""
+    """Kick off an immediate wiki compile over indexed raw chunks."""
     background.add_task(_run_wiki_compile)
     return WikiCompileResponse(status="started")
 
@@ -702,12 +741,55 @@ async def wiki_status() -> WikiStatusResponse:
 
 _watcher: WatcherService | None = None
 _watcher_task: asyncio.Task | None = None
+_watcher_folder_path: Path | None = None
 WATCHER_POLL_SECONDS = 2.0
+WIKI_AUTO_COMPILE_DEBOUNCE_SECONDS = 2.0
+_wiki_compile_task: asyncio.Task | None = None
 
 
-async def _watcher_ingest(_: Path) -> None:
-    """Re-ingest the configured docs folder after a watcher event."""
-    await IngestService().ingest_folder(settings.docs_folder)
+async def _watcher_ingest(path: Path, folder_path: Path) -> None:
+    """Re-index or delete one changed local file, then schedule wiki refresh."""
+    ingest_service = IngestService()
+    if path.exists():
+        await ingest_service.ingest_local_path(folder_path=folder_path, file_path=path)
+    else:
+        await ingest_service.delete_local_path(folder_path=folder_path, file_path=path)
+    _schedule_wiki_compile()
+
+
+def _schedule_wiki_compile(
+    debounce_seconds: float = WIKI_AUTO_COMPILE_DEBOUNCE_SECONDS,
+) -> None:
+    """Debounce automatic wiki compiles so rapid edits settle first."""
+    global _wiki_compile_task
+
+    async def run_after_delay() -> None:
+        try:
+            if debounce_seconds > 0:
+                await asyncio.sleep(debounce_seconds)
+            await _run_wiki_compile()
+        except asyncio.CancelledError:
+            raise
+
+    if _wiki_compile_task is not None and not _wiki_compile_task.done():
+        _wiki_compile_task.cancel()
+    _wiki_compile_task = asyncio.create_task(run_after_delay())
+
+
+def _ensure_watcher_for_folder(folder_path: str | Path) -> None:
+    """Start or retarget the watcher after a successful local-folder ingest."""
+    global _watcher, _watcher_task, _watcher_folder_path
+
+    watched_path = Path(folder_path).resolve()
+    if _watcher is None or _watcher_folder_path != watched_path:
+        _watcher = WatcherService(
+            folder_path=watched_path,
+            on_change=lambda path: _watcher_ingest(path, watched_path),
+        )
+        _watcher_folder_path = watched_path
+    _watcher.start()
+    if _watcher_task is None or _watcher_task.done():
+        _watcher_task = asyncio.create_task(_watcher_loop())
 
 
 async def _watcher_loop() -> None:
@@ -728,13 +810,15 @@ async def _watcher_loop() -> None:
 
 @app.post("/watcher/start", response_model=WatcherStatusResponse)
 async def watcher_start() -> WatcherStatusResponse:
-    """Start the opt-in local watcher polling loop."""
-    global _watcher, _watcher_task
+    """Start the local watcher polling loop manually."""
+    global _watcher, _watcher_task, _watcher_folder_path
     if _watcher is None:
+        docs_folder = Path(settings.docs_folder).resolve()
         _watcher = WatcherService(
-            folder_path=Path(settings.docs_folder),
-            on_change=_watcher_ingest,
+            folder_path=docs_folder,
+            on_change=lambda path: _watcher_ingest(path, docs_folder),
         )
+        _watcher_folder_path = docs_folder
     status = _watcher.start()
     if _watcher_task is None or _watcher_task.done():
         _watcher_task = asyncio.create_task(_watcher_loop())
@@ -743,13 +827,15 @@ async def watcher_start() -> WatcherStatusResponse:
 
 @app.post("/watcher/stop", response_model=WatcherStatusResponse)
 async def watcher_stop() -> WatcherStatusResponse:
-    """Stop the opt-in local watcher polling loop."""
-    global _watcher, _watcher_task
+    """Stop the local watcher polling loop."""
+    global _watcher, _watcher_task, _watcher_folder_path
     if _watcher is None:
+        docs_folder = Path(settings.docs_folder).resolve()
         _watcher = WatcherService(
-            folder_path=Path(settings.docs_folder),
-            on_change=_watcher_ingest,
+            folder_path=docs_folder,
+            on_change=lambda path: _watcher_ingest(path, docs_folder),
         )
+        _watcher_folder_path = docs_folder
     status = _watcher.stop()
     if _watcher_task is not None and not _watcher_task.done():
         _watcher_task.cancel()

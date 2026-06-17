@@ -3,7 +3,7 @@
 > Status: Active
 
 ## Overview
-A connector turns an external document source (local folder, Google Drive, Slack, …) into a stream of LangChain `Document` objects ready for chunking and embedding. Each connector owns its own discovery and loading logic; downstream pipeline stages stay source-agnostic.
+A connector turns an external document source (local folder or Google Drive) into a stream of LangChain `Document` objects ready for chunking and embedding. Each connector owns its own discovery and loading logic; downstream pipeline stages stay source-agnostic.
 
 ## Interface
 The shared connector protocol lives at `backend/app/connectors/base.py`:
@@ -30,7 +30,7 @@ Recursively walks `root_path`, loads supported file types, and yields documents.
 | `metadata["source"]` | Path **relative to `root_path`**, overriding the absolute path that loaders set by default |
 | Unsupported files | Silently skipped (no exception) |
 
-## Google Drive auth foundation
+## Google Drive connector
 
 The API schema includes:
 
@@ -38,7 +38,7 @@ The API schema includes:
 {"type": "google_drive", "folder_id": "root"}
 ```
 
-Phase 2.x now includes the OAuth/token foundation:
+Phase 2 now includes a working Drive connector on top of the OAuth/token foundation:
 
 | Piece | Detail |
 |---|---|
@@ -46,8 +46,10 @@ Phase 2.x now includes the OAuth/token foundation:
 | Callback | `GET /google-drive/auth/callback?code=...` exchanges the code and writes token JSON locally |
 | Token file | `GOOGLE_DRIVE_TOKEN_PATH`, default `.local/google-drive-token.json` |
 | Scope | Google Drive readonly |
+| Supported content | Google Docs (exported as plain text), Markdown/plain-text files, PDFs |
+| Traversal | Recursive from the configured folder id |
 
-Connector construction still raises `NotImplementedError` until the next slice adds token-backed Drive listing/loading and deterministic connector tests. The frontend keeps Google Drive disabled so users do not mistake auth plumbing for a working ingestion source.
+Unsupported Drive MIME types are skipped rather than failing the whole ingest job. The frontend keeps Drive controls compact: connect once, enter a folder id (or use `root`), and start ingest through the same background job/status path as local sources.
 
 ## Related
 - [Architecture](architecture.md)

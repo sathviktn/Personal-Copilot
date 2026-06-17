@@ -1,9 +1,9 @@
-"""Opt-in local folder watcher service.
+"""Local folder watcher service.
 
-Phase 2 keeps watching explicit: the backend does not observe files on
-boot. This service stores a simple mtime snapshot and exposes
-``poll_once`` so FastAPI can run a small background polling loop without
-adding a platform-specific filesystem observer dependency.
+Phase 2 starts watching after a successful local-folder ingest rather
+than at app boot. This service stores a simple mtime snapshot and
+exposes ``poll_once`` so FastAPI can run a small background polling loop
+without adding a platform-specific filesystem observer dependency.
 """
 
 import asyncio
@@ -25,7 +25,7 @@ class WatcherStatus:
 
 
 class WatcherService:
-    """Small opt-in watcher state machine with debounced change handling."""
+    """Small watcher state machine with debounced per-file change handling."""
 
     def __init__(
         self,

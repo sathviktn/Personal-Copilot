@@ -24,11 +24,7 @@ class LocalSourceConfig(BaseModel):
 
 
 class GoogleDriveSourceConfig(BaseModel):
-    """Typed config for the planned Google Drive connector.
-
-    Phase 2 defines the public shape but intentionally keeps connector
-    construction disabled until OAuth/token storage lands in Phase 2.x.
-    """
+    """Typed config for the Google Drive connector."""
 
     type: Literal["google_drive"] = "google_drive"
     folder_id: str
@@ -137,6 +133,13 @@ class GoogleDriveAuthCallbackResponse(BaseModel):
 
     status: str
     token_saved: bool
+    token_path: str
+
+
+class GoogleDriveStatusResponse(BaseModel):
+    """Response from `GET /google-drive/status`."""
+
+    connected: bool
     token_path: str
 
 

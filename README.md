@@ -11,7 +11,7 @@ A local-first, Jarvis-style AI assistant that knows everything about *your* docu
 
 Personal Copilot is a private AI assistant for your own files. You point it at a folder of notes, PDFs, and work documents, then ask questions in a chat interface. Instead of guessing from the internet or from generic model memory, it searches your documents, answers from the matching passages, and shows which files it used.
 
-The important part: it runs locally. Your documents stay on your machine, the database is local, and the AI models run through Ollama. Phase 2 adds an opt-in folder watcher and an LLM Wiki layer: the assistant can pre-synthesise indexed notes into structured wiki pages, query those first, and fall back to raw document RAG when the wiki does not contain the answer.
+The important part: it runs locally. Your documents stay on your machine, the database is local, and the AI models run through Ollama. Phase 2 adds an auto-start local folder watcher and an LLM Wiki layer: the assistant can pre-synthesise indexed notes into structured wiki pages, query those first, and fall back to raw document RAG when the wiki does not contain the answer.
 
 ## What it does
 
@@ -48,19 +48,19 @@ The grounding rule is enforced in code and prompt: if retrieved context is empty
 
 Included:
 - Local Markdown and PDF ingestion
+- Browser folder upload for local ingestion
+- Token-backed Google Drive folder ingestion
 - Chunk metadata: file path, page number, chunk index, source type, timestamp
 - Local embeddings and local LLM calls through Ollama
 - pgvector similarity search
 - FastAPI `/health`, `/ingest`, `/ingest/status`, `/wiki/compile`, `/wiki/status`, `/watcher/start`, `/watcher/stop`, `/watcher/status`, and `/query`
-- Google Drive OAuth/token endpoints for the next connector slice
+- Google Drive OAuth/token/status endpoints plus Drive-backed ingest
 - React chat UI with citation cards and ingest progress
-- Sidebar controls for manual wiki compile and opt-in watcher state
+- Sidebar controls for manual wiki compile override, watcher state, and Google Drive actions
 - Pytest coverage for parser, chunking, metadata, embeddings, retrieval, and API behavior
 - GitHub Actions for backend and frontend checks
 
 Deferred:
-- Token-backed Google Drive document listing/loading
-- Slack connector
 - Auth, multi-user mode, hosted demo, Kubernetes, Terraform
 
 ## Tech Stack
@@ -96,14 +96,14 @@ Then start the app:
 docker compose -f infra/docker/docker-compose.yml up --build
 ```
 
-Open the frontend at `http://localhost:3000`. The backend runs at `http://localhost:8000`.
+Open the frontend at `http://localhost:5175`. The backend runs at `http://localhost:8000`.
 
 Then in the UI:
 1. The health dot top-right of the sidebar should be green (Ollama ✓ DB ✓).
 2. Drop notes / PDFs into `./workspace/` (gitignored).
 3. In **Ingest folder**, enter the absolute path to that folder and click **Ingest**.
-4. Optionally click **Compile wiki** after ingest finishes.
-5. Optionally click **Start watcher** to re-ingest raw docs after local file changes.
+4. Local-folder ingests auto-start the watcher and schedule wiki refreshes after changes settle.
+5. Use **Compile wiki** to force an immediate rebuild, or **Start watcher** as a manual override for `DOCS_FOLDER`.
 6. Ask a question. Citations appear under each answer.
 
 ### Local dev mode
@@ -115,6 +115,10 @@ cd backend && uv sync && uv run uvicorn app.main:app --reload
 # terminal 3
 cd frontend && npm install && npm run dev
 ```
+
+In local dev, Vite serves the UI on `http://localhost:5175` and proxies API
+requests to the backend on `http://localhost:8000`, so the browser only needs
+the frontend URL.
 
 ## Environment Variables
 
@@ -129,7 +133,7 @@ Copy `.env.example` to `.env` at the repo root. The backend reads from both `./.
 | `CHUNK_SIZE` | `400` | Tokens per chunk |
 | `CHUNK_OVERLAP` | `50` | Chunk overlap |
 | `DOCS_FOLDER` | `./workspace` | Convenience default for the ingest panel |
-| `VITE_API_URL` | `http://localhost:8000` | Frontend API base URL |
+| `VITE_API_URL` | empty in local dev | Optional frontend API base override; Vite proxies to `http://localhost:8000` by default |
 | `VITE_DEFAULT_FOLDER` | `/absolute/path/to/workspace` | Optional ingest-panel prefill |
 | `LOG_LEVEL` | `INFO` | |
 
@@ -151,7 +155,7 @@ Core endpoints — see [docs/api.md](docs/api.md) for full request/response shap
 
 - `GET  /health` — liveness + Ollama + DB probe
 - `POST /ingest` — typed `{source: {type, ...}}` → background re-index
-- `POST /wiki/compile` — manual LLM Wiki compile
+- `POST /wiki/compile` — immediate wiki rebuild override
 - `GET  /wiki/status` — wiki compiler status
 - `POST /watcher/start` / `POST /watcher/stop` / `GET /watcher/status`
 - `POST /query`  — `{question, top_k}` → `{answer, sources[]}`
@@ -169,7 +173,7 @@ Personal Copilot still depends on local FastAPI, Ollama, and Postgres, so GitHub
 | Phase | What ships | Status |
 |---|---|---|
 | **1** | TDD ingestion + RAG + FastAPI + React + Docker + CI | ✅ shipped |
-| **2** | LLM Wiki layer, opt-in watcher, connector base, single `docker compose up` start | ✅ core shipped |
+| **2** | LLM Wiki layer, auto local watcher, local upload + Google Drive connectors, single `docker compose up` start | ✅ shipped |
 | 3 | Kubernetes (local kind cluster) — StatefulSet for Postgres, CronJob for re-ingest, Ingress | ⏳ planned |
 | 4 | Terraform IaC + DeepEval golden-set evals + LLM observability | ⏳ planned |
 | 5 | Voice interface (Whisper STT + ElevenLabs TTS) — Jarvis UX | ⏳ planned |
@@ -177,7 +181,7 @@ Personal Copilot still depends on local FastAPI, Ollama, and Postgres, so GitHub
 
 ### Phase 2 note
 
-The Google Drive source is typed but intentionally disabled until Phase 2.x adds OAuth and token handling. This keeps the public API honest while making the connector boundary ready.
+Phase 2 now supports two ingestion paths: browser-uploaded local folders and token-backed Google Drive folders. Everything remains local-first after the initial Google OAuth handshake: tokens stay on disk, chunking stays in-process, and retrieval still runs only against the local pgvector store.
 
 ## Docs
 

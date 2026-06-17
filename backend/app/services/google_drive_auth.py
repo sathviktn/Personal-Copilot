@@ -1,9 +1,9 @@
 """Google Drive OAuth URL generation and local token persistence.
 
-This module is the first Phase 2.x step toward a real Google Drive
-connector. It does not list or ingest Drive files yet; it only owns the
-OAuth handshake and local token JSON so the future connector can depend
-on an explicit, tested credential boundary.
+This module owns the credential boundary for the Phase 2 Google Drive
+connector. It handles the OAuth handshake, persists token JSON locally,
+and refreshes expired access tokens before the connector lists or
+downloads any Drive files.
 
 The service accepts all configuration through its constructor. Runtime
 callers use values from ``app.core.config.settings`` while tests pass
@@ -12,6 +12,8 @@ accounts.
 """
 
 import json
+import os
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlencode
@@ -32,7 +34,7 @@ class GoogleDriveAuthError(RuntimeError):
 
 
 class GoogleDriveAuthService:
-    """Build Google OAuth URLs, exchange callback codes, and store tokens."""
+    """Build OAuth URLs, exchange callback codes, and manage saved tokens."""
 
     def __init__(
         self,
@@ -112,11 +114,12 @@ class GoogleDriveAuthService:
     def save_token(self, token_payload: dict[str, Any]) -> None:
         """Persist a Google OAuth token payload as local JSON."""
         self.google_drive_token_path.parent.mkdir(parents=True, exist_ok=True)
-        self.google_drive_token_path.write_text(
-            json.dumps(token_payload, indent=2, sort_keys=True),
-            encoding="utf-8",
-        )
-        self.google_drive_token_path.chmod(0o600)
+        normalized_payload = self._normalize_token_payload(token_payload)
+        flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
+        mode = 0o600
+        fd = os.open(self.google_drive_token_path, flags, mode)
+        with open(fd, "w", encoding="utf-8") as token_file:
+            json.dump(normalized_payload, token_file, indent=2, sort_keys=True)
 
     def load_token(self) -> dict[str, Any] | None:
         """Load the local Google OAuth token JSON if it exists."""
@@ -127,6 +130,76 @@ class GoogleDriveAuthService:
     def has_token(self) -> bool:
         """Return whether a local Google OAuth token file exists."""
         return self.load_token() is not None
+
+    async def get_access_token(self, http_client: httpx.AsyncClient) -> str:
+        """Return a usable access token, refreshing the saved one if needed."""
+        token_payload = self.load_token()
+        if token_payload is None:
+            raise GoogleDriveAuthError("Google Drive is not connected")
+
+        access_token = token_payload.get("access_token")
+        if access_token and not self._token_expired(token_payload):
+            return str(access_token)
+
+        refresh_token = token_payload.get("refresh_token")
+        if not refresh_token:
+            raise GoogleDriveAuthError("Google Drive token expired and cannot refresh")
+
+        refreshed_payload = await self._refresh_access_token(
+            http_client=http_client,
+            refresh_token=str(refresh_token),
+        )
+        return str(refreshed_payload["access_token"])
+
+    async def _refresh_access_token(
+        self,
+        *,
+        http_client: httpx.AsyncClient,
+        refresh_token: str,
+    ) -> dict[str, Any]:
+        """Exchange a saved refresh token for a fresh access token."""
+        self._require_oauth_config()
+        response = await http_client.post(
+            GOOGLE_DRIVE_TOKEN_URL,
+            data={
+                "client_id": self.google_drive_client_id,
+                "client_secret": self.google_drive_client_secret,
+                "refresh_token": refresh_token,
+                "grant_type": "refresh_token",
+            },
+            headers={"Content-Type": "application/x-www-form-urlencoded"},
+        )
+        response.raise_for_status()
+        refreshed_payload = response.json()
+        existing_payload = self.load_token() or {}
+        merged_payload = {
+            **existing_payload,
+            **refreshed_payload,
+            "refresh_token": existing_payload.get("refresh_token", refresh_token),
+        }
+        self.save_token(merged_payload)
+        return merged_payload
+
+    @staticmethod
+    def _normalize_token_payload(token_payload: dict[str, Any]) -> dict[str, Any]:
+        """Add durable expiry metadata so later requests can refresh safely."""
+        normalized_payload = dict(token_payload)
+        expires_in = normalized_payload.get("expires_in")
+        if expires_in is not None and "expires_at" not in normalized_payload:
+            normalized_payload["expires_at"] = (
+                datetime.now(UTC) + timedelta(seconds=int(expires_in))
+            ).isoformat()
+        return normalized_payload
+
+    @staticmethod
+    def _token_expired(token_payload: dict[str, Any]) -> bool:
+        """Return whether the persisted token is missing or past its expiry."""
+        expires_at = token_payload.get("expires_at")
+        if not expires_at:
+            return False
+        return datetime.fromisoformat(str(expires_at)) <= (
+            datetime.now(UTC) + timedelta(seconds=60)
+        )
 
     def _require_oauth_config(self) -> None:
         """Raise a readable error when required OAuth config is absent."""

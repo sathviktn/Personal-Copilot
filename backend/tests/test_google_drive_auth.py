@@ -6,6 +6,7 @@ construction, local token storage, and callback exchange behavior with a
 small fake HTTP client.
 """
 
+import inspect
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
@@ -112,8 +113,26 @@ def test_google_drive_auth_saves_and_loads_token_payload(tmp_path: Path) -> None
     google_drive_auth.save_token(payload)
 
     assert google_drive_auth.has_token() is True
-    assert google_drive_auth.load_token() == payload
+    loaded = google_drive_auth.load_token()
+
+    assert loaded is not None
+    assert loaded["access_token"] == "access-token"
+    assert loaded["refresh_token"] == "refresh-token"
+    assert loaded["expires_in"] == 3600
+    assert loaded["token_type"] == "Bearer"
+    assert "expires_at" in loaded
     assert token_path.exists()
+
+
+def test_google_drive_auth_creates_token_file_with_secure_permissions() -> None:
+    """Token writes must create the file with 0600 instead of chmodding later."""
+    from app.services.google_drive_auth import GoogleDriveAuthService
+
+    source = inspect.getsource(GoogleDriveAuthService.save_token)
+
+    assert "os.open(" in source
+    assert "0o600" in source
+    assert ".chmod(" not in source
 
 
 @pytest.mark.asyncio
@@ -146,8 +165,10 @@ async def test_google_drive_auth_exchanges_code_and_persists_token(
         http_client=http_client,
     )
 
-    assert result == token_payload
-    assert google_drive_auth.load_token() == token_payload
+    assert result["access_token"] == token_payload["access_token"]
+    assert result["refresh_token"] == token_payload["refresh_token"]
+    assert result["expires_in"] == token_payload["expires_in"]
+    assert google_drive_auth.load_token() is not None
     assert http_client.requests == [
         {
             "url": GOOGLE_DRIVE_TOKEN_URL,
@@ -157,6 +178,57 @@ async def test_google_drive_auth_exchanges_code_and_persists_token(
                 "client_secret": "secret-456",
                 "redirect_uri": "http://localhost:8000/google-drive/auth/callback",
                 "grant_type": "authorization_code",
+            },
+            "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+        }
+    ]
+
+
+@pytest.mark.asyncio
+async def test_google_drive_auth_refreshes_expired_tokens(
+    tmp_path: Path,
+) -> None:
+    """Expired saved tokens should be refreshed before connector use."""
+    from app.services.google_drive_auth import (
+        GOOGLE_DRIVE_TOKEN_URL,
+        GoogleDriveAuthService,
+    )
+
+    token_path = tmp_path / "google-drive-token.json"
+    google_drive_auth = GoogleDriveAuthService(
+        google_drive_client_id="client-123",
+        google_drive_client_secret="secret-456",
+        google_drive_redirect_uri="http://localhost:8000/google-drive/auth/callback",
+        google_drive_token_path=token_path,
+    )
+    google_drive_auth.save_token(
+        {
+            "access_token": "expired-token",
+            "refresh_token": "refresh-token",
+            "expires_in": 3600,
+            "expires_at": "2000-01-01T00:00:00+00:00",
+            "token_type": "Bearer",
+        }
+    )
+    http_client = FakeGoogleDriveHttpClient(
+        payload={
+            "access_token": "fresh-token",
+            "expires_in": 3600,
+            "token_type": "Bearer",
+        }
+    )
+
+    access_token = await google_drive_auth.get_access_token(http_client)
+
+    assert access_token == "fresh-token"
+    assert http_client.requests == [
+        {
+            "url": GOOGLE_DRIVE_TOKEN_URL,
+            "data": {
+                "client_id": "client-123",
+                "client_secret": "secret-456",
+                "refresh_token": "refresh-token",
+                "grant_type": "refresh_token",
             },
             "headers": {"Content-Type": "application/x-www-form-urlencoded"},
         }
