@@ -781,6 +781,12 @@ async def _run_wiki_compile() -> None:
 @app.post("/wiki/compile", response_model=WikiCompileResponse)
 async def compile_wiki(background: BackgroundTasks) -> WikiCompileResponse:
     """Kick off an immediate wiki compile over indexed raw chunks."""
+    if _wiki_status["state"] == "running":
+        raise HTTPException(
+            status_code=409,
+            detail="A wiki compilation job is already running",
+        )
+    _wiki_status.update(state="running", error=None)
     background.add_task(_run_wiki_compile)
     return WikiCompileResponse(status="started")
 

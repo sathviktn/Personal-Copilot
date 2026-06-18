@@ -219,8 +219,12 @@ async def test_google_drive_auth_refreshes_expired_tokens(
     )
 
     access_token = await google_drive_auth.get_access_token(http_client)
+    saved_token = google_drive_auth.load_token()
 
     assert access_token == "fresh-token"
+    assert saved_token is not None
+    assert saved_token["access_token"] == "fresh-token"
+    assert saved_token["expires_at"] != "2000-01-01T00:00:00+00:00"
     assert http_client.requests == [
         {
             "url": GOOGLE_DRIVE_TOKEN_URL,

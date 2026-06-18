@@ -125,3 +125,34 @@ async def test_wiki_compiler_generates_pages_concurrently() -> None:
 
     assert started == ["a.md", "b.md"]
     assert len(pages) == 3
+
+
+async def test_wiki_compiler_limits_generation_concurrency(
+    monkeypatch,
+) -> None:
+    """Wiki generation should cap local Ollama calls for larger corpora."""
+    from app.services.wiki_compiler import WikiCompiler, settings
+
+    monkeypatch.setattr(settings, "wiki_compile_concurrency", 2)
+    active = 0
+    max_active = 0
+
+    class CountingWikiLLM:
+        async def ainvoke(self, prompt: str) -> str:
+            nonlocal active, max_active
+            active += 1
+            max_active = max(max_active, active)
+            await asyncio.sleep(0.01)
+            active -= 1
+            return "# Page"
+
+    pages = await WikiCompiler(llm=CountingWikiLLM()).generate_pages(
+        [
+            Document(page_content="A", metadata={"file_path": "a.md"}),
+            Document(page_content="B", metadata={"file_path": "b.md"}),
+            Document(page_content="C", metadata={"file_path": "c.md"}),
+        ]
+    )
+
+    assert max_active == 2
+    assert len(pages) == 4

@@ -92,6 +92,17 @@ class Settings(BaseSettings):
         validation_alias=AliasChoices("INGEST_CONCURRENCY", "ingest_concurrency"),
     )
 
+    # Maximum number of wiki pages generated against Ollama at once. Wiki
+    # compilation fans out per source file, so this cap prevents one large
+    # corpus from flooding the local model server.
+    wiki_compile_concurrency: int = Field(
+        default=2,
+        ge=1,
+        validation_alias=AliasChoices(
+            "WIKI_COMPILE_CONCURRENCY", "wiki_compile_concurrency"
+        ),
+    )
+
     # Base URL of the Ollama HTTP server (model serving + embeddings).
     ollama_base_url: str = Field(
         default="http://127.0.0.1:11434",

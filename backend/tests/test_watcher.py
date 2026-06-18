@@ -111,3 +111,25 @@ async def test_watcher_poll_once_coalesces_multiple_changes_into_one_callback(
     await service.poll_once()
 
     assert changed == [first, second]
+
+
+async def test_watcher_ignores_hidden_files_and_directories(tmp_path: Path) -> None:
+    """Hidden vault metadata should not be scanned or dispatched."""
+    from app.services.watcher import WatcherService
+
+    visible = tmp_path / "notes.md"
+    hidden_file = tmp_path / ".secret.md"
+    hidden_dir = tmp_path / ".obsidian"
+    hidden_nested = hidden_dir / "state.md"
+    visible.write_text("# Visible", encoding="utf-8")
+    hidden_file.write_text("# Hidden", encoding="utf-8")
+    hidden_dir.mkdir()
+    hidden_nested.write_text("# Hidden state", encoding="utf-8")
+
+    service = WatcherService(
+        folder_path=tmp_path,
+        on_change=lambda _: None,
+        debounce_seconds=0,
+    )
+
+    assert service._supported_files() == [visible]
