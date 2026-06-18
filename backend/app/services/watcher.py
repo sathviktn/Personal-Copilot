@@ -114,5 +114,10 @@ class WatcherService:
         return sorted(
             path
             for path in self.folder_path.rglob("*")
-            if path.is_file() and path.suffix.lower() in SUPPORTED_SUFFIXES
+            if path.is_file()
+            and path.suffix.lower() in SUPPORTED_SUFFIXES
+            and not any(
+                part.startswith(".")
+                for part in path.relative_to(self.folder_path).parts
+            )
         )

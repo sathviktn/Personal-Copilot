@@ -172,6 +172,7 @@ class GoogleDriveAuthService:
         response.raise_for_status()
         refreshed_payload = response.json()
         existing_payload = self.load_token() or {}
+        existing_payload.pop("expires_at", None)
         merged_payload = {
             **existing_payload,
             **refreshed_payload,

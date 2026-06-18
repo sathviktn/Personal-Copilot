@@ -69,6 +69,8 @@ class WikiCompiler:
             )
             by_file.setdefault(file_path, []).append(doc)
 
+        semaphore = asyncio.Semaphore(settings.wiki_compile_concurrency)
+
         async def generate_page(
             file_path: str, docs_for_file: list[Document]
         ) -> Document:
@@ -77,7 +79,8 @@ class WikiCompiler:
                 file_path=file_path,
                 content=full_content,
             )
-            markdown = await self.llm.ainvoke(prompt)
+            async with semaphore:
+                markdown = await self.llm.ainvoke(prompt)
             return Document(
                 page_content=markdown,
                 metadata={

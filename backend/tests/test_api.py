@@ -371,6 +371,41 @@ def test_wiki_status_endpoint(client: TestClient) -> None:
     assert resp.json()["state"] in {"idle", "running", "done", "error"}
 
 
+@pytest.mark.asyncio
+async def test_compile_wiki_rejects_concurrent_job() -> None:
+    """Manual wiki compiles should not spawn parallel background jobs."""
+    import app.main as main_module
+
+    original_status = dict(main_module._wiki_status)
+    main_module._wiki_status.update(state="running", error=None)
+    try:
+        with pytest.raises(HTTPException) as exc_info:
+            await main_module.compile_wiki(FakeBackgroundTasks())
+    finally:
+        main_module._wiki_status.update(original_status)
+
+    assert exc_info.value.status_code == 409
+    assert "already running" in exc_info.value.detail
+
+
+@pytest.mark.asyncio
+async def test_compile_wiki_marks_status_running_before_background_task() -> None:
+    """The endpoint should close the double-click race before the task starts."""
+    import app.main as main_module
+
+    original_status = dict(main_module._wiki_status)
+    main_module._wiki_status.update(state="idle", error=None)
+    background = FakeBackgroundTasks()
+    try:
+        response = await main_module.compile_wiki(background)
+
+        assert response.status == "started"
+        assert main_module._wiki_status["state"] == "running"
+        assert len(background.tasks) == 1
+    finally:
+        main_module._wiki_status.update(original_status)
+
+
 def test_watcher_status_endpoint(client: TestClient) -> None:
     """GET /watcher/status exposes opt-in watcher state."""
     resp = client.get("/watcher/status")
