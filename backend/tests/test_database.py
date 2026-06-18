@@ -100,39 +100,6 @@ async def test_init_db_creates_vector_extension_and_tables(
     assert fake_engine.conn.synced == [database.Base.metadata.create_all]
 
 
-async def test_reset_db_drops_and_recreates_schema(monkeypatch) -> None:
-    """reset_db should drop app tables before recreating the current schema."""
-    import app.core.reset_db as reset_module
-
-    events: list[str] = []
-
-    class ResetConnection:
-        async def __aenter__(self):
-            events.append("begin")
-            return self
-
-        async def __aexit__(self, exc_type, exc, tb) -> None:
-            events.append("end")
-
-        async def run_sync(self, func) -> None:
-            del func
-            events.append("drop_all")
-
-    class ResetEngine:
-        def begin(self) -> ResetConnection:
-            return ResetConnection()
-
-    async def fake_init_db() -> None:
-        events.append("init_db")
-
-    monkeypatch.setattr(reset_module, "engine", ResetEngine())
-    monkeypatch.setattr(reset_module, "init_db", fake_init_db)
-
-    await reset_module.reset_db()
-
-    assert events == ["begin", "drop_all", "end", "init_db"]
-
-
 async def test_get_db_yields_session(monkeypatch) -> None:
     """get_db should yield the request-scoped async session."""
     import app.core.database as database

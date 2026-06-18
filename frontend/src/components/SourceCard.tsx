@@ -15,7 +15,6 @@
  *     don't accidentally end up in the tab order.
  */
 import type { QuerySource } from "../api/client";
-import type { ThemeMode } from "./SettingsPage";
 
 /** Props for {@link SourceCard}. */
 interface SourceCardProps {
@@ -26,8 +25,6 @@ interface SourceCardProps {
    * interactive `<button>` and shows hover affordances.
    */
   onClick?: () => void;
-  /** Active app theme. */
-  theme?: ThemeMode;
 }
 
 /**
@@ -52,12 +49,7 @@ function basename(path: string): string {
  * truncated underneath. Tailwind utility classes keep the styling
  * self-contained — no external CSS module.
  */
-export function SourceCard({
-  source,
-  onClick,
-  theme = "light",
-}: SourceCardProps) {
-  const dark = theme === "dark";
+export function SourceCard({ source, onClick }: SourceCardProps) {
   const name = basename(source.file_path);
   // Round to whole-percent for human-readable display. Cosine
   // similarity is in [-1, 1] but ingested-corpus scores are
@@ -69,9 +61,8 @@ export function SourceCard({
 
   const interactive = typeof onClick === "function";
   // Base style applied to both button and div variants.
-  const base = dark
-    ? "block w-full rounded-lg border border-neutral-800 bg-neutral-900 px-3 py-2 text-left shadow-sm transition"
-    : "block w-full rounded-lg border border-neutral-200 bg-white px-3 py-2 text-left shadow-sm transition";
+  const base =
+    "block w-full text-left rounded-lg border border-neutral-200 bg-white px-3 py-2 shadow-sm transition";
   // Hover affordances only when the card is actually clickable.
   const hover = interactive
     ? "cursor-pointer hover:border-neutral-400 hover:shadow"
@@ -82,16 +73,16 @@ export function SourceCard({
   const content = (
     <>
       <div className="flex items-center justify-between gap-2">
-        <span className={dark ? "truncate text-sm font-medium text-neutral-100" : "truncate text-sm font-medium text-neutral-900"}>
+        <span className="truncate text-sm font-medium text-neutral-900">
           {name}
         </span>
         {pct && (
-          <span className={dark ? "shrink-0 rounded-full bg-neutral-800 px-2 py-0.5 text-xs text-neutral-400" : "shrink-0 rounded-full bg-neutral-100 px-2 py-0.5 text-xs text-neutral-500"}>
+          <span className="shrink-0 rounded-full bg-neutral-100 px-2 py-0.5 text-xs text-neutral-500">
             {pct}
           </span>
         )}
       </div>
-      <div className={dark ? "mt-0.5 truncate text-xs text-neutral-400" : "mt-0.5 truncate text-xs text-neutral-500"}>
+      <div className="mt-0.5 truncate text-xs text-neutral-500">
         {source.file_path}
       </div>
     </>

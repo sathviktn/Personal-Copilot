@@ -1,31 +1,44 @@
 # Architecture
 
-Personal Copilot is a local-first retrieval-augmented generation system. Phase 2 keeps the architecture local and private while adding an LLM Wiki layer, auto local-folder watching, connector abstraction, and single-command Docker startup.
+Personal Copilot is a local-first retrieval-augmented generation system. Phase 1 keeps the architecture deliberately narrow: one local document source, one vector database, one FastAPI backend, and one React frontend. The goal is to prove the full private RAG loop end-to-end before adding automation, cloud connectors, durable conversations, or orchestration complexity.
 
-## Phase 2 Core Flow
+## Phase 1 System Flow
 
 ```text
-workspace/
-  -> SourceConnector / LocalFolderConnector
+Browser folder picker or workspace/
+  -> LocalFolderConnector
   -> Markdown/PDF loaders
   -> chunk_documents()
   -> OllamaEmbeddings(nomic-embed-text)
-  -> ChunkRecord(namespace="raw") rows in PostgreSQL + pgvector
-  -> optional WikiCompiler
-  -> ChunkRecord(namespace="wiki") rows in PostgreSQL + pgvector
-  -> RagService wiki-first/raw-fallback search
+  -> ChunkRecord rows in PostgreSQL + pgvector
+  -> RetrievalService cosine search
   -> ChatOllama(qwen3:14b) with strict grounding prompt
   -> FastAPI QueryResponse
-  -> React chat UI with citations
+  -> React chat UI with conversations, citations, and artifacts
 ```
+
+## Runtime Surfaces
+
+| Surface | Responsibility |
+|---|---|
+| FastAPI `/health` | Dependency probe for Ollama and Postgres |
+| FastAPI `/ingest` | Host-path ingest for scripts and tests |
+| FastAPI `/ingest/upload` | Browser folder-picker ingest using multipart uploads |
+| FastAPI `/ingest/status` | Single-user ingest progress plus per-file artifact rows |
+| FastAPI `/query` | Greeting fast path, retrieval, strict-grounded local generation, and citations |
+| React left rail | New chat, conversation switching, health status, settings |
+| React chat pane | Message history, query mode, composer, folder button beside input |
+| React artifacts pane | Current chat folder label, ingested files, failed files |
+| React settings page | Chunk size and overlap overrides for the next folder ingest |
 
 ## Load-Bearing Decisions
 
 - **Privacy first:** documents, embeddings, vector search, and generation all run locally by default.
 - **Typed storage:** pgvector rows use explicit metadata columns instead of an opaque JSON blob so ingestion, retrieval, and future source summaries remain easy to query.
-- **Small Phase 2 surface:** ingestion stays intentionally narrow: browser-uploaded local folders and token-backed Google Drive folders only. There is still no app auth, no multi-user mode, and no hosted live demo.
+- **Small Phase 1 surface:** local folders only, no auth, no cloud, no durable conversation persistence, and no hosted live demo. The app is designed for one local user and a portfolio-quality engineering story.
 - **Grounding over fluency:** the assistant refuses unsupported questions instead of filling gaps with model knowledge.
-- **Namespace separation:** raw and wiki chunks share one table but are separated by `namespace`, which keeps retrieval reusable and migration to a future vector store simple.
+- **Visible ingest failures:** corrupt or unsupported files are skipped per file and shown in the artifacts pane so one bad file does not hide the rest of the folder.
+- **Shared corpus, chat-local hints:** all ingested chunks live in one local vector table; the active chat's recent messages and artifact names are used only to improve retrieval recall for follow-up questions.
 
 ## Tech Stack — ADR Summary Table
 

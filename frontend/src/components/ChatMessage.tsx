@@ -14,12 +14,11 @@
  *
  * The Markdown renderer here is deliberately permissive (no custom
  * remark/rehype plugins) — the system prompt constrains the model
- * enough that we don't need a separate sanitisation layer here.
+ * enough that we don't need a sanitisation layer for Phase 1.
  */
 import ReactMarkdown from "react-markdown";
 import { Bot } from "lucide-react";
 import type { QuerySource } from "../api/client";
-import type { ThemeMode } from "./SettingsPage";
 import { SourceCard } from "./SourceCard";
 
 /** Props for {@link ChatMessage}. */
@@ -33,8 +32,6 @@ interface ChatMessageProps {
    * messages. Empty arrays render no card grid (no empty container).
    */
   sources?: Pick<QuerySource, "file_path" | "score">[];
-  /** Active app theme. */
-  theme?: ThemeMode;
 }
 
 /**
@@ -44,13 +41,7 @@ interface ChatMessageProps {
  * of shape on wide screens, while short messages still hug their
  * content.
  */
-export function ChatMessage({
-  role,
-  content,
-  sources,
-  theme = "light",
-}: ChatMessageProps) {
-  const dark = theme === "dark";
+export function ChatMessage({ role, content, sources }: ChatMessageProps) {
   // ---------------- user branch ----------------
   if (role === "user") {
     return (
@@ -70,14 +61,14 @@ export function ChatMessage({
       {/* Avatar. `aria-hidden` because the role is conveyed visually +
           by the bubble's left-alignment; a screen reader would double-
           announce otherwise. */}
-      <div className={dark ? "mt-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-neutral-800 text-neutral-300" : "mt-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-neutral-100 text-neutral-600"}>
+      <div className="mt-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-neutral-100 text-neutral-600">
         <Bot size={16} aria-hidden="true" />
       </div>
       <div className="max-w-[80%] space-y-2">
         {/* `.prose` is Tailwind's typography plugin output — it gives
             paragraphs, lists, code blocks, etc. sensible defaults
             without us writing CSS for each. */}
-        <div className={dark ? "prose prose-sm max-w-none rounded-2xl rounded-bl-sm bg-neutral-900 px-4 py-2 text-sm text-neutral-100 prose-headings:text-neutral-100 prose-p:text-neutral-100 prose-strong:text-neutral-100 prose-code:text-neutral-100 prose-li:text-neutral-100" : "prose prose-sm max-w-none rounded-2xl rounded-bl-sm bg-neutral-100 px-4 py-2 text-sm text-neutral-900"}>
+        <div className="prose prose-sm max-w-none rounded-2xl rounded-bl-sm bg-neutral-100 px-4 py-2 text-sm text-neutral-900">
           <ReactMarkdown>{content}</ReactMarkdown>
         </div>
         {sources && sources.length > 0 && (
@@ -86,7 +77,7 @@ export function ChatMessage({
           // chunks can share a file_path.
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
             {sources.map((s, i) => (
-              <SourceCard key={`${s.file_path}-${i}`} source={s} theme={theme} />
+              <SourceCard key={`${s.file_path}-${i}`} source={s} />
             ))}
           </div>
         )}

@@ -48,8 +48,8 @@ class Settings(BaseSettings):
     )
 
     # Characters per chunk fed into LangChain's character splitter. The
-    # default is intentionally small for local demos; larger corpora can
-    # raise CHUNK_SIZE without changing code.
+    # default is intentionally small for Phase 1 demos; larger local
+    # corpora can raise CHUNK_SIZE without changing code.
     chunk_size: int = Field(
         default=400,
         gt=0,
@@ -92,17 +92,6 @@ class Settings(BaseSettings):
         validation_alias=AliasChoices("INGEST_CONCURRENCY", "ingest_concurrency"),
     )
 
-    # Maximum number of wiki pages generated against Ollama at once. Wiki
-    # compilation fans out per source file, so this cap prevents one large
-    # corpus from flooding the local model server.
-    wiki_compile_concurrency: int = Field(
-        default=2,
-        ge=1,
-        validation_alias=AliasChoices(
-            "WIKI_COMPILE_CONCURRENCY", "wiki_compile_concurrency"
-        ),
-    )
-
     # Base URL of the Ollama HTTP server (model serving + embeddings).
     ollama_base_url: str = Field(
         default="http://127.0.0.1:11434",
@@ -139,55 +128,11 @@ class Settings(BaseSettings):
         ),
     )
 
-    # Default local document root used by watcher/wiki endpoints when the
-    # caller does not supply a path. The frontend still sends explicit
-    # absolute paths for ingestion because browsers cannot reveal them.
-    docs_folder: str = Field(
-        default="./workspace",
-        validation_alias=AliasChoices("DOCS_FOLDER", "docs_folder"),
-    )
-
-    # Google Drive OAuth stays opt-in for Phase 2.x. Empty credentials
-    # keep the connector disabled while still allowing deterministic
-    # auth-service tests with explicitly injected values.
-    google_drive_client_id: str = Field(
-        default="",
-        validation_alias=AliasChoices(
-            "GOOGLE_CLIENT_ID", "google_drive_client_id"
-        ),
-    )
-    google_drive_client_secret: str = Field(
-        default="",
-        validation_alias=AliasChoices(
-            "GOOGLE_CLIENT_SECRET", "google_drive_client_secret"
-        ),
-    )
-    google_drive_redirect_uri: str = Field(
-        default="http://localhost:8000/google-drive/auth/callback",
-        validation_alias=AliasChoices(
-            "GOOGLE_REDIRECT_URI", "google_drive_redirect_uri"
-        ),
-    )
-    google_drive_token_path: str = Field(
-        default=".local/google-drive-token.json",
-        validation_alias=AliasChoices(
-            "GOOGLE_DRIVE_TOKEN_PATH", "google_drive_token_path"
-        ),
-    )
-    google_drive_enabled: bool = Field(
-        default=False,
-        validation_alias=AliasChoices(
-            "GOOGLE_DRIVE_ENABLED", "google_drive_enabled"
-        ),
-    )
-
     # CORS origins allowed to call the local API. The default covers
     # Vite's common dev ports on localhost and loopback; deployments can
     # override this with a JSON list in ``CORS_ORIGINS``.
     cors_origins: list[str] = Field(
         default=[
-            "http://localhost:5175",
-            "http://127.0.0.1:5175",
             "http://localhost:5173",
             "http://localhost:5174",
             "http://127.0.0.1:5173",
