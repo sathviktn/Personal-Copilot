@@ -13,8 +13,7 @@ because they're queried directly during ingest and retrieval:
   ``DELETE WHERE file_path = ANY(...)`` cheap.
 * ``page_number`` is surfaced in citations on the frontend so the user
   can jump to the exact PDF page.
-* ``indexed_at`` will gate the Phase 2 watchdog's "is this file stale?"
-  decision.
+* ``indexed_at`` supports watcher and re-index diagnostics.
 * ``embedding`` is the vector we actually rank by. The ``vector(768)``
   width must match the embedding model's output (see ADR-001 and
   ``settings.embed_model``).
@@ -63,15 +62,24 @@ class ChunkRecord(Base):
     # file so a re-ingest that produces fewer chunks doesn't leave gaps.
     chunk_index: Mapped[int] = mapped_column(Integer, nullable=False)
 
-    # ``"local"`` / ``"drive"`` / ``"slack"``. Indexed implicitly by being
-    # short and selective; if cardinality grows past three a btree index
-    # will earn its keep.
+    # Connector identifier such as ``"local"`` or ``"google_drive"``.
+    # Indexed implicitly by being short and selective; if cardinality
+    # grows further a btree index will earn its keep.
     source_type: Mapped[str] = mapped_column(
         String(32), nullable=False, default="local"
     )
 
-    # When this row was last (re-)written. Timezone-aware so the watchdog
-    # can compare against ``os.stat().st_mtime`` deterministically.
+    # Retrieval namespace. ``raw`` chunks come directly from source
+    # documents; ``wiki`` chunks come from the Phase 2 LLM Wiki compiler.
+    namespace: Mapped[str] = mapped_column(String(32), nullable=False, default="raw")
+
+    # SHA-256 hash of the logical source content. Raw ingest uses this
+    # to skip unchanged files; wiki chunks use the hash of the generated
+    # wiki page content.
+    file_hash: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+
+    # When this row was last (re-)written. Timezone-aware so watcher
+    # code can compare against ``os.stat().st_mtime`` deterministically.
     indexed_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False
     )

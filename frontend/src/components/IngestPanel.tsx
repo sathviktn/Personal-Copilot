@@ -17,6 +17,7 @@ import {
   useState,
 } from "react";
 import {
+  FileUp,
   CheckCircle2,
   FolderOpen,
   Loader2,
@@ -25,6 +26,7 @@ import {
 } from "lucide-react";
 import { api, ApiError } from "../api/client";
 import type { IngestFileResult, IngestStatus } from "../api/client";
+import type { ThemeMode } from "./SettingsPage";
 
 /** Props for {@link IngestPanel}. */
 interface IngestPanelProps {
@@ -39,12 +41,22 @@ interface IngestPanelProps {
   chunkSize?: number;
   /** Token overlap between adjacent chunks. Falls back to server default when undefined. */
   chunkOverlap?: number;
+  /** Active app theme so the panel matches the surrounding shell. */
+  theme?: ThemeMode;
 }
 
 /** Imperative handle used by the chat composer ingest button. */
 export interface IngestPanelHandle {
   /** Open the native browser folder picker for the active chat. */
   openPicker: () => void;
+  /** Explicit alias for callers that want to name the folder flow. */
+  openFolderPicker: () => void;
+  /** Open the native browser file picker for one or more files. */
+  openFilePicker: () => void;
+  /** Start a Google Drive ingest inside the same polling/artifact flow. */
+  ingestGoogleDrive: (folderId: string) => Promise<void>;
+  /** Open the Google Drive OAuth connection flow. */
+  connectGoogleDrive: () => Promise<void>;
 }
 
 /** File input with Chromium's folder-picking extension. */
@@ -66,10 +78,16 @@ function folderLabel(files: File[]): string {
   return relative.split("/")[0] || "Selected folder";
 }
 
+/** Return the display name for a manual file selection. */
+function filesLabel(files: File[]): string {
+  if (files.length === 1) return files[0].name;
+  return "Selected files";
+}
+
 /** Split file artifacts into successful and failed groups. */
 function grouped(files: IngestFileResult[]) {
   return {
-    ingested: files.filter((file) => file.status === "ingested"),
+    added: files.filter((file) => file.status === "ingested"),
     failed: files.filter((file) => file.status === "failed"),
   };
 }
@@ -135,8 +153,10 @@ function FileResultList({
  * still fires `onChange`.
  */
 export const IngestPanel = forwardRef<IngestPanelHandle, IngestPanelProps>(
-  function IngestPanel({ onIngestComplete, showButton = true, chunkSize, chunkOverlap }, ref) {
-  const inputRef = useRef<DirectoryInput | null>(null);
+  function IngestPanel({ onIngestComplete, showButton = true, chunkSize, chunkOverlap, theme = "light" }, ref) {
+  const dark = theme === "dark";
+  const folderInputRef = useRef<DirectoryInput | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const pollRef = useRef<number | null>(null);
   const pollStartRef = useRef<number>(0);
   const completeFiredRef = useRef(false);
@@ -169,12 +189,20 @@ export const IngestPanel = forwardRef<IngestPanelHandle, IngestPanelProps>(
 
   const openPicker = useCallback(() => {
     if (status.state === "running") return;
-    inputRef.current?.click();
+    folderInputRef.current?.click();
   }, [status.state]);
 
-  useImperativeHandle(ref, () => ({ openPicker }), [openPicker]);
+  const openFilePicker = useCallback(() => {
+    if (status.state === "running") return;
+    fileInputRef.current?.click();
+  }, [status.state]);
 
-  function startPolling() {
+  const connectGoogleDrive = useCallback(async () => {
+    const { authorization_url } = await api.googleDriveAuthUrl();
+    window.open(authorization_url, "_blank", "noopener,noreferrer");
+  }, []);
+
+  const startPolling = useCallback(() => {
     stopPolling();
     pollStartRef.current = Date.now();
     completeFiredRef.current = false;
@@ -207,14 +235,55 @@ export const IngestPanel = forwardRef<IngestPanelHandle, IngestPanelProps>(
     }
 
     pollRef.current = window.setTimeout(poll, POLL_INTERVAL_MS);
-  }
+  }, [onIngestComplete]);
 
-  async function handleFilesSelected(e: React.ChangeEvent<HTMLInputElement>) {
-    const files = Array.from(e.target.files ?? []);
-    e.target.value = "";
-    if (files.length === 0 || status.state === "running") return;
+  const ingestGoogleDrive = useCallback(async (folderId: string) => {
+    const effectiveFolderId = folderId.trim() || "root";
+    setSubmitError(null);
+    setStatus({
+      state: "running",
+      progress: 0,
+      folder_label: `Google Drive: ${effectiveFolderId}`,
+      documents: 0,
+      documents_done: 0,
+      chunks: 0,
+      files: [],
+      error: null,
+    });
 
-    const label = folderLabel(files);
+    try {
+      await api.ingest({
+        source: {
+          type: "google_drive",
+          folder_id: effectiveFolderId,
+        },
+      });
+      startPolling();
+    } catch (err) {
+      const message =
+        err instanceof ApiError
+          ? err.message
+          : err instanceof Error
+            ? err.message
+            : "Ingestion failed";
+      setSubmitError(message);
+      setStatus((s) => ({ ...s, state: "error", error: message }));
+    }
+  }, [startPolling]);
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      openPicker,
+      openFolderPicker: openPicker,
+      openFilePicker,
+      ingestGoogleDrive,
+      connectGoogleDrive,
+    }),
+    [openPicker, openFilePicker, ingestGoogleDrive, connectGoogleDrive],
+  );
+
+  async function beginUpload(files: File[], label: string) {
     setSubmitError(null);
     setStatus({
       state: "running",
@@ -242,8 +311,25 @@ export const IngestPanel = forwardRef<IngestPanelHandle, IngestPanelProps>(
     }
   }
 
+  async function handleFolderSelected(e: React.ChangeEvent<HTMLInputElement>) {
+    const files = Array.from(e.target.files ?? []);
+    e.target.value = "";
+    if (files.length === 0 || status.state === "running") return;
+
+    const label = folderLabel(files);
+    await beginUpload(files, label);
+  }
+
+  async function handleFilesSelected(e: React.ChangeEvent<HTMLInputElement>) {
+    const files = Array.from(e.target.files ?? []);
+    e.target.value = "";
+    if (files.length === 0 || status.state === "running") return;
+
+    await beginUpload(files, filesLabel(files));
+  }
+
   const running = status.state === "running";
-  const { ingested, failed } = grouped(status.files);
+  const { added, failed } = grouped(status.files);
   const fillColour =
     status.state === "error"
       ? "bg-red-500"
@@ -256,57 +342,81 @@ export const IngestPanel = forwardRef<IngestPanelHandle, IngestPanelProps>(
   return (
     <div className="space-y-3">
       <input
-        ref={inputRef}
+        ref={folderInputRef}
         type="file"
         multiple
         className="hidden"
+        aria-label="Choose folder to ingest"
         // React does not type Chromium's directory picker attributes.
         referrerPolicy="no-referrer"
-        onChange={handleFilesSelected}
+        onChange={handleFolderSelected}
         {...{ webkitdirectory: "", directory: "" }}
+      />
+      <input
+        ref={fileInputRef}
+        type="file"
+        multiple
+        className="hidden"
+        aria-label="Choose files to ingest"
+        onChange={handleFilesSelected}
       />
 
       {showButton && (
-        <button
-          type="button"
-          onClick={openPicker}
-          disabled={running}
-          className="flex w-full items-center justify-center gap-2 rounded-md bg-neutral-900 px-3 py-2 text-sm font-medium text-white hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-50"
-        >
-          {running ? (
-            <Loader2 size={16} className="animate-spin" />
-          ) : (
-            <FolderOpen size={16} />
-          )}
-          {running ? "Ingesting folder" : "Choose Folder"}
-        </button>
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            onClick={openPicker}
+            disabled={running}
+            className="flex w-full items-center justify-center gap-2 rounded-md bg-neutral-900 px-3 py-2 text-sm font-medium text-white hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {running ? (
+              <Loader2 size={16} className="animate-spin" />
+            ) : (
+              <FolderOpen size={16} />
+            )}
+            {running ? "Adding" : "Choose Folder"}
+          </button>
+          <button
+            type="button"
+            onClick={openFilePicker}
+            disabled={running}
+            className="flex w-full items-center justify-center gap-2 rounded-md border border-neutral-300 bg-white px-3 py-2 text-sm font-medium text-neutral-800 hover:border-neutral-500 hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {running ? (
+              <Loader2 size={16} className="animate-spin" />
+            ) : (
+              <FileUp size={16} />
+            )}
+            {running ? "Adding" : "Choose Files"}
+          </button>
+        </div>
       )}
 
       {submitError && <p className="text-xs text-red-700">{submitError}</p>}
 
       {status.state !== "idle" && (
-        <div className="space-y-3 rounded-lg border border-neutral-200 bg-white p-3">
-          <div className="flex items-center gap-2 text-xs text-neutral-600">
+        <div className={dark ? "space-y-3 rounded-lg border border-neutral-800 bg-neutral-900 p-3" : "space-y-3 rounded-lg border border-neutral-200 bg-white p-3"}>
+          <div className={dark ? "flex items-center gap-2 text-xs text-neutral-300" : "flex items-center gap-2 text-xs text-neutral-600"}>
             <UploadCloud size={14} />
             <span className="min-w-0 truncate">
               {status.folder_label ?? "Selected folder"}
             </span>
           </div>
 
-          <div className="h-2 w-full overflow-hidden rounded-full bg-neutral-200">
+          <div className={dark ? "h-2 w-full overflow-hidden rounded-full bg-neutral-800" : "h-2 w-full overflow-hidden rounded-full bg-neutral-200"}>
             <div
               className={`h-full rounded-full transition-all duration-300 ${fillColour}`}
               style={{ width: `${Math.min(100, Math.max(0, status.progress))}%` }}
             />
           </div>
 
-          <div className="text-xs text-neutral-500">
+          <div className={dark ? "text-xs text-neutral-400" : "text-xs text-neutral-500"}>
             {running
               ? `${status.documents_done}/${status.documents || "?"} files scanned`
               : `${status.documents} files · ${status.chunks} chunks`}
           </div>
 
-          <FileResultList title="Ingested" files={ingested} tone="success" />
+          <FileResultList title="Added" files={added} tone="success" />
           <FileResultList title="Failed" files={failed} tone="danger" />
         </div>
       )}

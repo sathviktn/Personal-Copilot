@@ -9,12 +9,14 @@ tests never depend on the gitignored local `workspace/` folder.
 
 from io import BytesIO
 from pathlib import Path
+from urllib.parse import parse_qs, urlparse
 
 import pytest
 import pytest_asyncio
 from fastapi import HTTPException, UploadFile
 from fastapi.testclient import TestClient
 from langchain_core.documents import Document
+from test_google_drive_auth import FakeGoogleDriveHttpClient
 
 
 class FakeEmbeddings:
@@ -71,6 +73,205 @@ def test_health_endpoint(client: TestClient) -> None:
 
     assert resp.status_code == 200
     assert resp.json()["status"] == "ok"
+
+
+def test_google_drive_auth_url_requires_config(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The auth URL endpoint reports missing Google OAuth env vars clearly."""
+    import app.main as main_module
+
+    monkeypatch.setattr(main_module.settings, "google_drive_enabled", True)
+    monkeypatch.setattr(main_module.settings, "google_drive_client_id", "")
+    monkeypatch.setattr(main_module.settings, "google_drive_client_secret", "")
+
+    resp = client.get("/google-drive/auth/url")
+
+    assert resp.status_code == 400
+    assert "GOOGLE_CLIENT_ID" in resp.json()["detail"]
+
+
+def test_google_drive_routes_are_disabled_by_default(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Drive auth/status routes should stay gated off until the OAuth app exists."""
+    import app.main as main_module
+
+    monkeypatch.setattr(main_module.settings, "google_drive_enabled", False)
+
+    auth_resp = client.get("/google-drive/auth/url")
+    status_resp = client.get("/google-drive/status")
+
+    assert auth_resp.status_code == 404
+    assert auth_resp.json()["detail"] == "Google Drive integration is disabled"
+    assert status_resp.status_code == 404
+    assert status_resp.json()["detail"] == "Google Drive integration is disabled"
+
+
+def test_google_drive_auth_url_endpoint_returns_url(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The auth URL endpoint exposes the browser URL without leaking secrets."""
+    import app.main as main_module
+
+    monkeypatch.setattr(main_module.settings, "google_drive_enabled", True)
+    monkeypatch.setattr(main_module.settings, "google_drive_client_id", "client-123")
+    monkeypatch.setattr(
+        main_module.settings, "google_drive_client_secret", "secret-456"
+    )
+    monkeypatch.setattr(
+        main_module.settings,
+        "google_drive_redirect_uri",
+        "http://localhost:8000/google-drive/auth/callback",
+    )
+    monkeypatch.setattr(
+        main_module.settings,
+        "google_drive_token_path",
+        str(tmp_path / "google-drive-token.json"),
+    )
+
+    resp = client.get("/google-drive/auth/url", params={"state": "local-dev"})
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["authorization_url"].startswith(
+        "https://accounts.google.com/o/oauth2/v2/auth?"
+    )
+    assert "client-123" in body["authorization_url"]
+    assert "secret-456" not in body["authorization_url"]
+
+
+def test_google_drive_auth_callback_saves_token(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The OAuth callback endpoint exchanges the code and stores token JSON."""
+    import app.main as main_module
+
+    token_path = tmp_path / "google-drive-token.json"
+    monkeypatch.setattr(main_module.settings, "google_drive_enabled", True)
+    monkeypatch.setattr(main_module.settings, "google_drive_client_id", "client-123")
+    monkeypatch.setattr(
+        main_module.settings, "google_drive_client_secret", "secret-456"
+    )
+    monkeypatch.setattr(
+        main_module.settings,
+        "google_drive_redirect_uri",
+        "http://localhost:8000/google-drive/auth/callback",
+    )
+    monkeypatch.setattr(
+        main_module.settings,
+        "google_drive_token_path",
+        str(token_path),
+    )
+    main_module.app.state.http_client = FakeGoogleDriveHttpClient(
+        payload={
+            "access_token": "access-token",
+            "refresh_token": "refresh-token",
+            "expires_in": 3600,
+            "token_type": "Bearer",
+        }
+    )
+    client.cookies.set("google_drive_auth_state", "local-dev")
+
+    resp = client.get(
+        "/google-drive/auth/callback",
+        params={"code": "oauth-code", "state": "local-dev"},
+    )
+
+    assert resp.status_code == 200
+    assert resp.json() == {
+        "status": "authenticated",
+        "token_saved": True,
+        "token_path": str(token_path),
+    }
+    assert token_path.exists()
+
+
+def test_google_drive_auth_url_sets_state_cookie(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The auth URL endpoint generates and stores an OAuth state nonce."""
+    import app.main as main_module
+
+    monkeypatch.setattr(main_module.settings, "google_drive_enabled", True)
+    monkeypatch.setattr(main_module.settings, "google_drive_client_id", "client-123")
+    monkeypatch.setattr(
+        main_module.settings, "google_drive_client_secret", "secret-456"
+    )
+    monkeypatch.setattr(
+        main_module.settings,
+        "google_drive_token_path",
+        str(tmp_path / "google-drive-token.json"),
+    )
+
+    resp = client.get("/google-drive/auth/url")
+
+    assert resp.status_code == 200
+    state = parse_qs(urlparse(resp.json()["authorization_url"]).query)["state"][0]
+    assert state
+    assert client.cookies.get("google_drive_auth_state") == state
+
+
+def test_google_drive_auth_callback_rejects_invalid_state(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The OAuth callback must reject requests with the wrong state value."""
+    import app.main as main_module
+
+    token_path = tmp_path / "google-drive-token.json"
+    monkeypatch.setattr(main_module.settings, "google_drive_enabled", True)
+    monkeypatch.setattr(main_module.settings, "google_drive_client_id", "client-123")
+    monkeypatch.setattr(
+        main_module.settings, "google_drive_client_secret", "secret-456"
+    )
+    monkeypatch.setattr(
+        main_module.settings,
+        "google_drive_token_path",
+        str(token_path),
+    )
+    main_module.app.state.http_client = FakeGoogleDriveHttpClient(
+        payload={
+            "access_token": "access-token",
+            "refresh_token": "refresh-token",
+            "expires_in": 3600,
+            "token_type": "Bearer",
+        }
+    )
+    client.cookies.set("google_drive_auth_state", "expected-state")
+
+    resp = client.get(
+        "/google-drive/auth/callback",
+        params={"code": "oauth-code", "state": "wrong-state"},
+    )
+
+    assert resp.status_code == 400
+    assert resp.json()["detail"] == "Invalid Google Drive OAuth state"
+    assert main_module.app.state.http_client.requests == []
+    assert not token_path.exists()
+
+
+def test_google_drive_status_reports_saved_token(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The frontend needs a cheap status probe before opening OAuth again."""
+    import app.main as main_module
+
+    token_path = tmp_path / "google-drive-token.json"
+    monkeypatch.setattr(main_module.settings, "google_drive_enabled", True)
+    token_path.write_text('{"access_token": "drive-access-token"}', encoding="utf-8")
+    monkeypatch.setattr(
+        main_module.settings,
+        "google_drive_token_path",
+        str(token_path),
+    )
+
+    resp = client.get("/google-drive/status")
+
+    assert resp.status_code == 200
+    assert resp.json() == {
+        "connected": True,
+        "token_path": str(token_path),
+    }
 
 
 @pytest.mark.asyncio
@@ -134,6 +335,156 @@ def test_ingest_endpoint_accepts_folder(
 
     assert resp.status_code in (200, 202)
     assert resp.json().get("status") == "started"
+
+
+def test_ingest_endpoint_accepts_typed_local_source(
+    require_db,
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """POST /ingest accepts the Phase 2 discriminated source payload."""
+    import app.services.ingestion as ingestion_module
+
+    monkeypatch.setattr(ingestion_module, "get_embeddings", lambda: FakeEmbeddings())
+    vault = tmp_path / "typed-ingest-corpus"
+    vault.mkdir()
+    (vault / "notes.md").write_text(
+        "# Notes\n\nSat works on local RAG.",
+        encoding="utf-8",
+    )
+
+    resp = client.post(
+        "/ingest",
+        json={"source": {"type": "local", "folder_path": str(vault)}},
+    )
+
+    assert resp.status_code in (200, 202)
+    assert resp.json().get("status") == "started"
+
+
+def test_wiki_status_endpoint(client: TestClient) -> None:
+    """GET /wiki/status exposes compiler state without requiring Ollama."""
+    resp = client.get("/wiki/status")
+
+    assert resp.status_code == 200
+    assert resp.json()["state"] in {"idle", "running", "done", "error"}
+
+
+@pytest.mark.asyncio
+async def test_compile_wiki_rejects_concurrent_job() -> None:
+    """Manual wiki compiles should not spawn parallel background jobs."""
+    import app.main as main_module
+
+    original_status = dict(main_module._wiki_status)
+    main_module._wiki_status.update(state="running", error=None)
+    try:
+        with pytest.raises(HTTPException) as exc_info:
+            await main_module.compile_wiki(FakeBackgroundTasks())
+    finally:
+        main_module._wiki_status.update(original_status)
+
+    assert exc_info.value.status_code == 409
+    assert "already running" in exc_info.value.detail
+
+
+@pytest.mark.asyncio
+async def test_compile_wiki_marks_status_running_before_background_task() -> None:
+    """The endpoint should close the double-click race before the task starts."""
+    import app.main as main_module
+
+    original_status = dict(main_module._wiki_status)
+    main_module._wiki_status.update(state="idle", error=None)
+    background = FakeBackgroundTasks()
+    try:
+        response = await main_module.compile_wiki(background)
+
+        assert response.status == "started"
+        assert main_module._wiki_status["state"] == "running"
+        assert len(background.tasks) == 1
+    finally:
+        main_module._wiki_status.update(original_status)
+
+
+def test_watcher_status_endpoint(client: TestClient) -> None:
+    """GET /watcher/status exposes opt-in watcher state."""
+    resp = client.get("/watcher/status")
+
+    assert resp.status_code == 200
+    assert resp.json()["state"] in {"idle", "running", "error"}
+
+
+@pytest.mark.asyncio
+async def test_watcher_loop_marks_status_error_on_poll_failure(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Polling failures should stop reporting the watcher as running."""
+    import app.main as main_module
+    from app.services.watcher import WatcherService
+
+    async def fail_ingest(_: Path) -> None:
+        raise RuntimeError("database unavailable")
+
+    note = tmp_path / "notes.md"
+    note.write_text("# Before", encoding="utf-8")
+    watcher = WatcherService(
+        folder_path=tmp_path,
+        on_change=fail_ingest,
+        debounce_seconds=0,
+    )
+    watcher.start()
+    note.write_text("# After", encoding="utf-8")
+    monkeypatch.setattr(main_module, "_watcher", watcher)
+
+    await main_module._watcher_loop()
+
+    status = watcher.status()
+    assert status.state == "error"
+    assert status.error == "database unavailable"
+
+
+@pytest.mark.asyncio
+async def test_watcher_start_rejects_project_source_folder(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Manual watcher start must not monitor the application source tree."""
+    import app.main as main_module
+
+    monkeypatch.setattr(
+        main_module.settings,
+        "docs_folder",
+        str(main_module.PROJECT_ROOT),
+    )
+    monkeypatch.setattr(main_module, "_watcher", None)
+    monkeypatch.setattr(main_module, "_watcher_task", None)
+    monkeypatch.setattr(main_module, "_watcher_folder_path", None)
+
+    with pytest.raises(HTTPException) as exc_info:
+        await main_module.watcher_start()
+
+    assert exc_info.value.status_code == 400
+    assert "workspace/" in exc_info.value.detail
+
+
+def test_ensure_watcher_skips_project_source_folder(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Auto-start should ignore repo paths instead of watching README/docs."""
+    import app.main as main_module
+
+    class ForbiddenWatcherService:
+        def __init__(self, *args, **kwargs) -> None:
+            raise AssertionError("source folders should not be watched")
+
+    monkeypatch.setattr(main_module, "WatcherService", ForbiddenWatcherService)
+    monkeypatch.setattr(main_module, "_watcher", None)
+    monkeypatch.setattr(main_module, "_watcher_task", None)
+    monkeypatch.setattr(main_module, "_watcher_folder_path", None)
+
+    main_module._ensure_watcher_for_folder(main_module.PROJECT_ROOT / "backend")
+
+    assert main_module._watcher is None
 
 
 def test_ingest_upload_accepts_folder_files(
@@ -381,12 +732,25 @@ async def test_run_ingest_updates_done_status(monkeypatch: pytest.MonkeyPatch) -
     """Background folder ingest should mark the status store done on success."""
     import app.main as main_module
 
+    scheduled_wiki: list[float] = []
+    started_watchers: list[str] = []
+
     class FakeIngestService:
         async def ingest_folder(self, folder_path, source_type, progress):
             progress("scanned", 0, 1)
             return {"documents": 1, "chunks": 2, "files": [{"file_path": "a.md"}]}
 
     monkeypatch.setattr(main_module, "IngestService", FakeIngestService)
+    monkeypatch.setattr(
+        main_module,
+        "_schedule_wiki_compile",
+        lambda debounce_seconds=None: scheduled_wiki.append(debounce_seconds or 0),
+    )
+    monkeypatch.setattr(
+        main_module,
+        "_ensure_watcher_for_folder",
+        lambda folder_path: started_watchers.append(folder_path),
+    )
     main_module._reset_ingest_status("manual")
 
     await main_module._run_ingest("/tmp/vault", "local")
@@ -394,6 +758,8 @@ async def test_run_ingest_updates_done_status(monkeypatch: pytest.MonkeyPatch) -
     snapshot = main_module._ingest_status.snapshot()
     assert snapshot["state"] == "done"
     assert snapshot["chunks"] == 2
+    assert started_watchers == ["/tmp/vault"]
+    assert len(scheduled_wiki) == 1
 
 
 @pytest.mark.asyncio
@@ -415,6 +781,65 @@ async def test_run_ingest_records_background_failure(
     snapshot = main_module._ingest_status.snapshot()
     assert snapshot["state"] == "error"
     assert snapshot["error"] == "ingest failed"
+
+
+@pytest.mark.asyncio
+async def test_watcher_change_ingests_only_changed_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Watcher changes should replace only the touched file's raw chunks."""
+    import app.main as main_module
+
+    changed_file = tmp_path / "notes.md"
+    changed_file.write_text("# Notes", encoding="utf-8")
+    scheduled_wiki: list[float] = []
+    ingested_paths: list[Path] = []
+
+    class FakeIngestService:
+        async def ingest_local_path(self, folder_path, file_path, namespace="raw"):
+            assert folder_path == tmp_path
+            assert namespace == "raw"
+            ingested_paths.append(file_path)
+
+    monkeypatch.setattr(main_module, "IngestService", FakeIngestService)
+    monkeypatch.setattr(
+        main_module,
+        "_schedule_wiki_compile",
+        lambda debounce_seconds=None: scheduled_wiki.append(debounce_seconds or 0),
+    )
+
+    await main_module._watcher_ingest(changed_file, folder_path=tmp_path)
+
+    assert ingested_paths == [changed_file]
+    assert len(scheduled_wiki) == 1
+
+
+@pytest.mark.asyncio
+async def test_watcher_change_deletes_removed_file_chunks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Watcher deletes should remove only the deleted file's raw chunks."""
+    import app.main as main_module
+
+    deleted_file = tmp_path / "notes.md"
+    scheduled_wiki: list[float] = []
+    deleted_paths: list[tuple[Path, Path, str]] = []
+
+    class FakeIngestService:
+        async def delete_local_path(self, folder_path, file_path, namespace="raw"):
+            deleted_paths.append((folder_path, file_path, namespace))
+
+    monkeypatch.setattr(main_module, "IngestService", FakeIngestService)
+    monkeypatch.setattr(
+        main_module,
+        "_schedule_wiki_compile",
+        lambda debounce_seconds=None: scheduled_wiki.append(debounce_seconds or 0),
+    )
+
+    await main_module._watcher_ingest(deleted_file, folder_path=tmp_path)
+
+    assert deleted_paths == [(tmp_path, deleted_file, "raw")]
+    assert len(scheduled_wiki) == 1
 
 
 @pytest.mark.asyncio
@@ -496,6 +921,60 @@ async def test_ingest_initializes_status_before_background_task() -> None:
     assert main_module._ingest_status.snapshot()["state"] == "running"
     assert main_module._ingest_status.snapshot()["folder_label"] == "/tmp/new-vault"
     assert len(background.tasks) == 1
+
+
+@pytest.mark.asyncio
+async def test_ingest_initializes_status_for_google_drive_background_task(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Drive ingests should expose a readable label on the polling endpoint."""
+    import app.main as main_module
+    from app.models.schemas import IngestRequest
+
+    monkeypatch.setattr(main_module.settings, "google_drive_enabled", True)
+    main_module._ingest_status.complete(
+        {"documents": 1, "chunks": 2, "files": [{"file_path": "old.md"}]}
+    )
+    background = FakeBackgroundTasks()
+
+    resp = await main_module.ingest(
+        IngestRequest.model_validate(
+            {"source": {"type": "google_drive", "folder_id": "root"}}
+        ),
+        background,
+    )
+
+    assert resp == {"status": "started"}
+    assert main_module._ingest_status.snapshot()["state"] == "running"
+    assert (
+        main_module._ingest_status.snapshot()["folder_label"]
+        == "Google Drive: root"
+    )
+    assert len(background.tasks) == 1
+
+
+@pytest.mark.asyncio
+async def test_ingest_rejects_google_drive_when_disabled(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Drive ingest requests should be blocked behind the backend feature flag."""
+    import app.main as main_module
+    from app.models.schemas import IngestRequest
+
+    monkeypatch.setattr(main_module.settings, "google_drive_enabled", False)
+    background = FakeBackgroundTasks()
+
+    with pytest.raises(HTTPException) as exc_info:
+        await main_module.ingest(
+            IngestRequest.model_validate(
+                {"source": {"type": "google_drive", "folder_id": "root"}}
+            ),
+            background,
+        )
+
+    assert exc_info.value.status_code == 404
+    assert exc_info.value.detail == "Google Drive integration is disabled"
+    assert background.tasks == []
 
 
 @pytest.mark.asyncio
@@ -731,6 +1210,8 @@ def test_cors_allows_localhost_and_loopback_dev_origins() -> None:
 
     assert cors_middleware.kwargs["allow_origins"] is main_module.settings.cors_origins
     assert set(main_module.settings.cors_origins) == {
+        "http://localhost:5175",
+        "http://127.0.0.1:5175",
         "http://localhost:5173",
         "http://localhost:5174",
         "http://127.0.0.1:5173",

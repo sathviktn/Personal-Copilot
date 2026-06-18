@@ -24,9 +24,10 @@
  *
  * `import.meta.env.VITE_API_URL` is injected at build time by Vite (any
  * env var prefixed with `VITE_` is exposed to client code). The default
- * matches `uvicorn`'s default bind in the README quickstart.
+ * defaults to same-origin for local Vite proxying, while Docker and
+ * deployed setups can still override it with `VITE_API_URL`.
  */
-const BASE_URL = (import.meta.env.VITE_API_URL ?? "http://localhost:8000").replace(
+const BASE_URL = (import.meta.env.VITE_API_URL ?? "").replace(
   /\/+$/,
   "",
 );
@@ -43,15 +44,33 @@ export interface HealthResponse {
   db: boolean;
 }
 
-/** Request body of `POST /ingest`. */
-export interface IngestRequest {
+/** Typed local-folder source config. */
+export interface LocalSourceConfig {
+  type: "local";
   /** Absolute filesystem path on the host running the API. */
   folder_path: string;
-  /**
-   * Which source connector to use. Only "local" is implemented in
-   * Phase 1; the others are reserved.
-   */
-  source_type?: "local" | "drive" | "slack";
+}
+
+/** Typed Google Drive source config. */
+export interface GoogleDriveSourceConfig {
+  type: "google_drive";
+  folder_id: string;
+}
+
+/** Request body of `POST /ingest`. */
+export interface IngestRequest {
+  source: LocalSourceConfig | GoogleDriveSourceConfig;
+}
+
+/** Response body of `GET /google-drive/auth/url`. */
+export interface GoogleDriveAuthUrlResponse {
+  authorization_url: string;
+}
+
+/** Response body of `GET /google-drive/status`. */
+export interface GoogleDriveStatus {
+  connected: boolean;
+  token_path: string;
 }
 
 /** Response body of `POST /ingest`. Background tasks return immediately. */
@@ -99,6 +118,7 @@ export interface QueryRequest {
  */
 export interface QuerySource {
   file_path: string;
+  namespace?: "raw" | "wiki" | string;
   page_number?: number | null;
   chunk_index?: number | null;
   /** Cosine similarity in [-1, 1]; 1 = identical. */
@@ -138,6 +158,30 @@ export interface IngestStatus {
   /** Per-file artifact rows for the active ingest job. */
   files: IngestFileResult[];
   /** Short error message; null on success. */
+  error: string | null;
+}
+
+/** Response body of `POST /wiki/compile`. */
+export interface WikiCompileResponse {
+  status: string;
+  pages: number;
+  chunks: number;
+}
+
+/** Response body of `GET /wiki/status`. */
+export interface WikiStatus {
+  state: "idle" | "running" | "done" | "error";
+  pages: number;
+  chunks: number;
+  last_compiled_at: string | null;
+  error: string | null;
+}
+
+/** Response body of `GET /watcher/status` and watcher mutations. */
+export interface WatcherStatus {
+  state: "idle" | "running" | "error";
+  folder_path: string | null;
+  last_event_path: string | null;
   error: string | null;
 }
 
@@ -275,6 +319,14 @@ export const api = {
   ingestUpload: (files: File[], folderLabel: string, chunkSize?: number, chunkOverlap?: number) =>
     ingestUpload(files, folderLabel, chunkSize, chunkOverlap),
 
+  /** Fetch the OAuth browser URL used to connect a local Drive token. */
+  googleDriveAuthUrl: () =>
+    request<GoogleDriveAuthUrlResponse>("/google-drive/auth/url"),
+
+  /** Poll whether a local Google Drive token has already been saved. */
+  googleDriveStatus: () =>
+    request<GoogleDriveStatus>("/google-drive/status"),
+
   /** Ask a grounded question over the indexed corpus. */
   query: (req: QueryRequest) =>
     request<QueryResponse>("/query", {
@@ -284,4 +336,22 @@ export const api = {
 
   /** Poll for ingest progress. Frontend hits this once per second. */
   ingestStatus: () => request<IngestStatus>("/ingest/status"),
+
+  /** Start a manual LLM Wiki compile in the background. */
+  compileWiki: () =>
+    request<WikiCompileResponse>("/wiki/compile", { method: "POST" }),
+
+  /** Poll current LLM Wiki compiler status. */
+  wikiStatus: () => request<WikiStatus>("/wiki/status"),
+
+  /** Start the opt-in local folder watcher. */
+  startWatcher: () =>
+    request<WatcherStatus>("/watcher/start", { method: "POST" }),
+
+  /** Stop the opt-in local folder watcher. */
+  stopWatcher: () =>
+    request<WatcherStatus>("/watcher/stop", { method: "POST" }),
+
+  /** Poll current watcher status. */
+  watcherStatus: () => request<WatcherStatus>("/watcher/status"),
 };

@@ -1,24 +1,24 @@
 """Personal Copilot FastAPI entrypoint.
 
-Wires the three Phase 1 endpoints — ``/health``, ``/ingest``,
-``/query`` — and the polling companion ``/ingest/status``. The app's
-lifespan handler runs :func:`~app.core.database.init_db` on startup so
-that pgvector is installed and tables exist before the first request.
+Wires the Phase 2 API surface: health, ingest progress, wiki compile,
+watcher controls, and grounded query. The app's lifespan handler runs
+:func:`~app.core.database.init_db` on startup so pgvector is installed
+and tables exist before the first request.
 
-The strict-grounding system prompt is defined here as a module constant
-rather than living in its own file because (a) Phase 1's whole RAG
-"chain" is a dozen lines and (b) the refusal sentence is the
-load-bearing piece of the project's no-hallucination guarantee — keeping
-it next to the route that uses it makes that contract obvious.
+Query behavior delegates to :class:`app.services.rag_service.RagService`
+so the strict-grounding contract is isolated and testable: retrieve wiki
+chunks first, fall back to raw chunks, and refuse when the answer is not
+in the indexed context.
 """
 
 import asyncio
 import logging
+import secrets
 import shutil
 import tempfile
-import time
 from contextlib import asynccontextmanager
 from copy import deepcopy
+from datetime import datetime, timezone
 from pathlib import Path, PureWindowsPath
 from threading import RLock
 
@@ -30,196 +30,106 @@ from fastapi import (
     Form,
     HTTPException,
     Request,
+    Response,
     UploadFile,
 )
 from fastapi.middleware.cors import CORSMiddleware
 from langchain_core.documents import Document
-from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_ollama import ChatOllama
 from sqlalchemy import text
 
 from app.core.config import settings
 from app.core.database import AsyncSessionLocal, engine, init_db
+from app.models.chunk import ChunkRecord
 from app.models.schemas import (
+    GoogleDriveAuthCallbackResponse,
+    GoogleDriveAuthUrlResponse,
+    GoogleDriveSourceConfig,
+    GoogleDriveStatusResponse,
     HealthResponse,
     IngestRequest,
+    LocalSourceConfig,
     QueryRequest,
     QueryResponse,
-    QuerySource,
+    WatcherStatusResponse,
+    WikiCompileResponse,
+    WikiStatusResponse,
+)
+from app.services.google_drive_auth import (
+    GoogleDriveAuthError,
+    GoogleDriveAuthService,
 )
 from app.services.ingestion import IngestService
+from app.services.rag_service import (
+    MODE_CONFIGS,
+    REFUSAL,
+    OllamaAnswerer,
+    RagService,
+)
+from app.services.rag_service import (
+    _build_retrieval_query as _rag_retrieval_query,
+)
+from app.services.rag_service import (
+    _merge_current_artifact_results as _rag_merge_current_artifact_results,
+)
+from app.services.rag_service import (
+    _system_prompt_for_mode as _rag_system_prompt_for_mode,
+)
 from app.services.retrieval import RetrievalService
+from app.services.watcher import WatcherService
+from app.services.wiki_compiler import WikiCompiler
 
 logger = logging.getLogger(__name__)
 
 # Surfaced in ``/health`` so the frontend can warn when API and UI fall
 # out of sync after a deploy. Bump on every breaking schema change.
 VERSION = "0.1.0"
-
-# The exact sentence the LLM must emit when retrieval comes up empty or
-# the retrieved context doesn't contain the answer. Tested verbatim in
-# ``test_api.py::test_query_refuses_off_topic``; do not edit casually.
-REFUSAL = "I don't have that information in your documents."
-
-# Per-mode retrieval and generation parameters.
-#
-# top_k    — how many chunks to pull from pgvector
-# num_ctx  — Ollama context window (tokens); larger = slower but sees more
-# style    — appended to the system prompt to guide answer depth/format
-#
-# "fast" is tuned for snappy answers (like a chat app); "high" uses the
-# bulk of qwen3:14b's context window and asks for structured, exhaustive
-# responses. "medium" is the everyday default.
-_MODE_CONFIGS: dict[str, dict] = {
-    "fast": {
-        "top_k": 5,
-        "num_ctx": 4096,
-        "style": "Be brief and direct. Answer in 1–3 sentences maximum.",
-    },
-    "medium": {
-        "top_k": 10,
-        "num_ctx": 8192,
-        "style": "",
-    },
-    "high": {
-        "top_k": 20,
-        "num_ctx": 32768,
-        "style": (
-            "Be comprehensive and thorough. Use markdown headers and bullet points "
-            "where appropriate. Cover every relevant aspect found in the context."
-        ),
-    },
-}
-
-_BASE_SYSTEM_PROMPT = (
-    "/no_think\n"
-    "You are a personal knowledge assistant for the user.\n"
-    "Answer using ONLY the provided context. Do not use outside knowledge.\n"
-    "If the answer is not in the context, respond with EXACTLY this sentence "
-    "and nothing else:\n"
-    f'"{REFUSAL}"'
+UPLOAD_TEMP_PREFIX = "personal-copilot-upload-"
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+PROJECT_WORKSPACE = (PROJECT_ROOT / "workspace").resolve()
+WATCHER_PROJECT_SOURCE_DETAIL = (
+    "Watcher can only monitor uploaded document folders or workspace/."
 )
 
 
-def _system_prompt_for_mode(mode: str) -> str:
-    """Return the system prompt with the mode's answer-style instruction appended.
+def _is_relative_to(path: Path, parent: Path) -> bool:
+    """Return whether ``path`` sits under ``parent`` across Python versions."""
+    try:
+        path.relative_to(parent)
+    except ValueError:
+        return False
+    return True
 
-    ``/no_think`` is a qwen3-specific directive that suppresses its reasoning
-    trace; if/when the LLM is swapped this prefix needs revisiting.
+
+def _watcher_folder_allowed(folder_path: Path) -> bool:
+    """Keep file watching focused on user documents, not app source files.
+
+    External absolute paths are valid because a user may keep documents
+    outside this repo. Paths inside the repo are only valid when they sit
+    under the gitignored ``workspace/`` folder that AGENTS.md reserves for
+    personal documents.
     """
-    style = _MODE_CONFIGS.get(mode, _MODE_CONFIGS["medium"])["style"]
-    if style:
-        return f"{_BASE_SYSTEM_PROMPT}\n{style}"
-    return _BASE_SYSTEM_PROMPT
+    resolved_folder = folder_path.resolve()
+    if not _is_relative_to(resolved_folder, PROJECT_ROOT):
+        return True
+    return _is_relative_to(resolved_folder, PROJECT_WORKSPACE)
 
 
-# Keep the module-level constant for the refusal test which imports it directly.
-SYSTEM_PROMPT = _BASE_SYSTEM_PROMPT
-
-GREETING_RESPONSE = "Hi, how can I help you?"
-GREETING_INPUTS = {
-    "hi",
-    "hi there",
-    "hello",
-    "hey",
-    "hey there",
-    "good morning",
-    "good afternoon",
-    "good evening",
-}
-CURRENT_ARTIFACT_PRIORITY_MARGIN = 0.05
-UPLOAD_TEMP_PREFIX = "personal-copilot-upload-"
+def _require_watchable_folder(folder_path: Path) -> Path:
+    """Validate manual watcher targets and return their resolved path."""
+    resolved_folder = folder_path.resolve()
+    if not _watcher_folder_allowed(resolved_folder):
+        raise HTTPException(status_code=400, detail=WATCHER_PROJECT_SOURCE_DETAIL)
+    return resolved_folder
 
 
-def _is_small_talk(question: str) -> bool:
-    """Return true for simple greetings that should not pay the RAG/LLM cost."""
-    normalized = question.strip().lower().rstrip("!.?")
-    return normalized in GREETING_INPUTS
-
-
-def _build_retrieval_query(req: QueryRequest) -> str:
-    """Return the embedding query without metadata or chat-history dilution.
-
-    Current-chat artifact filenames are used later as metadata filters,
-    not appended to the text sent to the embedding model.
-    """
-    return req.question
-
-
-def _clean_artifact_files(artifact_files: list[str]) -> list[str]:
-    """Return non-empty artifact paths in original order without duplicates."""
-    seen: set[str] = set()
-    cleaned: list[str] = []
-    for file_path in artifact_files:
-        stripped = file_path.strip()
-        normalized = _normalize_file_path(stripped)
-        if not stripped or normalized in seen:
-            continue
-        seen.add(normalized)
-        cleaned.append(stripped)
-    return cleaned
-
-
-def _normalize_file_path(file_path: str) -> str:
-    """Normalize paths for current-artifact matching across OS separators."""
-    return file_path.replace("\\", "/").strip().lower().strip("/")
-
-
-def _candidate_top_k(effective_top_k: int, req: QueryRequest) -> int:
-    """Fetch extra candidates when hints exist so artifact chunks can surface."""
-    if not _clean_artifact_files(req.artifact_files):
-        return effective_top_k
-    return min(50, max(effective_top_k, effective_top_k * 3))
-
-
-def _merge_current_artifact_results(
-    current_results: list[Document],
-    global_results: list[Document],
-    limit: int,
-) -> list[Document]:
-    """Return strong current-chat artifact chunks first, then best fallback chunks."""
-    candidates: list[tuple[Document, bool]] = []
-    seen: set[tuple[str, int | None, int | None]] = set()
-    for doc, is_current in [
-        *((doc, True) for doc in current_results),
-        *((doc, False) for doc in global_results),
-    ]:
-        key = (
-            doc.metadata["file_path"],
-            doc.metadata.get("page_number"),
-            doc.metadata.get("chunk_index"),
+def _require_google_drive_enabled() -> None:
+    """Reject Drive routes until the project has a real OAuth app to use."""
+    if not settings.google_drive_enabled:
+        raise HTTPException(
+            status_code=404,
+            detail="Google Drive integration is disabled",
         )
-        if key in seen:
-            continue
-        seen.add(key)
-        candidates.append((doc, is_current))
-
-    best_score = max(
-        (float(doc.metadata.get("score") or 0.0) for doc, _ in candidates),
-        default=0.0,
-    )
-    candidates.sort(
-        key=lambda item: (
-            0
-            if item[1]
-            and float(item[0].metadata.get("score") or 0.0)
-            >= best_score - CURRENT_ARTIFACT_PRIORITY_MARGIN
-            else 1,
-            -float(item[0].metadata.get("score") or 0.0),
-        )
-    )
-    return [doc for doc, _ in candidates[:limit]]
-
-
-def _conversation_context_prompt(req: QueryRequest) -> str:
-    """Return recent chat context for reference resolution, not grounding."""
-    context = (req.conversation_context or "").strip()
-    if not context:
-        return ""
-    return (
-        "Conversation context (not authoritative; use only to resolve references):\n"
-        f"{context}\n\n"
-    )
 
 
 async def _cleanup_orphan_upload_dirs() -> None:
@@ -320,7 +230,111 @@ async def health(request: Request) -> HealthResponse:
     )
 
 
-# Process-local ingestion state. Phase 1 is single-process and single-user, so
+@app.get(
+    "/google-drive/auth/url",
+    response_model=GoogleDriveAuthUrlResponse,
+)
+async def google_drive_auth_url(
+    response: Response,
+    state: str | None = None,
+) -> GoogleDriveAuthUrlResponse:
+    """Return the Google Drive OAuth browser URL.
+
+    The endpoint does not redirect automatically. The frontend can show
+    or open the URL while keeping the backend responsible for OAuth
+    config validation.
+    """
+    _require_google_drive_enabled()
+    try:
+        oauth_state = state or secrets.token_urlsafe(32)
+        authorization_url = GoogleDriveAuthService().build_authorization_url(
+            state=oauth_state
+        )
+    except GoogleDriveAuthError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    response.set_cookie(
+        "google_drive_auth_state",
+        oauth_state,
+        httponly=True,
+        samesite="lax",
+    )
+    return GoogleDriveAuthUrlResponse(authorization_url=authorization_url)
+
+
+@app.get(
+    "/google-drive/auth/callback",
+    response_model=GoogleDriveAuthCallbackResponse,
+)
+async def google_drive_auth_callback(
+    request: Request,
+    code: str,
+    state: str | None = None,
+) -> GoogleDriveAuthCallbackResponse:
+    """Exchange Google's OAuth callback code and save the local token JSON."""
+    _require_google_drive_enabled()
+    expected_state = request.cookies.get("google_drive_auth_state")
+    if not state or not expected_state or state != expected_state:
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid Google Drive OAuth state",
+        )
+    google_drive_auth = GoogleDriveAuthService()
+    try:
+        await _exchange_google_drive_auth_code(
+            google_drive_auth=google_drive_auth,
+            request=request,
+            code=code,
+        )
+    except GoogleDriveAuthError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except httpx.HTTPError as exc:
+        logger.error("Google Drive token exchange failed: %s", exc)
+        raise HTTPException(
+            status_code=502,
+            detail="Google Drive token exchange failed",
+        ) from exc
+    return GoogleDriveAuthCallbackResponse(
+        status="authenticated",
+        token_saved=google_drive_auth.has_token(),
+        token_path=str(google_drive_auth.google_drive_token_path),
+    )
+
+
+@app.get(
+    "/google-drive/status",
+    response_model=GoogleDriveStatusResponse,
+)
+async def google_drive_status() -> GoogleDriveStatusResponse:
+    """Return whether a persisted Drive token currently exists locally."""
+    _require_google_drive_enabled()
+    google_drive_auth = GoogleDriveAuthService()
+    return GoogleDriveStatusResponse(
+        connected=google_drive_auth.has_token(),
+        token_path=str(google_drive_auth.google_drive_token_path),
+    )
+
+
+async def _exchange_google_drive_auth_code(
+    google_drive_auth: GoogleDriveAuthService,
+    request: Request,
+    code: str,
+) -> None:
+    """Exchange a callback code with a shared or short-lived HTTP client."""
+    http_client = getattr(request.app.state, "http_client", None)
+    if http_client is not None:
+        await google_drive_auth.exchange_code_for_token(
+            code=code,
+            http_client=http_client,
+        )
+        return
+    async with httpx.AsyncClient(timeout=10) as transient_client:
+        await google_drive_auth.exchange_code_for_token(
+            code=code,
+            http_client=transient_client,
+        )
+
+
+# Process-local ingestion state. Phase 2 is single-process and single-user, so
 # a lightweight in-memory store is enough. The lock keeps concurrent status
 # reads and background-task writes from observing half-updated dictionaries.
 class _IngestStatusStore:
@@ -449,7 +463,10 @@ def _on_progress(file_path: str, done: int, total: int) -> None:
     _ingest_status.mark_progress(done, total)
 
 
-async def _run_ingest(folder_path: str, source_type: str) -> None:
+async def _run_ingest(
+    req_or_folder: IngestRequest | str,
+    source_type: str | None = None,
+) -> None:
     """Background-task wrapper around :meth:`IngestService.ingest_folder`.
 
     Maintains the process-local status store end-to-end. The wrapper is
@@ -457,22 +474,37 @@ async def _run_ingest(folder_path: str, source_type: str) -> None:
     logic stays in :class:`~app.services.ingestion.IngestService` so
     tests can drive it without an HTTP boundary.
     """
+    log_target: object = req_or_folder
     try:
-        result = await IngestService().ingest_folder(
-            folder_path, source_type, progress=_on_progress
-        )
-        # Authoritative final counts come from the service return value
-        # (the callback only knows about files, not the final chunk
-        # total). Setting progress=100 here is what flips the UI to its
-        # "done" state.
+        watched_folder: str | None = None
+        if isinstance(req_or_folder, IngestRequest):
+            log_target = req_or_folder.source
+            result = await IngestService().ingest_source(
+                req_or_folder.source,
+                progress=_on_progress,
+            )
+            if isinstance(req_or_folder.source, LocalSourceConfig):
+                watched_folder = req_or_folder.source.folder_path
+        else:
+            result = await IngestService().ingest_folder(
+                req_or_folder,
+                source_type or "local",
+                progress=_on_progress,
+            )
+            log_target = req_or_folder
+            if (source_type or "local") == "local":
+                watched_folder = req_or_folder
         _ingest_status.complete(result)
+        if watched_folder is not None:
+            _ensure_watcher_for_folder(watched_folder)
+        _schedule_wiki_compile()
     except Exception as exc:
         # Catch-all because this is a background task: an uncaught
         # exception here would vanish into the FastAPI event loop with
         # no way for the user to see what went wrong. We log the
         # traceback AND surface the short ``str(exc)`` on the polling
         # endpoint so the UI can show it inline.
-        logger.exception("ingest_folder failed for %s", folder_path)
+        logger.exception("ingest failed for %s", log_target)
         _ingest_status.fail(str(exc))
 
 
@@ -500,6 +532,7 @@ async def _run_uploaded_ingest(
         )
         files = [*initial_files, *result.get("files", [])]
         _ingest_status.complete_uploaded(files)
+        _schedule_wiki_compile()
     except Exception as exc:
         logger.exception("uploaded ingest failed for %s", folder_label)
         _ingest_status.fail(str(exc))
@@ -569,12 +602,16 @@ async def ingest(req: IngestRequest, background: BackgroundTasks) -> dict:
     doesn't block on a multi-minute ingest. The frontend then polls
     ``/ingest/status`` for progress.
     """
-    if not _ingest_status.start_running(req.folder_path):
+    folder_label = getattr(req.source, "folder_path", None)
+    if isinstance(req.source, GoogleDriveSourceConfig):
+        _require_google_drive_enabled()
+        folder_label = f"Google Drive: {req.source.folder_id}"
+    if not _ingest_status.start_running(folder_label):
         raise HTTPException(
             status_code=409,
             detail="An ingestion job is already running",
         )
-    background.add_task(_run_ingest, req.folder_path, req.source_type)
+    background.add_task(_run_ingest, req)
     return {"status": "started"}
 
 
@@ -690,6 +727,190 @@ async def ingest_status() -> dict:
     return _ingest_status.snapshot()
 
 
+_wiki_status: dict = {
+    "state": "idle",
+    "pages": 0,
+    "chunks": 0,
+    "last_compiled_at": None,
+    "error": None,
+}
+
+
+async def _raw_documents_from_db() -> list[Document]:
+    """Load raw chunk rows as documents for wiki compilation."""
+    from sqlalchemy import select
+
+    async with AsyncSessionLocal() as session:
+        rows = (
+            await session.execute(
+                select(ChunkRecord)
+                .where(ChunkRecord.namespace == "raw")
+                .order_by(ChunkRecord.file_path, ChunkRecord.chunk_index)
+            )
+        ).scalars().all()
+    return [
+        Document(
+            page_content=row.content,
+            metadata={
+                "file_path": row.file_path,
+                "source": row.file_path,
+                "page_number": row.page_number,
+            },
+        )
+        for row in rows
+    ]
+
+
+async def _run_wiki_compile() -> None:
+    """Background wiki compile task over currently indexed raw chunks."""
+    _wiki_status.update(state="running", error=None)
+    try:
+        result = await WikiCompiler().compile_and_store(await _raw_documents_from_db())
+        _wiki_status.update(
+            state="done",
+            pages=result["pages"],
+            chunks=result["chunks"],
+            last_compiled_at=datetime.now(timezone.utc).isoformat(),
+        )
+    except Exception as exc:
+        logger.exception("wiki compile failed")
+        _wiki_status["state"] = "error"
+        _wiki_status["error"] = str(exc)
+
+
+@app.post("/wiki/compile", response_model=WikiCompileResponse)
+async def compile_wiki(background: BackgroundTasks) -> WikiCompileResponse:
+    """Kick off an immediate wiki compile over indexed raw chunks."""
+    if _wiki_status["state"] == "running":
+        raise HTTPException(
+            status_code=409,
+            detail="A wiki compilation job is already running",
+        )
+    _wiki_status.update(state="running", error=None)
+    background.add_task(_run_wiki_compile)
+    return WikiCompileResponse(status="started")
+
+
+@app.get("/wiki/status", response_model=WikiStatusResponse)
+async def wiki_status() -> WikiStatusResponse:
+    """Return current wiki compiler state."""
+    return WikiStatusResponse(**_wiki_status)
+
+
+_watcher: WatcherService | None = None
+_watcher_task: asyncio.Task | None = None
+_watcher_folder_path: Path | None = None
+WATCHER_POLL_SECONDS = 2.0
+WIKI_AUTO_COMPILE_DEBOUNCE_SECONDS = 2.0
+_wiki_compile_task: asyncio.Task | None = None
+
+
+async def _watcher_ingest(path: Path, folder_path: Path) -> None:
+    """Re-index or delete one changed local file, then schedule wiki refresh."""
+    ingest_service = IngestService()
+    if path.exists():
+        await ingest_service.ingest_local_path(folder_path=folder_path, file_path=path)
+    else:
+        await ingest_service.delete_local_path(folder_path=folder_path, file_path=path)
+    _schedule_wiki_compile()
+
+
+def _schedule_wiki_compile(
+    debounce_seconds: float = WIKI_AUTO_COMPILE_DEBOUNCE_SECONDS,
+) -> None:
+    """Debounce automatic wiki compiles so rapid edits settle first."""
+    global _wiki_compile_task
+
+    async def run_after_delay() -> None:
+        try:
+            if debounce_seconds > 0:
+                await asyncio.sleep(debounce_seconds)
+            await _run_wiki_compile()
+        except asyncio.CancelledError:
+            raise
+
+    if _wiki_compile_task is not None and not _wiki_compile_task.done():
+        _wiki_compile_task.cancel()
+    _wiki_compile_task = asyncio.create_task(run_after_delay())
+
+
+def _ensure_watcher_for_folder(folder_path: str | Path) -> None:
+    """Start or retarget the watcher after a successful local-folder ingest."""
+    global _watcher, _watcher_task, _watcher_folder_path
+
+    watched_path = Path(folder_path).resolve()
+    if not _watcher_folder_allowed(watched_path):
+        logger.info("skipping watcher for project source folder: %s", watched_path)
+        return
+    if _watcher is None or _watcher_folder_path != watched_path:
+        _watcher = WatcherService(
+            folder_path=watched_path,
+            on_change=lambda path: _watcher_ingest(path, watched_path),
+        )
+        _watcher_folder_path = watched_path
+    _watcher.start()
+    if _watcher_task is None or _watcher_task.done():
+        _watcher_task = asyncio.create_task(_watcher_loop())
+
+
+async def _watcher_loop() -> None:
+    """Poll the configured watcher until it is stopped or cancelled."""
+    if _watcher is None:
+        return
+    try:
+        while _watcher.status().state == "running":
+            await _watcher.poll_once()
+            await asyncio.sleep(WATCHER_POLL_SECONDS)
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:
+        logger.exception("watcher polling failed")
+        if _watcher is not None:
+            _watcher.mark_error(str(exc))
+
+
+@app.post("/watcher/start", response_model=WatcherStatusResponse)
+async def watcher_start() -> WatcherStatusResponse:
+    """Start the local watcher polling loop manually."""
+    global _watcher, _watcher_task, _watcher_folder_path
+    if _watcher is None:
+        docs_folder = _require_watchable_folder(Path(settings.docs_folder))
+        _watcher = WatcherService(
+            folder_path=docs_folder,
+            on_change=lambda path: _watcher_ingest(path, docs_folder),
+        )
+        _watcher_folder_path = docs_folder
+    status = _watcher.start()
+    if _watcher_task is None or _watcher_task.done():
+        _watcher_task = asyncio.create_task(_watcher_loop())
+    return WatcherStatusResponse(**status.__dict__)
+
+
+@app.post("/watcher/stop", response_model=WatcherStatusResponse)
+async def watcher_stop() -> WatcherStatusResponse:
+    """Stop the local watcher polling loop."""
+    global _watcher, _watcher_task, _watcher_folder_path
+    if _watcher is None:
+        docs_folder = _require_watchable_folder(Path(settings.docs_folder))
+        _watcher = WatcherService(
+            folder_path=docs_folder,
+            on_change=lambda path: _watcher_ingest(path, docs_folder),
+        )
+        _watcher_folder_path = docs_folder
+    status = _watcher.stop()
+    if _watcher_task is not None and not _watcher_task.done():
+        _watcher_task.cancel()
+    return WatcherStatusResponse(**status.__dict__)
+
+
+@app.get("/watcher/status", response_model=WatcherStatusResponse)
+async def watcher_status() -> WatcherStatusResponse:
+    """Return current watcher state."""
+    if _watcher is None:
+        return WatcherStatusResponse(state="idle", folder_path=settings.docs_folder)
+    return WatcherStatusResponse(**_watcher.status().__dict__)
+
+
 @app.post("/query", response_model=QueryResponse)
 async def query(req: QueryRequest) -> QueryResponse:
     """Retrieve top-k chunks, format the prompt, call the LLM.
@@ -699,41 +920,25 @@ async def query(req: QueryRequest) -> QueryResponse:
     grounding rule is enforced *both* by the system prompt AND by this
     early return.
     """
-    if _is_small_talk(req.question):
-        return QueryResponse(answer=GREETING_RESPONSE, sources=[])
-
-    mode_cfg = _MODE_CONFIGS.get(req.mode, _MODE_CONFIGS["medium"])
-    # Mode drives top_k for the current UI, while legacy callers can
-    # still pass top_k alone without sending mode.
     if "top_k" in req.model_fields_set and "mode" not in req.model_fields_set:
         effective_top_k = req.top_k
     else:
-        effective_top_k = mode_cfg["top_k"]
+        effective_top_k = MODE_CONFIGS.get(req.mode, MODE_CONFIGS["medium"])["top_k"]
 
-    started_at = time.perf_counter()
-    retrieval_query = _build_retrieval_query(req)
-    candidate_top_k = _candidate_top_k(effective_top_k, req)
-    artifact_files = _clean_artifact_files(req.artifact_files)
-    retriever = RetrievalService()
     try:
-        if artifact_files:
-            current_results, global_results = await asyncio.gather(
-                retriever.retrieve(
-                    retrieval_query,
-                    top_k=effective_top_k,
-                    file_paths=artifact_files,
-                ),
-                retriever.retrieve(retrieval_query, top_k=candidate_top_k),
-            )
-            results = _merge_current_artifact_results(
-                current_results, global_results, limit=effective_top_k
-            )
-        else:
-            results = await retriever.retrieve(
-                retrieval_query, top_k=candidate_top_k
-            )
+        return await RagService(
+            retriever=RetrievalService(),
+            answerer=OllamaAnswerer(chat_model=ChatOllama),
+            refusal=REFUSAL,
+        ).query(
+            req.question,
+            top_k=effective_top_k,
+            mode=req.mode,
+            conversation_context=req.conversation_context,
+            artifact_files=req.artifact_files,
+        )
     except Exception as exc:
-        logger.error("Ollama embedding retrieval failed: %s", exc)
+        logger.error("Ollama query pipeline failed: %s", exc)
         raise HTTPException(
             status_code=503,
             detail=(
@@ -741,84 +946,24 @@ async def query(req: QueryRequest) -> QueryResponse:
                 "Please ensure Ollama is running."
             ),
         ) from exc
-    retrieval_ms = int((time.perf_counter() - started_at) * 1000)
-    logger.info(
-        "query mode=%s top_k=%s candidate_top_k=%s retrieval=%sms results=%s scores=%s",
-        req.mode,
-        effective_top_k,
-        candidate_top_k,
-        retrieval_ms,
-        len(results),
-        [
-            {
-                "file": doc.metadata["file_path"],
-                "score": round(doc.metadata["score"], 3),
-            }
-            for doc in results
-        ],
-    )
 
-    # Zero-results path: the LLM never sees this question. Cheaper, and
-    # removes one whole class of "model decided to hallucinate" failure.
-    if not results:
-        return QueryResponse(answer=REFUSAL, sources=[])
 
-    # Numbered context blocks. The "[N]" prefix gives the LLM a stable
-    # way to cite back into the context if we ever want to extract
-    # span-level citations (Phase 3 work — currently unused).
-    context_blocks = [
-        f"[{i}] (source: {doc.metadata['file_path']})\n"
-        f"{doc.page_content}"
-        for i, doc in enumerate(results, 1)
-    ]
-    context = "\n\n".join(context_blocks)
-    conversation_context = _conversation_context_prompt(req)
-    user_prompt = (
-        f"Context:\n{context}\n\n"
-        f"{conversation_context}"
-        f"Question: {req.question}"
-    )
+def _build_retrieval_query(req: QueryRequest) -> str:
+    """Compatibility wrapper for tests around retrieval query construction."""
+    return _rag_retrieval_query(req.question)
 
-    # ``temperature=0`` is critical for grounded RAG — every degree of
-    # creativity is a degree closer to fabrication. Don't ship a tunable
-    # for this; lock it.
-    # ``num_ctx`` scales with mode: fast=4k, medium=8k, high=32k.
-    llm = ChatOllama(
-        model=settings.llm_model,
-        base_url=settings.ollama_base_url,
-        temperature=0,
-        num_ctx=mode_cfg["num_ctx"],
-    )
-    llm_started_at = time.perf_counter()
-    try:
-        response = await llm.ainvoke(
-            [
-                SystemMessage(content=_system_prompt_for_mode(req.mode)),
-                HumanMessage(content=user_prompt),
-            ]
-        )
-    except Exception as exc:
-        logger.error("Ollama invocation failed: %s", exc)
-        raise HTTPException(
-            status_code=503,
-            detail=(
-                "The local AI model service is currently unavailable. "
-                "Please ensure Ollama is running."
-            ),
-        ) from exc
-    llm_ms = int((time.perf_counter() - llm_started_at) * 1000)
-    logger.info(
-        "query llm completed in %sms using model=%s", llm_ms, settings.llm_model
-    )
-    answer = str(response.content).strip()
 
-    sources = [
-        QuerySource(
-            file_path=doc.metadata["file_path"],
-            page_number=doc.metadata.get("page_number"),
-            chunk_index=doc.metadata.get("chunk_index"),
-            score=doc.metadata.get("score"),
-        )
-        for doc in results
-    ]
-    return QueryResponse(answer=answer, sources=sources)
+def _system_prompt_for_mode(mode: str) -> str:
+    """Compatibility wrapper around the Phase 2 answerer system prompt."""
+    return _rag_system_prompt_for_mode(mode)
+
+
+def _merge_current_artifact_results(
+    current_results: list[Document],
+    global_results: list[Document],
+    limit: int,
+) -> list[Document]:
+    """Compatibility wrapper for current-artifact ranking tests."""
+    # RagService owns citation mapping via doc.metadata["file_path"] and
+    # doc.metadata["score"].
+    return _rag_merge_current_artifact_results(current_results, global_results, limit)

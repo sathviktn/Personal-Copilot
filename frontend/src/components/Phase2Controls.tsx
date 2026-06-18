@@ -1,0 +1,220 @@
+/**
+ * Compact Phase 2 controls for the sidebar.
+ *
+ * The controls deliberately stay small: wiki compilation and watcher
+ * state are operational actions, not a full file-management surface.
+ */
+import {
+  BookOpenText,
+  Eye,
+  EyeOff,
+  Link2,
+  Loader2,
+  RefreshCw,
+} from "lucide-react";
+import { useEffect, useState } from "react";
+import { api, ApiError } from "../api/client";
+import type { WatcherStatus, WikiStatus } from "../api/client";
+import type { ThemeMode } from "./SettingsPage";
+
+const POLL_INTERVAL_MS = 3000;
+const GOOGLE_DRIVE_ENABLED = import.meta.env.VITE_ENABLE_GOOGLE_DRIVE === "true";
+
+/** Render a short error/status string without growing the sidebar. */
+function compactStatus(error: string | null, fallback: string): string {
+  if (!error) return fallback;
+  return error.length > 52 ? `${error.slice(0, 51)}…` : error;
+}
+
+/** Sidebar widget for watcher and wiki compiler lifecycle controls. */
+export function Phase2Controls({ theme = "light" }: { theme?: ThemeMode }) {
+  const dark = theme === "dark";
+  const [wiki, setWiki] = useState<WikiStatus | null>(null);
+  const [watcher, setWatcher] = useState<WatcherStatus | null>(null);
+  const [busy, setBusy] = useState<"wiki" | "watcher" | "google_drive" | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  async function refresh() {
+    try {
+      const [wikiStatus, watcherStatus] = await Promise.all([
+        api.wikiStatus(),
+        api.watcherStatus(),
+      ]);
+      setWiki(wikiStatus);
+      setWatcher(watcherStatus);
+      setError(null);
+    } catch {
+      setError("Phase 2 status unavailable");
+    }
+  }
+
+  useEffect(() => {
+    let cancelled = false;
+    async function safeRefresh() {
+      try {
+        const [wikiStatus, watcherStatus] = await Promise.all([
+          api.wikiStatus(),
+          api.watcherStatus(),
+        ]);
+        if (!cancelled) {
+          setWiki(wikiStatus);
+          setWatcher(watcherStatus);
+          setError(null);
+        }
+      } catch {
+        if (!cancelled) setError("Phase 2 status unavailable");
+      }
+    }
+    safeRefresh();
+    const id = window.setInterval(safeRefresh, POLL_INTERVAL_MS);
+    return () => {
+      cancelled = true;
+      window.clearInterval(id);
+    };
+  }, []);
+
+  async function run(action: "compile" | "watch-start" | "watch-stop") {
+    setError(null);
+    setBusy(action === "compile" ? "wiki" : "watcher");
+    try {
+      if (action === "compile") await api.compileWiki();
+      if (action === "watch-start") await api.startWatcher();
+      if (action === "watch-stop") await api.stopWatcher();
+      await refresh();
+    } catch (err) {
+      setError(
+        err instanceof ApiError
+          ? err.message
+          : err instanceof Error
+            ? err.message
+            : "Phase 2 action failed",
+      );
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function connectGoogleDrive() {
+    setBusy("google_drive");
+    setError(null);
+    try {
+      const { authorization_url } = await api.googleDriveAuthUrl();
+      window.open(authorization_url, "_blank", "noopener,noreferrer");
+    } catch (err) {
+      setError(
+        err instanceof ApiError
+          ? err.message
+          : err instanceof Error
+            ? err.message
+            : "Google Drive action failed",
+      );
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  const watcherRunning = watcher?.state === "running";
+  const wikiRunning = wiki?.state === "running" || busy === "wiki";
+
+  return (
+    <section className={dark ? "space-y-3 rounded-lg border border-neutral-800 bg-neutral-900 p-4 shadow-sm" : "space-y-3 rounded-lg border border-neutral-200 bg-white p-4 shadow-sm"}>
+      <div className="flex items-center justify-between">
+        <h2 className={dark ? "text-xs font-semibold uppercase text-neutral-400" : "text-xs font-semibold uppercase text-neutral-500"}>
+          Phase 2
+        </h2>
+        <button
+          type="button"
+          onClick={refresh}
+          title="Refresh Phase 2 status"
+          className={dark ? "rounded-md p-1 text-neutral-400 hover:bg-neutral-800" : "rounded-md p-1 text-neutral-500 hover:bg-neutral-100"}
+        >
+          <RefreshCw size={14} />
+        </button>
+      </div>
+
+      <div className="space-y-2">
+        <button
+          type="button"
+          onClick={() => run("compile")}
+          disabled={wikiRunning}
+          className="flex w-full items-center justify-center gap-2 rounded-md bg-neutral-900 px-3 py-2 text-xs text-white hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          {wikiRunning ? (
+            <Loader2 size={14} className="animate-spin" />
+          ) : (
+            <BookOpenText size={14} />
+          )}
+          {wikiRunning ? "Compiling wiki…" : "Compile wiki"}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => run(watcherRunning ? "watch-stop" : "watch-start")}
+          disabled={busy === "watcher"}
+          className={
+            dark
+              ? "flex w-full items-center justify-center gap-2 rounded-md border border-neutral-700 px-3 py-2 text-xs text-neutral-100 hover:border-neutral-500 hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-50"
+              : "flex w-full items-center justify-center gap-2 rounded-md border border-neutral-300 px-3 py-2 text-xs text-neutral-800 hover:border-neutral-500 disabled:cursor-not-allowed disabled:opacity-50"
+          }
+        >
+          {busy === "watcher" ? (
+            <Loader2 size={14} className="animate-spin" />
+          ) : watcherRunning ? (
+            <EyeOff size={14} />
+          ) : (
+            <Eye size={14} />
+          )}
+          {watcherRunning ? "Stop watcher" : "Start watcher"}
+        </button>
+
+        {GOOGLE_DRIVE_ENABLED && (
+          <div className={dark ? "space-y-2 rounded-md border border-neutral-800 p-2" : "space-y-2 rounded-md border border-neutral-200 p-2"}>
+            <div className="flex items-center justify-between">
+              <p className={dark ? "text-[11px] font-medium text-neutral-200" : "text-[11px] font-medium text-neutral-700"}>
+                Google Drive
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={connectGoogleDrive}
+              disabled={busy === "google_drive"}
+              className={
+                dark
+                  ? "flex w-full items-center justify-center gap-2 rounded-md border border-neutral-700 px-2 py-2 text-xs text-neutral-100 hover:border-neutral-500 hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-50"
+                  : "flex w-full items-center justify-center gap-2 rounded-md border border-neutral-300 px-2 py-2 text-xs text-neutral-800 hover:border-neutral-500 disabled:cursor-not-allowed disabled:opacity-50"
+              }
+            >
+              {busy === "google_drive" ? (
+                <Loader2 size={14} className="animate-spin" />
+              ) : (
+                <Link2 size={14} />
+              )}
+              Connect Google Drive
+            </button>
+          </div>
+        )}
+      </div>
+
+      <div className={dark ? "space-y-1 text-[11px] text-neutral-400" : "space-y-1 text-[11px] text-neutral-500"}>
+        <p>
+          Wiki:{" "}
+          <span className={dark ? "font-medium text-neutral-100" : "font-medium text-neutral-700"}>
+            {wiki?.state ?? "checking"}
+          </span>
+          {wiki?.state === "done" && ` · ${wiki.pages} pages`}
+        </p>
+        <p>
+          Watcher:{" "}
+          <span className={dark ? "font-medium text-neutral-100" : "font-medium text-neutral-700"}>
+            {watcher?.state ?? "checking"}
+          </span>
+        </p>
+        {(error || wiki?.error || watcher?.error) && (
+          <p className="text-red-700">
+            {compactStatus(error ?? wiki?.error ?? watcher?.error, "")}
+          </p>
+        )}
+      </div>
+    </section>
+  );
+}
