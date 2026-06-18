@@ -26,7 +26,6 @@ FRONTEND_INGEST_PANEL = (
 )
 FRONTEND_PACKAGE = REPO_ROOT / "frontend" / "package.json"
 FRONTEND_CSS = REPO_ROOT / "frontend" / "src" / "index.css"
-DOCKER_COMPOSE = REPO_ROOT / "infra" / "docker" / "docker-compose.yml"
 AGENTS_MD = REPO_ROOT / "AGENTS.md"
 
 
@@ -151,31 +150,6 @@ def test_ingest_folder_scans_files_off_event_loop() -> None:
 
     assert "files = await asyncio.to_thread(" in ingestion
     assert "list(connector.iter_supported_files())" not in ingestion
-
-
-def test_wiki_compile_reads_raw_chunks_in_file_order() -> None:
-    """Wiki compilation must reconstruct raw files in deterministic chunk order."""
-    main = (REPO_ROOT / "backend" / "app" / "main.py").read_text()
-
-    assert ".order_by(ChunkRecord.file_path, ChunkRecord.chunk_index)" in main
-
-
-def test_watcher_polling_scans_files_off_event_loop() -> None:
-    """Watcher polling should run blocking filesystem scans in a worker thread."""
-    watcher = (
-        REPO_ROOT / "backend" / "app" / "services" / "watcher.py"
-    ).read_text()
-
-    assert "current = await asyncio.to_thread(self._scan_files)" in watcher
-    assert "def _scan_files(self) -> dict[Path, float]:" in watcher
-
-
-def test_docker_compose_maps_host_docker_internal_on_linux() -> None:
-    """Linux containers need host-gateway for host Ollama compatibility."""
-    compose = DOCKER_COMPOSE.read_text()
-
-    assert "extra_hosts:" in compose
-    assert '"host.docker.internal:host-gateway"' in compose
 
 
 def test_agents_env_example_uses_local_ollama_llm_defaults() -> None:

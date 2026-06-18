@@ -13,10 +13,7 @@
  * and propagates them to IngestPanel.
  */
 import { useState } from "react";
-import { ArrowLeft, Moon, Settings, Sun } from "lucide-react";
-
-/** Supported UI theme modes. */
-export type ThemeMode = "light" | "dark";
+import { ArrowLeft, Settings } from "lucide-react";
 
 /** The subset of app settings that this page exposes. */
 export interface AppSettings {
@@ -24,8 +21,6 @@ export interface AppSettings {
   chunkSize: number;
   /** Token overlap between adjacent chunks. */
   chunkOverlap: number;
-  /** Persisted app chrome theme. */
-  theme: ThemeMode;
 }
 
 interface SettingsPageProps {
@@ -46,13 +41,11 @@ function NumberField({
   hint,
   value,
   onChange,
-  dark = false,
 }: {
   label: string;
   hint: string;
   value: string;
   onChange: (v: string) => void;
-  dark?: boolean;
 }) {
   function handleChange(e: React.ChangeEvent<HTMLInputElement>) {
     onChange(e.target.value);
@@ -60,74 +53,16 @@ function NumberField({
 
   return (
     <div className="space-y-1">
-      <label className={dark ? "block text-sm font-medium text-neutral-100" : "block text-sm font-medium text-neutral-800"}>
+      <label className="block text-sm font-medium text-neutral-800">
         {label}
       </label>
-      <p className={dark ? "text-xs text-neutral-400" : "text-xs text-neutral-500"}>{hint}</p>
+      <p className="text-xs text-neutral-500">{hint}</p>
       <input
         type="number"
         value={value}
         onChange={handleChange}
-        className={
-          dark
-            ? "w-32 rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100 focus:border-neutral-500 focus:outline-none"
-            : "w-32 rounded-lg border border-neutral-300 px-3 py-2 text-sm focus:border-neutral-500 focus:outline-none"
-        }
+        className="w-32 rounded-lg border border-neutral-300 px-3 py-2 text-sm focus:border-neutral-500 focus:outline-none"
       />
-    </div>
-  );
-}
-
-/** Two-option theme switch used by the settings page. */
-function ThemeField({
-  value,
-  onChange,
-  dark = false,
-}: {
-  value: ThemeMode;
-  onChange: (value: ThemeMode) => void;
-  dark?: boolean;
-}) {
-  return (
-    <div className="space-y-3">
-      <div>
-        <label className={dark ? "block text-sm font-medium text-neutral-100" : "block text-sm font-medium text-neutral-800"}>
-          Theme
-        </label>
-        <p className={dark ? "text-xs text-neutral-400" : "text-xs text-neutral-500"}>
-          Choose the UI theme used across the chat, sidebar, and settings pages.
-        </p>
-      </div>
-      <div className={dark ? "inline-flex rounded-lg border border-neutral-700 bg-neutral-950 p-1" : "inline-flex rounded-lg border border-neutral-300 bg-white p-1"}>
-        <button
-          type="button"
-          onClick={() => onChange("light")}
-          className={
-            value === "light"
-              ? "flex items-center gap-2 rounded-md bg-neutral-900 px-3 py-2 text-sm text-white"
-              : dark
-                ? "flex items-center gap-2 rounded-md px-3 py-2 text-sm text-neutral-300 hover:bg-neutral-800"
-                : "flex items-center gap-2 rounded-md px-3 py-2 text-sm text-neutral-700 hover:bg-neutral-100"
-          }
-        >
-          <Sun size={16} />
-          Light
-        </button>
-        <button
-          type="button"
-          onClick={() => onChange("dark")}
-          className={
-            value === "dark"
-              ? "flex items-center gap-2 rounded-md bg-neutral-900 px-3 py-2 text-sm text-white"
-              : dark
-                ? "flex items-center gap-2 rounded-md px-3 py-2 text-sm text-neutral-300 hover:bg-neutral-800"
-                : "flex items-center gap-2 rounded-md px-3 py-2 text-sm text-neutral-700 hover:bg-neutral-100"
-          }
-        >
-          <Moon size={16} />
-          Dark
-        </button>
-      </div>
     </div>
   );
 }
@@ -141,11 +76,9 @@ function parseBoundedNumber(raw: string, fallback: number, min: number, max: num
 
 /** Settings page shell with section layout and Save / Back controls. */
 export function SettingsPage({ settings, onSave, onClose }: SettingsPageProps) {
-  const dark = settings.theme === "dark";
   const [draft, setDraft] = useState({
     chunkSize: String(settings.chunkSize),
     chunkOverlap: String(settings.chunkOverlap),
-    theme: settings.theme,
   });
   const [saved, setSaved] = useState(false);
 
@@ -165,13 +98,11 @@ export function SettingsPage({ settings, onSave, onClose }: SettingsPageProps) {
     const next = {
       chunkSize: chunkSizeVal,
       chunkOverlap: chunkOverlapVal,
-      theme: draft.theme,
     };
     onSave(next);
     setDraft({
       chunkSize: String(next.chunkSize),
       chunkOverlap: String(next.chunkOverlap),
-      theme: next.theme,
     });
     setSaved(true);
     setTimeout(() => setSaved(false), 2000);
@@ -192,29 +123,24 @@ export function SettingsPage({ settings, onSave, onClose }: SettingsPageProps) {
   const dirty =
     normalizedDraft.chunkSize !== settings.chunkSize ||
     normalizedDraft.chunkOverlap !== settings.chunkOverlap ||
-    draft.theme !== settings.theme ||
     draft.chunkSize !== String(settings.chunkSize) ||
     draft.chunkOverlap !== String(settings.chunkOverlap);
 
   return (
-    <div className={dark ? "flex h-full flex-col bg-neutral-950" : "flex h-full flex-col bg-white"}>
+    <div className="flex h-full flex-col bg-white">
       {/* Header */}
-      <div className={dark ? "flex items-center gap-3 border-b border-neutral-800 px-6 py-4" : "flex items-center gap-3 border-b border-neutral-200 px-6 py-4"}>
+      <div className="flex items-center gap-3 border-b border-neutral-200 px-6 py-4">
         <button
           type="button"
           onClick={onClose}
-          className={
-            dark
-              ? "flex items-center gap-1.5 rounded-md px-2 py-1 text-sm text-neutral-300 hover:bg-neutral-800 hover:text-neutral-100"
-              : "flex items-center gap-1.5 rounded-md px-2 py-1 text-sm text-neutral-600 hover:bg-neutral-100 hover:text-neutral-900"
-          }
+          className="flex items-center gap-1.5 rounded-md px-2 py-1 text-sm text-neutral-600 hover:bg-neutral-100 hover:text-neutral-900"
         >
           <ArrowLeft size={16} />
           Back
         </button>
         <div className="flex items-center gap-2">
-          <Settings size={18} className={dark ? "text-neutral-400" : "text-neutral-500"} />
-          <h1 className={dark ? "text-base font-semibold text-neutral-100" : "text-base font-semibold text-neutral-900"}>Settings</h1>
+          <Settings size={18} className="text-neutral-500" />
+          <h1 className="text-base font-semibold text-neutral-900">Settings</h1>
         </div>
       </div>
 
@@ -225,33 +151,26 @@ export function SettingsPage({ settings, onSave, onClose }: SettingsPageProps) {
           {/* Ingestion section */}
           <section className="space-y-6">
             <div>
-              <h2 className={dark ? "text-sm font-semibold uppercase tracking-wide text-neutral-400" : "text-sm font-semibold uppercase tracking-wide text-neutral-500"}>
+              <h2 className="text-sm font-semibold uppercase tracking-wide text-neutral-500">
                 Ingestion
               </h2>
-              <p className={dark ? "mt-1 text-xs text-neutral-500" : "mt-1 text-xs text-neutral-400"}>
+              <p className="mt-1 text-xs text-neutral-400">
                 Changes apply on the next folder ingest — existing chunks in the
                 database are not affected until you re-ingest.
               </p>
             </div>
 
-            <div className={dark ? "rounded-xl border border-neutral-800 bg-neutral-900 p-5 space-y-6" : "rounded-xl border border-neutral-200 bg-neutral-50 p-5 space-y-6"}>
-              <ThemeField
-                value={draft.theme}
-                dark={dark}
-                onChange={(value) => setDraft((d) => ({ ...d, theme: value }))}
-              />
+            <div className="rounded-xl border border-neutral-200 bg-neutral-50 p-5 space-y-6">
               <NumberField
                 label="Chunk size"
                 hint="Token budget per chunk. Larger chunks preserve more context per retrieval hit but cost more LLM tokens. Recommended: 600–1200."
                 value={draft.chunkSize}
-                dark={dark}
                 onChange={(v) => setDraft((d) => ({ ...d, chunkSize: v }))}
               />
               <NumberField
                 label="Chunk overlap"
                 hint="Tokens shared between adjacent chunks. Prevents sentences from being split at a boundary with no context. Recommended: 10–20% of chunk size."
                 value={draft.chunkOverlap}
-                dark={dark}
                 onChange={(v) => setDraft((d) => ({ ...d, chunkOverlap: v }))}
               />
             </div>
@@ -261,7 +180,7 @@ export function SettingsPage({ settings, onSave, onClose }: SettingsPageProps) {
       </div>
 
       {/* Footer */}
-      <div className={dark ? "border-t border-neutral-800 bg-neutral-950 px-6 py-4" : "border-t border-neutral-200 bg-white px-6 py-4"}>
+      <div className="border-t border-neutral-200 bg-white px-6 py-4">
         <div className="mx-auto flex max-w-lg items-center gap-3">
           <button
             type="button"

@@ -6,15 +6,7 @@ this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-### Added
-- **Phase 2 LLM Wiki core** — manual `/wiki/compile` and `/wiki/status` endpoints generate structured wiki pages from raw indexed chunks and store them as `namespace="wiki"` chunks.
-- **Wiki-first query routing** — `/query` now tries wiki context first and falls back to raw RAG when the wiki layer is empty or returns the exact refusal sentence.
-- **Connector abstraction** — `SourceConnector` protocol plus typed Pydantic source configs. Google Drive is typed but intentionally disabled until OAuth lands in Phase 2.x.
-- **Chunk namespaces and hashes** — `ChunkRecord` now stores `namespace` and `file_hash` so raw and wiki content share one table without losing separation.
-- **Opt-in watcher controls** — `/watcher/start`, `/watcher/stop`, and `/watcher/status` expose watcher lifecycle state; watcher-triggered changes re-ingest raw docs only.
-- **Phase 2 sidebar controls** — React sidebar now includes manual wiki compile and watcher start/stop/status controls.
-- **Single-command Docker stack** — ARM64-aware backend/frontend Dockerfiles and Compose startup with host Ollama for Apple Silicon performance.
-- **Local reset helper** — `make reset-db` drops/recreates local app tables after schema changes.
+No unreleased changes yet. Phase 2 starts after the Phase 1 public release and manual testing pass.
 
 ## [0.1.0] - 2026-06-09
 

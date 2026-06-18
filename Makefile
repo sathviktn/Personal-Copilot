@@ -1,4 +1,4 @@
-.PHONY: lint test test-backend reset-db dev dev-be dev-fe dev-postgres dev-ollama compose-up
+.PHONY: lint test test-backend dev dev-be dev-fe dev-postgres dev-ollama
 
 lint:
 	cd backend && uv run ruff check .
@@ -8,9 +8,6 @@ test:
 
 test-backend:
 	cd backend && uv run pytest tests/ -v
-
-reset-db:
-	cd backend && uv run python -m app.core.reset_db
 
 dev:
 	@echo "Run backend and frontend in separate terminals so logs stay readable:"
@@ -28,6 +25,3 @@ dev-postgres:
 
 dev-ollama:
 	ollama serve &
-
-compose-up:
-	docker compose -f infra/docker/docker-compose.yml up --build

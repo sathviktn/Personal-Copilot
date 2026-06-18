@@ -218,7 +218,6 @@ __marimo__/
 .streamlit/secrets.toml
 
 # Environment
-.local/
 .env
 *.env
 

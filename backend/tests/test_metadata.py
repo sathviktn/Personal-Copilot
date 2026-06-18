@@ -65,22 +65,3 @@ def test_chunk_has_source_type(chunks: list[Document]) -> None:
     for c in chunks:
         assert "source_type" in c.metadata
         assert c.metadata["source_type"] in {"local", "drive", "slack"}
-
-
-def test_chunk_defaults_to_raw_namespace(chunks: list[Document]) -> None:
-    """Raw ingestion chunks are tagged with namespace='raw'."""
-    assert chunks
-    for c in chunks:
-        assert c.metadata["namespace"] == "raw"
-
-
-def test_chunk_has_stable_file_hash(chunks: list[Document]) -> None:
-    """Every chunk from a file carries the same SHA-256 file_hash."""
-    assert chunks
-    hashes = {c.metadata["file_hash"] for c in chunks}
-
-    assert len(hashes) == 1
-    file_hash = hashes.pop()
-    assert isinstance(file_hash, str)
-    assert len(file_hash) == 64
-    assert all(ch in "0123456789abcdef" for ch in file_hash)

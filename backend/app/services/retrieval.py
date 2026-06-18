@@ -67,7 +67,6 @@ def _rows_to_documents(rows: Iterable[Any], min_score: float) -> list[Document]:
                     "chunk_index": chunk.chunk_index,
                     "page_number": chunk.page_number,
                     "source_type": chunk.source_type,
-                    "namespace": getattr(chunk, "namespace", "raw"),
                 },
             )
         )
@@ -81,7 +80,6 @@ class RetrievalService:
         self,
         question: str,
         top_k: int = 10,
-        namespace: str | None = None,
         file_paths: list[str] | None = None,
     ) -> list[Document]:
         """Embed ``question`` and return the ``top_k`` most-similar chunks.
@@ -91,7 +89,6 @@ class RetrievalService:
             top_k: Number of chunks to return. Bounded 1..50 at the API
                 layer (:class:`~app.models.schemas.QueryRequest`) and clamped
                 to at least 1 here for direct service callers.
-            namespace: Optional row namespace, such as ``"wiki"`` or ``"raw"``.
             file_paths: Optional exact source paths to restrict retrieval to.
                 Used for current-chat artifact lookup without polluting the
                 embedded query text with filenames.
@@ -116,8 +113,6 @@ class RetrievalService:
         max_distance = 1.0 - settings.retrieval_min_score
 
         filters = [distance <= max_distance]
-        if namespace is not None:
-            filters.append(ChunkRecord.namespace == namespace)
         if file_paths:
             filters.append(ChunkRecord.file_path.in_(file_paths))
 

@@ -264,7 +264,7 @@ query
 | Phase | What gets built | Key skills demonstrated |
 |---|---|---|
 | 1 | TDD ingestion + RAG + FastAPI + React + Docker + CI | LangChain, pgvector, TDD, FastAPI, Docker |
-| 2 | LLM Wiki layer + folder watcher + local upload + Google Drive connector | Karpathy Wiki, connector architecture, automation |
+| 2 | LLM Wiki layer + folder watcher + Google Drive connector | Karpathy Wiki, connector architecture, automation |
 | 3 | Kubernetes deployment (local kind cluster) | K8s manifests, StatefulSet, CronJob, Ingress |
 | 4 | Terraform IaC + LLM observability + DeepEval golden set | Terraform, MLOps, eval pipelines |
 | 5 | Voice interface (Whisper STT + ElevenLabs TTS) | Multimodal, streaming, Jarvis UX |
@@ -310,25 +310,22 @@ cd frontend && npm run dev
 - [x] core/config.py
 - [x] core/database.py
 - [x] models/chunk.py (ORM) + models/schemas.py (Pydantic API models)
-- [x] connectors/base.py (SourceConnector protocol + typed source factory)
+- [ ] connectors/base.py (deferred — only one connector in Phase 1, no abstract base needed yet)
 - [x] connectors/local_folder.py
 - [x] services/ingestion.py (chunk_documents, get_embeddings, IngestService)
-- [x] services/retrieval.py (RetrievalService over pgvector cosine distance with namespace filtering)
-- [x] services/rag_service.py (wiki-first query orchestration with raw fallback)
-- [x] services/wiki_compiler.py (manual LLM Wiki page generation + wiki namespace storage)
-- [x] services/watcher.py (opt-in watcher state machine)
+- [x] services/retrieval.py (RetrievalService over pgvector cosine distance)
 - [x] services/rag_chain.py (inlined into main.py for Phase 1 — strict-grounding prompt is ~12 lines)
 - [x] api/routes.py (inlined into main.py for Phase 1)
-- [x] main.py (FastAPI app with /health, /ingest, /wiki/*, /watcher/*, /query; lifespan runs init_db)
-- [x] backend/Dockerfile
-- [x] frontend/src/api/client.ts (typed fetch wrapper; `api.health/ingest/ingestStatus/wiki/watch/query`; `ApiError`)
+- [x] main.py (FastAPI app with /health, /ingest, /query; lifespan runs init_db)
+- [ ] backend/Dockerfile
+- [x] frontend/src/api/client.ts (typed fetch wrapper; `api.health/ingest/query/sources`; `ApiError`; `npm run typecheck` clean)
 - [x] frontend/src/components/SourceCard.tsx (basename + path + `% match` badge; button when `onClick` present)
 - [x] frontend/src/components/ChatMessage.tsx (user vs assistant bubble; `react-markdown` for assistant; SourceCard grid below)
 - [x] frontend/src/components/IngestPanel.tsx (folder-path input + source-type chips + submit; spinner + success/error states)
-- [x] frontend/src/components/Phase2Controls.tsx (wiki compile + watcher status/actions)
 - [x] frontend/src/App.tsx (two-pane shell; health polling; chat list + input; loading placeholder; auto-scroll; inline error messages)
 - [x] frontend/index.html (title = "Personal Copilot")
-- [x] docker-compose.yml final (Postgres + backend + frontend; host Ollama for M5/MLX performance)
+- [ ] backend/Dockerfile (deferred to Phase 2 — `uv run uvicorn` works for Phase 1 quickstart)
+- [ ] docker-compose.yml final (deferred to Phase 2 — `docker compose up postgres` + local uvicorn/vite is the Phase 1 quickstart)
 - [x] All tests passing (27/27 green; full suite ~70s, dominated by qwen3:14b LLM calls)
 - [x] All docs/ complete for Phase 1 (architecture, ingestion-pipeline, connectors, api, development-guide, ADRs 001–005)
 - [x] Phase 1 Definition of Done met — full RAG path works end-to-end (Ollama + pgvector + FastAPI + React); 27/27 tests green; ADRs written; README quickstart documents the four-terminal local-dev flow
@@ -341,16 +338,7 @@ cd frontend && npm run dev
 - [x] Progress-bar UI with state-conditional colours, Lucide icons, 1 s polling, 10-minute safety timeout
 - [x] Comprehensive docstring + inline-comment pass across the 13 source files (commenting rule flipped in the Coding Standards section above)
 
-### Phase 2 Core Progress
-- [x] `phase-2` branch created from clean pushed `phase-1`
-- [x] SourceConnector protocol + disabled Google Drive typed stub
-- [x] `namespace` + `file_hash` chunk fields
-- [x] local DB reset helper (`make reset-db`)
-- [x] LLM Wiki compiler with manual `/wiki/compile`
-- [x] wiki-first `/query` routing with raw fallback
-- [x] opt-in watcher endpoints/status
-- [x] frontend sidebar Phase 2 controls
-- [x] ARM64 backend/frontend Dockerfiles + Compose using host Ollama
-
 ### Next File To Build
-Phase 2 is complete when local folder upload, Google Drive ingestion, wiki compile, and watcher flows all work with deterministic tests. Do not widen Phase 2 into Slack or broader third-party connectors.
+**None — Phase 1 is shipped.** 🎉 Backend Dockerfile + single-command `docker compose up` are deferred to Phase 2, where they pair naturally with the LLM Wiki compile job + watchdog re-indexer.
+
+Phase 2 starts with: (a) folder-watcher service that re-ingests on file change, (b) `services/wiki_compiler.py` for the LLM-Wiki pre-synthesis pass, (c) `connectors/base.py` + Google Drive connector — at which point the abstract base class finally earns its keep.

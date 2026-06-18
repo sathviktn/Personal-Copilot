@@ -11,48 +11,22 @@ When adding a field, also update:
 * ``frontend/src/api/client.ts`` — the TypeScript mirror
 """
 
-from typing import Annotated, Literal
+from typing import Literal
 
-from pydantic import BaseModel, Field, field_validator, model_validator
-
-
-class LocalSourceConfig(BaseModel):
-    """Typed config for the local-folder connector."""
-
-    type: Literal["local"] = "local"
-    folder_path: str
-
-
-class GoogleDriveSourceConfig(BaseModel):
-    """Typed config for the Google Drive connector."""
-
-    type: Literal["google_drive"] = "google_drive"
-    folder_id: str
-
-
-SourceConfig = Annotated[
-    LocalSourceConfig | GoogleDriveSourceConfig,
-    Field(discriminator="type"),
-]
+from pydantic import BaseModel, Field, field_validator
 
 
 class IngestRequest(BaseModel):
     """Body of ``POST /ingest``."""
 
-    source: SourceConfig
+    # Absolute path on the host running the API. Browsers can't see
+    # absolute paths, so the frontend's IngestPanel asks the user to
+    # type/correct this themselves.
+    folder_path: str
 
-    @model_validator(mode="before")
-    @classmethod
-    def coerce_legacy_local_payload(cls, data):
-        """Keep legacy `{folder_path, source_type}` clients working."""
-        if isinstance(data, dict) and "source" not in data and "folder_path" in data:
-            source_type = data.get("source_type", "local")
-            if source_type == "local":
-                data = {
-                    **data,
-                    "source": {"type": "local", "folder_path": data["folder_path"]},
-                }
-        return data
+    # Which connector to use. Phase 1 only ships ``"local"``; the others
+    # are reserved for Phase 2 to keep the contract stable.
+    source_type: str = "local"
 
 
 class IngestResponse(BaseModel):
@@ -72,12 +46,13 @@ class IngestResponse(BaseModel):
 class QueryRequest(BaseModel):
     """Body of ``POST /query``."""
 
-    # The user's natural-language question. Context-window limits are
-    # enforced implicitly by retrieval.
+    # The user's natural-language question. No length cap server-side;
+    # context-window limits are enforced implicitly by retrieval.
     question: str = Field(min_length=1)
 
-    # Retrieval depth mode. Phase 2 still sends this through RagService,
-    # which maps it to top-k/context-window behavior internally.
+    # Retrieval depth mode. The backend maps each mode to a fixed top_k,
+    # num_ctx, and answer-style instruction so the frontend only needs one
+    # knob. "fast" optimises for speed, "high" for depth.
     mode: Literal["fast", "medium", "high"] = "medium"
 
     # Explicit top_k override kept for API backwards compatibility and
@@ -104,12 +79,13 @@ class QueryRequest(BaseModel):
 class QuerySource(BaseModel):
     """One citation entry in a query response.
 
-    Phase 2 includes the namespace and optional row metadata so the UI
-    can distinguish wiki citations from raw document citations.
+    Only ``file_path`` is currently surfaced. ``page_number`` /
+    ``chunk_index`` / ``score`` will follow once the frontend has a
+    place to show them; the backend already has them on
+    :class:`~app.models.chunk.ChunkRecord`.
     """
 
     file_path: str
-    namespace: str = "raw"
     page_number: int | None = None
     chunk_index: int | None = None
     score: float | None = None
@@ -138,51 +114,3 @@ class HealthResponse(BaseModel):
     version: str
     ollama: bool
     db: bool
-
-
-class GoogleDriveAuthUrlResponse(BaseModel):
-    """Response from `GET /google-drive/auth/url`."""
-
-    authorization_url: str
-
-
-class GoogleDriveAuthCallbackResponse(BaseModel):
-    """Response from the Google Drive OAuth callback endpoint."""
-
-    status: str
-    token_saved: bool
-    token_path: str
-
-
-class GoogleDriveStatusResponse(BaseModel):
-    """Response from `GET /google-drive/status`."""
-
-    connected: bool
-    token_path: str
-
-
-class WikiCompileResponse(BaseModel):
-    """Response from `POST /wiki/compile`."""
-
-    status: str
-    pages: int = 0
-    chunks: int = 0
-
-
-class WikiStatusResponse(BaseModel):
-    """Snapshot of the current wiki compiler lifecycle state."""
-
-    state: str
-    pages: int
-    chunks: int
-    last_compiled_at: str | None = None
-    error: str | None = None
-
-
-class WatcherStatusResponse(BaseModel):
-    """Snapshot of the opt-in folder watcher state."""
-
-    state: str
-    folder_path: str | None = None
-    last_event_path: str | None = None
-    error: str | None = None
