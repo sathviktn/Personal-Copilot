@@ -5,6 +5,8 @@ listing, nested folder traversal, and content loading all run against a
 small fake HTTP client rather than a real Google account.
 """
 
+import inspect
+
 import pytest
 from test_parser import _build_minimal_pdf
 
@@ -109,6 +111,17 @@ class FakeGoogleDriveConnectorHttpClient:
             return FakeGoogleDriveResponse(content=_build_minimal_pdf("Drive PDF body"))
 
         raise AssertionError(f"Unexpected Drive GET request: {url} {params}")
+
+
+def test_google_drive_connector_uses_constant_time_folder_queue() -> None:
+    """Large Drive folder trees should not pay O(n) list pops per folder."""
+    from app.connectors.google_drive import GoogleDriveConnector
+
+    source = inspect.getsource(GoogleDriveConnector._alist_documents_with_client)
+
+    assert "deque(" in source
+    assert ".popleft()" in source
+    assert ".pop(0)" not in source
 
 
 @pytest.mark.asyncio

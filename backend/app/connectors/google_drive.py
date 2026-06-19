@@ -18,6 +18,7 @@ Two design choices matter here:
 import asyncio
 import logging
 import tempfile
+from collections import deque
 from pathlib import Path
 from typing import Any
 
@@ -75,11 +76,11 @@ class GoogleDriveConnector:
         access_token = await self.google_drive_auth.get_access_token(http_client)
         headers = {"Authorization": f"Bearer {access_token}"}
         documents: list[Document] = []
-        queue: list[tuple[str, Path]] = [(self.folder_id, Path())]
+        queue: deque[tuple[str, Path]] = deque([(self.folder_id, Path())])
         visited_folders: set[str] = set()
 
         while queue:
-            current_folder_id, relative_folder = queue.pop(0)
+            current_folder_id, relative_folder = queue.popleft()
             if current_folder_id in visited_folders:
                 continue
             visited_folders.add(current_folder_id)

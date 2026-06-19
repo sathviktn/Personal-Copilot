@@ -185,6 +185,9 @@ def test_google_drive_auth_callback_saves_token(
         "token_path": str(token_path),
     }
     assert token_path.exists()
+    set_cookie = resp.headers["set-cookie"]
+    assert "google_drive_auth_state=" in set_cookie
+    assert "Max-Age=0" in set_cookie
 
 
 def test_google_drive_auth_url_sets_state_cookie(

@@ -267,6 +267,7 @@ async def google_drive_auth_url(
 )
 async def google_drive_auth_callback(
     request: Request,
+    response: Response,
     code: str,
     state: str | None = None,
 ) -> GoogleDriveAuthCallbackResponse:
@@ -278,6 +279,7 @@ async def google_drive_auth_callback(
             status_code=400,
             detail="Invalid Google Drive OAuth state",
         )
+    response.delete_cookie("google_drive_auth_state")
     google_drive_auth = GoogleDriveAuthService()
     try:
         await _exchange_google_drive_auth_code(
