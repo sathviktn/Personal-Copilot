@@ -106,7 +106,7 @@ class WatcherService:
             try:
                 if path.exists():
                     mtimes[path] = path.stat().st_mtime
-            except FileNotFoundError:
+            except OSError:
                 continue
         return mtimes
 

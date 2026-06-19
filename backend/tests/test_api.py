@@ -874,6 +874,36 @@ async def test_watcher_change_deletes_removed_file_chunks(
 
 
 @pytest.mark.asyncio
+async def test_watcher_change_failure_does_not_stop_polling(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """One malformed or locked file should not terminate the watcher loop."""
+    import app.main as main_module
+
+    changed_file = tmp_path / "broken.md"
+    changed_file.write_text("# Broken", encoding="utf-8")
+    scheduled_wiki: list[float] = []
+
+    class BrokenIngestService:
+        async def ingest_local_path(self, folder_path, file_path, namespace="raw"):
+            raise RuntimeError("temporary file failure")
+
+    monkeypatch.setattr(main_module, "IngestService", BrokenIngestService)
+    monkeypatch.setattr(
+        main_module,
+        "_schedule_wiki_compile",
+        lambda debounce_seconds=None: scheduled_wiki.append(debounce_seconds or 0),
+    )
+
+    await main_module._watcher_ingest(changed_file, folder_path=tmp_path)
+
+    assert scheduled_wiki == []
+    assert "temporary file failure" in caplog.text
+
+
+@pytest.mark.asyncio
 async def test_run_uploaded_ingest_cleans_temp_and_records_result(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

@@ -813,11 +813,20 @@ _wiki_compile_task: asyncio.Task | None = None
 async def _watcher_ingest(path: Path, folder_path: Path) -> None:
     """Re-index or delete one changed local file, then schedule wiki refresh."""
     ingest_service = IngestService()
-    if path.exists():
-        await ingest_service.ingest_local_path(folder_path=folder_path, file_path=path)
-    else:
-        await ingest_service.delete_local_path(folder_path=folder_path, file_path=path)
-    _schedule_wiki_compile()
+    try:
+        if path.exists():
+            await ingest_service.ingest_local_path(
+                folder_path=folder_path,
+                file_path=path,
+            )
+        else:
+            await ingest_service.delete_local_path(
+                folder_path=folder_path,
+                file_path=path,
+            )
+        _schedule_wiki_compile()
+    except Exception:
+        logger.exception("watcher failed to process path %s", path)
 
 
 def _schedule_wiki_compile(

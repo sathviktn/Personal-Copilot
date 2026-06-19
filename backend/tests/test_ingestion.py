@@ -6,7 +6,6 @@ summary shape consumed by the frontend artifacts panel.
 """
 
 import asyncio
-import inspect
 from pathlib import Path
 
 import pytest
@@ -398,13 +397,14 @@ async def test_ingest_folder_processes_files_with_bounded_concurrency(
     assert 1 < max_active <= 4
 
 
-def test_ingest_file_uses_posix_relative_paths() -> None:
-    """Stored logical file paths should not depend on host path separators."""
+def test_ingest_file_resolves_mixed_paths_before_relativizing() -> None:
+    """Mixed relative and absolute inputs should produce one logical path."""
     from app.services.ingestion import IngestService
 
-    source = inspect.getsource(IngestService._relative_path)
+    root_path = Path("relative-root")
+    file_path = (root_path / "nested" / "notes.md").resolve()
 
-    assert "relative_to(root_path).as_posix()" in source
+    assert IngestService._relative_path(root_path, file_path) == "nested/notes.md"
 
 
 @pytest.mark.asyncio

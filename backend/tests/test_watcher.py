@@ -166,3 +166,36 @@ def test_watcher_scan_ignores_files_deleted_before_stat(
     monkeypatch.setattr(Path, "stat", fake_stat)
 
     assert service._scan_files() == {}
+
+
+def test_watcher_scan_ignores_other_stat_os_errors(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    """Permission and transient filesystem errors should not stop polling."""
+    from app.services.watcher import WatcherService
+
+    restricted = tmp_path / "restricted.md"
+    service = WatcherService(
+        folder_path=tmp_path,
+        on_change=lambda _: None,
+        debounce_seconds=0,
+    )
+    original_exists = Path.exists
+    original_stat = Path.stat
+
+    def fake_exists(path: Path) -> bool:
+        if path == restricted:
+            return True
+        return original_exists(path)
+
+    def fake_stat(path: Path):
+        if path == restricted:
+            raise PermissionError("restricted")
+        return original_stat(path)
+
+    monkeypatch.setattr(service, "_supported_files", lambda: [restricted])
+    monkeypatch.setattr(Path, "exists", fake_exists)
+    monkeypatch.setattr(Path, "stat", fake_stat)
+
+    assert service._scan_files() == {}

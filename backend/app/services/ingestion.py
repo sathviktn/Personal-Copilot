@@ -144,7 +144,7 @@ class IngestService:
     @staticmethod
     def _relative_path(root_path: Path, file_path: Path) -> str:
         """Return the source-relative path stored in chunk metadata."""
-        return file_path.relative_to(root_path).as_posix()
+        return file_path.resolve().relative_to(root_path.resolve()).as_posix()
 
     async def _ingest_file(
         self,
