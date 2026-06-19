@@ -763,8 +763,11 @@ async def _raw_documents_from_db() -> list[Document]:
     ]
 
 
-async def _run_wiki_compile() -> None:
-    """Background wiki compile task over currently indexed raw chunks."""
+async def _run_wiki_compile(*, status_reserved: bool = False) -> None:
+    """Compile the wiki unless another task already owns the running state."""
+    if _wiki_status["state"] == "running" and not status_reserved:
+        logger.info("wiki compilation is already running; skipping overlap")
+        return
     _wiki_status.update(state="running", error=None)
     try:
         result = await WikiCompiler().compile_and_store(await _raw_documents_from_db())
@@ -792,7 +795,7 @@ async def compile_wiki(background: BackgroundTasks) -> WikiCompileResponse:
             detail="A wiki compilation job is already running",
         )
     _wiki_status.update(state="running", error=None)
-    background.add_task(_run_wiki_compile)
+    background.add_task(_run_wiki_compile, status_reserved=True)
     return WikiCompileResponse(status="started")
 
 

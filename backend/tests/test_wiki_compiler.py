@@ -96,6 +96,23 @@ async def test_wiki_compiler_groups_raw_chunks_by_file() -> None:
     assert generated_pages[1].metadata["raw_source"] == "projects/copilot.md"
 
 
+async def test_wiki_compiler_preserves_curly_braces_in_document_content() -> None:
+    """JSON and code braces in replacement values must remain literal."""
+    from app.services.wiki_compiler import WikiCompiler
+
+    fake_llm = FakeWikiLLM()
+    await WikiCompiler(llm=fake_llm).generate_pages(
+        [
+            Document(
+                page_content='{"feature": {"enabled": true}}',
+                metadata={"file_path": "config.json"},
+            )
+        ]
+    )
+
+    assert '{"feature": {"enabled": true}}' in fake_llm.prompts[0]
+
+
 async def test_wiki_compiler_generates_pages_concurrently() -> None:
     """Independent file wiki prompts should start before earlier ones finish."""
     from app.services.wiki_compiler import WikiCompiler

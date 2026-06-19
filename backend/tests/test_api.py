@@ -406,6 +406,29 @@ async def test_compile_wiki_marks_status_running_before_background_task() -> Non
         assert response.status == "started"
         assert main_module._wiki_status["state"] == "running"
         assert len(background.tasks) == 1
+        assert background.tasks[0][2] == {"status_reserved": True}
+    finally:
+        main_module._wiki_status.update(original_status)
+
+
+@pytest.mark.asyncio
+async def test_run_wiki_compile_skips_unreserved_overlap(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Automatic compiles should not overlap an already-running job."""
+    import app.main as main_module
+
+    class UnexpectedWikiCompiler:
+        def __init__(self):
+            raise AssertionError("overlapping compiler should not start")
+
+    original_status = dict(main_module._wiki_status)
+    main_module._wiki_status.update(state="running", error=None)
+    monkeypatch.setattr(main_module, "WikiCompiler", UnexpectedWikiCompiler)
+    try:
+        await main_module._run_wiki_compile()
+
+        assert main_module._wiki_status["state"] == "running"
     finally:
         main_module._wiki_status.update(original_status)
 

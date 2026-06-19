@@ -1,5 +1,6 @@
 """Tests for the opt-in local folder watcher service."""
 
+import asyncio
 from pathlib import Path
 
 
@@ -111,6 +112,40 @@ async def test_watcher_poll_once_coalesces_multiple_changes_into_one_callback(
     await service.poll_once()
 
     assert changed == [first, second]
+
+
+async def test_watcher_poll_once_dispatches_batch_concurrently(
+    tmp_path: Path,
+) -> None:
+    """A batch of file changes should debounce and process in parallel."""
+    from app.services.watcher import WatcherService
+
+    started: list[Path] = []
+    release = asyncio.Event()
+
+    async def on_change(path: Path) -> None:
+        started.append(path)
+        if len(started) == 2:
+            release.set()
+        await release.wait()
+
+    service = WatcherService(
+        folder_path=tmp_path,
+        on_change=on_change,
+        debounce_seconds=0,
+    )
+    first = tmp_path / "a.md"
+    second = tmp_path / "b.md"
+    first.write_text("# A1", encoding="utf-8")
+    second.write_text("# B1", encoding="utf-8")
+
+    service.start()
+    first.write_text("# A2", encoding="utf-8")
+    second.write_text("# B2", encoding="utf-8")
+
+    await asyncio.wait_for(service.poll_once(), timeout=1)
+
+    assert started == [first, second]
 
 
 async def test_watcher_ignores_hidden_files_and_directories(tmp_path: Path) -> None:
