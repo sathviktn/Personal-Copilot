@@ -101,11 +101,14 @@ class WatcherService:
 
     def _scan_files(self) -> dict[Path, float]:
         """Blocking helper that snapshots supported files and mtimes."""
-        return {
-            path: path.stat().st_mtime
-            for path in self._supported_files()
-            if path.exists()
-        }
+        mtimes: dict[Path, float] = {}
+        for path in self._supported_files():
+            try:
+                if path.exists():
+                    mtimes[path] = path.stat().st_mtime
+            except FileNotFoundError:
+                continue
+        return mtimes
 
     def _supported_files(self) -> list[Path]:
         """Return supported files under the watched folder in stable order."""

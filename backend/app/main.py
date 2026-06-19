@@ -774,6 +774,9 @@ async def _run_wiki_compile() -> None:
             chunks=result["chunks"],
             last_compiled_at=datetime.now(timezone.utc).isoformat(),
         )
+    except asyncio.CancelledError:
+        _wiki_status.update(state="idle", error="Cancelled")
+        raise
     except Exception as exc:
         logger.exception("wiki compile failed")
         _wiki_status["state"] = "error"

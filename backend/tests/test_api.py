@@ -7,6 +7,7 @@ The `seeded_db` fixture creates a deterministic temporary corpus so
 tests never depend on the gitignored local `workspace/` folder.
 """
 
+import asyncio
 from io import BytesIO
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -405,6 +406,33 @@ async def test_compile_wiki_marks_status_running_before_background_task() -> Non
         assert response.status == "started"
         assert main_module._wiki_status["state"] == "running"
         assert len(background.tasks) == 1
+    finally:
+        main_module._wiki_status.update(original_status)
+
+
+@pytest.mark.asyncio
+async def test_run_wiki_compile_resets_status_when_cancelled(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Cancelled automatic wiki jobs should not leave the compiler stuck running."""
+    import app.main as main_module
+
+    class CancelledWikiCompiler:
+        async def compile_and_store(self, raw_docs):
+            raise asyncio.CancelledError
+
+    async def fake_raw_documents():
+        return []
+
+    original_status = dict(main_module._wiki_status)
+    monkeypatch.setattr(main_module, "WikiCompiler", CancelledWikiCompiler)
+    monkeypatch.setattr(main_module, "_raw_documents_from_db", fake_raw_documents)
+    try:
+        with pytest.raises(asyncio.CancelledError):
+            await main_module._run_wiki_compile()
+
+        assert main_module._wiki_status["state"] == "idle"
+        assert main_module._wiki_status["error"] == "Cancelled"
     finally:
         main_module._wiki_status.update(original_status)
 

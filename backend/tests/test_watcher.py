@@ -133,3 +133,36 @@ async def test_watcher_ignores_hidden_files_and_directories(tmp_path: Path) -> N
     )
 
     assert service._supported_files() == [visible]
+
+
+def test_watcher_scan_ignores_files_deleted_before_stat(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    """Concurrent deletes during scan should not fail the watcher."""
+    from app.services.watcher import WatcherService
+
+    vanished = tmp_path / "vanished.md"
+    service = WatcherService(
+        folder_path=tmp_path,
+        on_change=lambda _: None,
+        debounce_seconds=0,
+    )
+    original_exists = Path.exists
+    original_stat = Path.stat
+
+    def fake_exists(path: Path) -> bool:
+        if path == vanished:
+            return True
+        return original_exists(path)
+
+    def fake_stat(path: Path):
+        if path == vanished:
+            raise FileNotFoundError
+        return original_stat(path)
+
+    monkeypatch.setattr(service, "_supported_files", lambda: [vanished])
+    monkeypatch.setattr(Path, "exists", fake_exists)
+    monkeypatch.setattr(Path, "stat", fake_stat)
+
+    assert service._scan_files() == {}

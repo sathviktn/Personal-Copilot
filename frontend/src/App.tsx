@@ -673,12 +673,18 @@ function App() {
 
   async function handleGoogleDriveConnect() {
     if (!GOOGLE_DRIVE_ENABLED) return;
+    const popup = window.open("about:blank", "_blank", "noopener,noreferrer");
+    if (!popup) {
+      setGoogleDriveError("Popup blocker blocked the connection window.");
+      return;
+    }
     setGoogleDriveBusy("connect");
     setGoogleDriveError(null);
     try {
       const { authorization_url } = await api.googleDriveAuthUrl();
-      window.open(authorization_url, "_blank", "noopener,noreferrer");
+      popup.location.href = authorization_url;
     } catch (err) {
+      popup.close();
       setGoogleDriveError(
         err instanceof ApiError
           ? err.message

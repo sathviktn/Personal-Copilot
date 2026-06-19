@@ -95,12 +95,18 @@ export function Phase2Controls({ theme = "light" }: { theme?: ThemeMode }) {
   }
 
   async function connectGoogleDrive() {
+    const popup = window.open("about:blank", "_blank", "noopener,noreferrer");
+    if (!popup) {
+      setError("Popup blocker blocked the connection window.");
+      return;
+    }
     setBusy("google_drive");
     setError(null);
     try {
       const { authorization_url } = await api.googleDriveAuthUrl();
-      window.open(authorization_url, "_blank", "noopener,noreferrer");
+      popup.location.href = authorization_url;
     } catch (err) {
+      popup.close();
       setError(
         err instanceof ApiError
           ? err.message
