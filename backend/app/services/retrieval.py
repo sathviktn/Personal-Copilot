@@ -22,79 +22,35 @@ we compute ``score = 1 - distance``. Values land in ``[-1, 1]`` with 1
 meaning identical and 0 meaning orthogonal.
 """
 
-import asyncio
-from collections.abc import Iterable
-from typing import Any
-from weakref import WeakKeyDictionary
-
 from langchain_core.documents import Document
 from sqlalchemy import select
 
-from app.core.config import settings
 from app.core.database import AsyncSessionLocal
 from app.models.chunk import ChunkRecord
 from app.services.ingestion import get_embeddings
-
-_embeddings_cache: WeakKeyDictionary[asyncio.AbstractEventLoop, Any] = (
-    WeakKeyDictionary()
-)
-
-
-def _get_embeddings_for_running_loop() -> Any:
-    """Return an Ollama embeddings client scoped to the active event loop."""
-    loop = asyncio.get_running_loop()
-    embeddings = _embeddings_cache.get(loop)
-    if embeddings is None:
-        embeddings = get_embeddings()
-        _embeddings_cache[loop] = embeddings
-    return embeddings
-
-
-def _rows_to_documents(rows: Iterable[Any], min_score: float) -> list[Document]:
-    """Convert DB rows into cited documents and drop weak matches."""
-    documents: list[Document] = []
-    for chunk, dist in rows:
-        score = 1.0 - float(dist)
-        if score < min_score:
-            continue
-        documents.append(
-            Document(
-                page_content=chunk.content,
-                metadata={
-                    # Similarity, not distance — what the UI shows.
-                    "score": score,
-                    "file_path": chunk.file_path,
-                    "chunk_index": chunk.chunk_index,
-                    "page_number": chunk.page_number,
-                    "source_type": chunk.source_type,
-                    "namespace": getattr(chunk, "namespace", "raw"),
-                },
-            )
-        )
-    return documents
 
 
 class RetrievalService:
     """Top-k cosine retrieval over the ``chunks`` table."""
 
+    def __init__(self) -> None:
+        # Cache the embeddings client on the instance. The client is
+        # cheap to construct, but reusing it lets ``langchain_ollama``
+        # reuse its HTTP connection pool across queries.
+        self._embeddings = get_embeddings()
+
     async def retrieve(
         self,
         question: str,
-        top_k: int = 10,
+        top_k: int = 5,
         namespace: str | None = None,
-        file_paths: list[str] | None = None,
     ) -> list[Document]:
         """Embed ``question`` and return the ``top_k`` most-similar chunks.
 
         Args:
             question: Natural-language query string.
             top_k: Number of chunks to return. Bounded 1..50 at the API
-                layer (:class:`~app.models.schemas.QueryRequest`) and clamped
-                to at least 1 here for direct service callers.
-            namespace: Optional row namespace, such as ``"wiki"`` or ``"raw"``.
-            file_paths: Optional exact source paths to restrict retrieval to.
-                Used for current-chat artifact lookup without polluting the
-                embedded query text with filenames.
+                layer (:class:`~app.models.schemas.QueryRequest`).
 
         Returns:
             Up to ``top_k`` LangChain ``Document``s, ordered by
@@ -102,31 +58,23 @@ class RetrievalService:
             ``chunk_index``, ``page_number``, and ``source_type`` in
             ``metadata``.
         """
-        top_k = max(1, top_k)
-
-        # One round-trip to Ollama for the query vector. Cache the client
-        # per loop because httpx/anyio async transports are loop-bound.
-        query_vec = await _get_embeddings_for_running_loop().aembed_query(question)
+        # One round-trip to Ollama for the query vector. Cheap relative
+        # to the SQL roundtrip on Phase 1 hardware.
+        query_vec = self._embeddings.embed_query(question)
 
         # ``cosine_distance`` is provided by ``pgvector.sqlalchemy``;
         # it compiles down to the ``<=>`` operator at SQL time. We label
         # it so we can both order by it AND pull it back in the result
         # set without re-computing.
         distance = ChunkRecord.embedding.cosine_distance(query_vec)
-        max_distance = 1.0 - settings.retrieval_min_score
-
-        filters = [distance <= max_distance]
-        if namespace is not None:
-            filters.append(ChunkRecord.namespace == namespace)
-        if file_paths:
-            filters.append(ChunkRecord.file_path.in_(file_paths))
 
         stmt = (
             select(ChunkRecord, distance.label("distance"))
-            .where(*filters)
             .order_by(distance)
             .limit(top_k)
         )
+        if namespace is not None:
+            stmt = stmt.where(ChunkRecord.namespace == namespace)
 
         async with AsyncSessionLocal() as session:
             result = await session.execute(stmt)
@@ -135,7 +83,22 @@ class RetrievalService:
             # would otherwise hold the connection open past return.
             rows = result.all()
 
-        # Keep the Python filter as a defense-in-depth mirror of the SQL
-        # threshold, so mocked rows and future query changes still obey
-        # the no-weak-context contract.
-        return _rows_to_documents(rows, min_score=settings.retrieval_min_score)
+        # Map ORM rows + distance pairs into the LangChain ``Document``
+        # shape the API layer expects. The conversion is cheap; doing
+        # it here rather than at the route boundary keeps the ORM type
+        # out of ``main.py``.
+        return [
+            Document(
+                page_content=chunk.content,
+                metadata={
+                    # Similarity, not distance — what the UI shows.
+                    "score": 1.0 - float(dist),
+                    "file_path": chunk.file_path,
+                    "chunk_index": chunk.chunk_index,
+                    "page_number": chunk.page_number,
+                    "source_type": chunk.source_type,
+                    "namespace": chunk.namespace,
+                },
+            )
+            for chunk, dist in rows
+        ]

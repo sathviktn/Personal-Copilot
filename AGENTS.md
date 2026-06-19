@@ -145,8 +145,8 @@ All loaded from `.env` via Pydantic Settings in `backend/app/core/config.py`.
 
 ```env
 # LLM
-LLM_MODEL=qwen3:14b
-LLM_PROVIDER=ollama
+OPENAI_API_KEY=sk-...
+LLM_MODEL=gpt-4o-mini
 
 # Database
 POSTGRES_USER=copilot
