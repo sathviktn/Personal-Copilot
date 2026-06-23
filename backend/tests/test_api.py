@@ -142,6 +142,36 @@ def test_google_drive_auth_url_endpoint_returns_url(
     assert "secret-456" not in body["authorization_url"]
 
 
+def test_google_drive_auth_url_ignores_client_supplied_state(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The backend must own OAuth state generation to preserve CSRF protection."""
+    import app.main as main_module
+
+    monkeypatch.setattr(main_module.settings, "google_drive_enabled", True)
+    monkeypatch.setattr(main_module.settings, "google_drive_client_id", "client-123")
+    monkeypatch.setattr(
+        main_module.settings, "google_drive_client_secret", "secret-456"
+    )
+    monkeypatch.setattr(
+        main_module.settings,
+        "google_drive_redirect_uri",
+        "http://localhost:8000/google-drive/auth/callback",
+    )
+    monkeypatch.setattr(
+        main_module.settings,
+        "google_drive_token_path",
+        str(tmp_path / "google-drive-token.json"),
+    )
+
+    resp = client.get("/google-drive/auth/url", params={"state": "attacker-state"})
+
+    assert resp.status_code == 200
+    authorization_url = resp.json()["authorization_url"]
+    assert "attacker-state" not in authorization_url
+    assert client.cookies.get("google_drive_auth_state") != "attacker-state"
+
+
 def test_google_drive_auth_callback_saves_token(
     client: TestClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

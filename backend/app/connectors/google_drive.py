@@ -168,7 +168,9 @@ class GoogleDriveConnector:
             response.raise_for_status()
             return [
                 Document(
-                    page_content=response.content.decode("utf-8"),
+                    page_content=response.content.decode(
+                        "utf-8", errors="replace"
+                    ),
                     metadata={"source": file_path},
                 )
             ]
@@ -182,7 +184,9 @@ class GoogleDriveConnector:
             response.raise_for_status()
             return [
                 Document(
-                    page_content=response.content.decode("utf-8"),
+                    page_content=response.content.decode(
+                        "utf-8", errors="replace"
+                    ),
                     metadata={"source": file_path},
                 )
             ]

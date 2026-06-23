@@ -236,7 +236,6 @@ async def health(request: Request) -> HealthResponse:
 )
 async def google_drive_auth_url(
     response: Response,
-    state: str | None = None,
 ) -> GoogleDriveAuthUrlResponse:
     """Return the Google Drive OAuth browser URL.
 
@@ -246,7 +245,7 @@ async def google_drive_auth_url(
     """
     _require_google_drive_enabled()
     try:
-        oauth_state = state or secrets.token_urlsafe(32)
+        oauth_state = secrets.token_urlsafe(32)
         authorization_url = GoogleDriveAuthService().build_authorization_url(
             state=oauth_state
         )

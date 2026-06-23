@@ -156,6 +156,74 @@ async def test_google_drive_connector_lists_supported_documents(tmp_path) -> Non
 
 
 @pytest.mark.asyncio
+async def test_google_drive_connector_replaces_invalid_markdown_bytes(
+    tmp_path,
+) -> None:
+    """Malformed Drive text files should not abort the whole ingest job."""
+    from app.connectors.google_drive import GoogleDriveConnector
+    from app.services.google_drive_auth import GoogleDriveAuthService
+
+    class InvalidMarkdownHttpClient(FakeGoogleDriveConnectorHttpClient):
+        """Return invalid UTF-8 bytes for the markdown media download."""
+
+        async def get(self, url: str, *, headers: dict[str, str], params=None):
+            if url.endswith("/drive/v3/files/file-1") and params == {"alt": "media"}:
+                return FakeGoogleDriveResponse(content=b"valid \xff text")
+            return await super().get(url, headers=headers, params=params)
+
+    token_path = tmp_path / "google-drive-token.json"
+    token_path.write_text('{"access_token": "drive-access-token"}', encoding="utf-8")
+    connector = GoogleDriveConnector(
+        folder_id="root",
+        google_drive_auth=GoogleDriveAuthService(
+            google_drive_client_id="client-123",
+            google_drive_client_secret="secret-456",
+            google_drive_redirect_uri="http://localhost:8000/google-drive/auth/callback",
+            google_drive_token_path=token_path,
+        ),
+        http_client=InvalidMarkdownHttpClient(),
+    )
+
+    documents = await connector.alist_documents()
+
+    assert "valid \ufffd text" in documents[0].page_content
+
+
+@pytest.mark.asyncio
+async def test_google_drive_connector_replaces_invalid_google_doc_bytes(
+    tmp_path,
+) -> None:
+    """Malformed Google Docs text exports should be kept with replacement chars."""
+    from app.connectors.google_drive import GoogleDriveConnector
+    from app.services.google_drive_auth import GoogleDriveAuthService
+
+    class InvalidGoogleDocHttpClient(FakeGoogleDriveConnectorHttpClient):
+        """Return invalid UTF-8 bytes for the Google Docs text export."""
+
+        async def get(self, url: str, *, headers: dict[str, str], params=None):
+            if url.endswith("/drive/v3/files/file-2/export"):
+                return FakeGoogleDriveResponse(content=b"doc \xff body")
+            return await super().get(url, headers=headers, params=params)
+
+    token_path = tmp_path / "google-drive-token.json"
+    token_path.write_text('{"access_token": "drive-access-token"}', encoding="utf-8")
+    connector = GoogleDriveConnector(
+        folder_id="root",
+        google_drive_auth=GoogleDriveAuthService(
+            google_drive_client_id="client-123",
+            google_drive_client_secret="secret-456",
+            google_drive_redirect_uri="http://localhost:8000/google-drive/auth/callback",
+            google_drive_token_path=token_path,
+        ),
+        http_client=InvalidGoogleDocHttpClient(),
+    )
+
+    documents = await connector.alist_documents()
+
+    assert "doc \ufffd body" in documents[1].page_content
+
+
+@pytest.mark.asyncio
 async def test_google_drive_connector_skips_unsupported_files(tmp_path) -> None:
     """Unsupported Drive MIME types should not abort ingestion."""
     from app.connectors.google_drive import GoogleDriveConnector
