@@ -7,6 +7,7 @@ without adding a platform-specific filesystem observer dependency.
 """
 
 import asyncio
+import os
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -105,8 +106,7 @@ class WatcherService:
         mtimes: dict[Path, float] = {}
         for path in self._supported_files():
             try:
-                if path.exists():
-                    mtimes[path] = path.stat().st_mtime
+                mtimes[path] = path.stat().st_mtime
             except OSError:
                 continue
         return mtimes
@@ -117,18 +117,16 @@ class WatcherService:
             return []
         results: list[Path] = []
         try:
-            paths = self.folder_path.rglob("*")
-            for path in paths:
-                try:
-                    relative_parts = path.relative_to(self.folder_path).parts
-                    if (
-                        path.is_file()
-                        and path.suffix.lower() in SUPPORTED_SUFFIXES
-                        and not any(part.startswith(".") for part in relative_parts)
-                    ):
+            for root, dirs, files in os.walk(self.folder_path):
+                dirs[:] = [
+                    directory for directory in dirs if not directory.startswith(".")
+                ]
+                for file_name in files:
+                    if file_name.startswith("."):
+                        continue
+                    path = Path(root) / file_name
+                    if path.suffix.lower() in SUPPORTED_SUFFIXES:
                         results.append(path)
-                except (OSError, ValueError):
-                    continue
         except OSError:
             return []
         return sorted(results)

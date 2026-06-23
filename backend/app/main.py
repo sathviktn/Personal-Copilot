@@ -93,12 +93,8 @@ WATCHER_PROJECT_SOURCE_DETAIL = (
 
 
 def _is_relative_to(path: Path, parent: Path) -> bool:
-    """Return whether ``path`` sits under ``parent`` across Python versions."""
-    try:
-        path.relative_to(parent)
-    except ValueError:
-        return False
-    return True
+    """Return whether ``path`` sits under ``parent``."""
+    return path.is_relative_to(parent)
 
 
 def _watcher_folder_allowed(folder_path: Path) -> bool:

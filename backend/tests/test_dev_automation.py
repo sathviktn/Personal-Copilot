@@ -160,6 +160,14 @@ def test_wiki_compile_reads_raw_chunks_in_file_order() -> None:
     assert ".order_by(ChunkRecord.file_path, ChunkRecord.chunk_index)" in main
 
 
+def test_path_relativity_uses_python311_helper() -> None:
+    """Project targets Python 3.11, so path relativity can use the native API."""
+    main = (REPO_ROOT / "backend" / "app" / "main.py").read_text()
+
+    assert "return path.is_relative_to(parent)" in main
+    assert "path.relative_to(parent)" not in main
+
+
 def test_watcher_polling_scans_files_off_event_loop() -> None:
     """Watcher polling should run blocking filesystem scans in a worker thread."""
     watcher = (
@@ -168,6 +176,27 @@ def test_watcher_polling_scans_files_off_event_loop() -> None:
 
     assert "current = await asyncio.to_thread(self._scan_files)" in watcher
     assert "def _scan_files(self) -> dict[Path, float]:" in watcher
+
+
+def test_watcher_file_scan_prunes_hidden_directories() -> None:
+    """Watcher scans should avoid descending into hidden directories."""
+    watcher = (
+        REPO_ROOT / "backend" / "app" / "services" / "watcher.py"
+    ).read_text()
+
+    assert "os.walk(self.folder_path)" in watcher
+    assert "dirs[:] =" in watcher
+    assert '.rglob("*")' not in watcher
+
+
+def test_watcher_file_scan_avoids_redundant_exists_per_file() -> None:
+    """Supported watcher files can rely on stat failure instead of exists checks."""
+    watcher = (
+        REPO_ROOT / "backend" / "app" / "services" / "watcher.py"
+    ).read_text()
+
+    assert "mtimes[path] = path.stat().st_mtime" in watcher
+    assert "if path.exists():" not in watcher
 
 
 def test_watcher_ingest_checks_path_existence_off_event_loop() -> None:
