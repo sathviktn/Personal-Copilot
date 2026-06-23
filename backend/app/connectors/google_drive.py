@@ -84,11 +84,21 @@ class GoogleDriveConnector:
             if current_folder_id in visited_folders:
                 continue
             visited_folders.add(current_folder_id)
-            for item in await self._list_folder_items(
-                http_client=http_client,
-                headers=headers,
-                folder_id=current_folder_id,
-            ):
+            try:
+                folder_items = await self._list_folder_items(
+                    http_client=http_client,
+                    headers=headers,
+                    folder_id=current_folder_id,
+                )
+            except Exception as exc:
+                logger.warning(
+                    "skipping Google Drive folder %s (%s): %s",
+                    relative_folder.as_posix() or ".",
+                    current_folder_id,
+                    exc,
+                )
+                continue
+            for item in folder_items:
                 item_name = str(item["name"])
                 item_path = relative_folder / item_name
                 mime_type = str(item["mimeType"])

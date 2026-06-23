@@ -268,6 +268,7 @@ export const IngestPanel = forwardRef<IngestPanelHandle, IngestPanelProps>(
             : "Ingestion failed";
       setSubmitError(message);
       setStatus((s) => ({ ...s, state: "error", error: message }));
+      throw err;
     }
   }, [startPolling]);
 

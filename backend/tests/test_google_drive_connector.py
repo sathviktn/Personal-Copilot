@@ -298,6 +298,38 @@ async def test_google_drive_connector_skips_single_file_failures(tmp_path) -> No
 
 
 @pytest.mark.asyncio
+async def test_google_drive_connector_skips_single_folder_failures(tmp_path) -> None:
+    """One inaccessible Drive folder should not abort the rest of the sync."""
+    from app.connectors.google_drive import GoogleDriveConnector
+    from app.services.google_drive_auth import GoogleDriveAuthService
+
+    class PartiallyRestrictedFolderHttpClient(FakeGoogleDriveConnectorHttpClient):
+        async def get(self, url: str, *, headers: dict[str, str], params=None):
+            if url.endswith("/drive/v3/files") and params is not None:
+                query = params["q"]
+                if "'folder-1' in parents" in query:
+                    raise RuntimeError("restricted folder")
+            return await super().get(url, headers=headers, params=params)
+
+    token_path = tmp_path / "google-drive-token.json"
+    token_path.write_text('{"access_token": "drive-access-token"}', encoding="utf-8")
+    connector = GoogleDriveConnector(
+        folder_id="root",
+        google_drive_auth=GoogleDriveAuthService(
+            google_drive_client_id="client-123",
+            google_drive_client_secret="secret-456",
+            google_drive_redirect_uri="http://localhost:8000/google-drive/auth/callback",
+            google_drive_token_path=token_path,
+        ),
+        http_client=PartiallyRestrictedFolderHttpClient(),
+    )
+
+    documents = await connector.alist_documents()
+
+    assert [doc.metadata["source"] for doc in documents] == ["notes.md"]
+
+
+@pytest.mark.asyncio
 async def test_google_drive_connector_does_not_revisit_seen_folders(tmp_path) -> None:
     """Folder ids should only be traversed once even if Drive repeats them."""
     from app.connectors.google_drive import GoogleDriveConnector

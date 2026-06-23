@@ -345,6 +345,41 @@ async def test_ingest_folder_does_not_swallow_internal_type_errors(
         await IngestService().ingest_folder(tmp_path)
 
 
+async def test_ingest_local_path_does_not_reinitialize_database(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Watcher file events should not run DDL after startup initialized schema."""
+    import app.services.ingestion as ingestion_module
+    from app.services.ingestion import IngestService
+
+    class FakeConnector:
+        def __init__(self, root_path: Path) -> None:
+            self.root_path = root_path
+
+    async def fail_init_db() -> None:
+        raise AssertionError("watcher file ingest should not call init_db")
+
+    async def fake_ingest_file(self, **kwargs):
+        return {
+            "file_path": kwargs["file_path"].name,
+            "status": "ingested",
+            "chunks": 1,
+            "error": None,
+        }
+
+    monkeypatch.setattr(ingestion_module, "LocalFolderConnector", FakeConnector)
+    monkeypatch.setattr("app.core.database.init_db", fail_init_db)
+    monkeypatch.setattr(ingestion_module, "get_embeddings", lambda: object())
+    monkeypatch.setattr(IngestService, "_ingest_file", fake_ingest_file)
+
+    result = await IngestService().ingest_local_path(
+        tmp_path, tmp_path / "notes.md"
+    )
+
+    assert result["status"] == "ingested"
+
+
 @pytest.mark.asyncio
 async def test_ingest_folder_processes_files_with_bounded_concurrency(
     tmp_path: Path,

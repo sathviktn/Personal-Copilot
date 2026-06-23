@@ -735,6 +735,7 @@ _wiki_status: dict = {
     "last_compiled_at": None,
     "error": None,
 }
+_wiki_compile_pending = False
 
 
 async def _raw_documents_from_db() -> list[Document]:
@@ -764,25 +765,37 @@ async def _raw_documents_from_db() -> list[Document]:
 
 async def _run_wiki_compile(*, status_reserved: bool = False) -> None:
     """Compile the wiki unless another task already owns the running state."""
+    global _wiki_compile_pending
     if _wiki_status["state"] == "running" and not status_reserved:
-        logger.info("wiki compilation is already running; skipping overlap")
+        _wiki_compile_pending = True
+        logger.info("wiki compilation is already running; queued follow-up")
         return
-    _wiki_status.update(state="running", error=None)
-    try:
-        result = await WikiCompiler().compile_and_store(await _raw_documents_from_db())
-        _wiki_status.update(
-            state="done",
-            pages=result["pages"],
-            chunks=result["chunks"],
-            last_compiled_at=datetime.now(timezone.utc).isoformat(),
-        )
-    except asyncio.CancelledError:
-        _wiki_status.update(state="idle", error="Cancelled")
-        raise
-    except Exception as exc:
-        logger.exception("wiki compile failed")
-        _wiki_status["state"] = "error"
-        _wiki_status["error"] = str(exc)
+    while True:
+        _wiki_status.update(state="running", error=None)
+        try:
+            result = await WikiCompiler().compile_and_store(
+                await _raw_documents_from_db()
+            )
+            _wiki_status.update(
+                state="done",
+                pages=result["pages"],
+                chunks=result["chunks"],
+                last_compiled_at=datetime.now(timezone.utc).isoformat(),
+            )
+        except asyncio.CancelledError:
+            _wiki_compile_pending = False
+            _wiki_status.update(state="idle", error="Cancelled")
+            raise
+        except Exception as exc:
+            _wiki_compile_pending = False
+            logger.exception("wiki compile failed")
+            _wiki_status["state"] = "error"
+            _wiki_status["error"] = str(exc)
+            return
+        if not _wiki_compile_pending:
+            return
+        _wiki_compile_pending = False
+        logger.info("running queued wiki compilation")
 
 
 @app.post("/wiki/compile", response_model=WikiCompileResponse)

@@ -464,6 +464,48 @@ async def test_run_wiki_compile_skips_unreserved_overlap(
 
 
 @pytest.mark.asyncio
+async def test_run_wiki_compile_reruns_after_overlap_request(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Automatic wiki requests during a compile should run after it finishes."""
+    import app.main as main_module
+
+    compile_calls = 0
+    overlap_recorded = asyncio.Event()
+    allow_first_compile_to_finish = asyncio.Event()
+
+    class BlockingWikiCompiler:
+        async def compile_and_store(self, raw_docs):
+            nonlocal compile_calls
+            compile_calls += 1
+            if compile_calls == 1:
+                overlap_recorded.set()
+                await allow_first_compile_to_finish.wait()
+            return {"pages": 1, "chunks": 1}
+
+    async def fake_raw_documents():
+        return []
+
+    original_status = dict(main_module._wiki_status)
+    main_module._wiki_status.update(state="idle", error=None)
+    monkeypatch.setattr(main_module, "WikiCompiler", BlockingWikiCompiler)
+    monkeypatch.setattr(main_module, "_raw_documents_from_db", fake_raw_documents)
+    try:
+        first_compile = asyncio.create_task(
+            main_module._run_wiki_compile(status_reserved=True)
+        )
+        await overlap_recorded.wait()
+        await main_module._run_wiki_compile()
+        allow_first_compile_to_finish.set()
+        await first_compile
+
+        assert compile_calls == 2
+        assert main_module._wiki_status["state"] == "done"
+    finally:
+        main_module._wiki_status.update(original_status)
+
+
+@pytest.mark.asyncio
 async def test_run_wiki_compile_resets_status_when_cancelled(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

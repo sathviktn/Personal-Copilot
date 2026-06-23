@@ -250,11 +250,8 @@ class IngestService:
         namespace: str = "raw",
     ) -> dict:
         """Re-index one supported file under an existing local folder."""
-        from app.core.database import init_db
-
         root_path = Path(folder_path)
         target_path = Path(file_path)
-        await init_db()
         connector = LocalFolderConnector(root_path=root_path)
         embeddings = get_embeddings()
         return await self._ingest_file(

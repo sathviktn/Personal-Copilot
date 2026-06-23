@@ -83,4 +83,16 @@ describe("IngestPanel", () => {
       }),
     );
   });
+
+  it("propagates google drive ingestion startup errors to callers", async () => {
+    vi.spyOn(api, "ingest").mockRejectedValue(new Error("Drive ingest failed"));
+    const ref = createRef<IngestPanelHandle>();
+
+    render(<IngestPanel ref={ref} />);
+
+    await expect(ref.current?.ingestGoogleDrive("root")).rejects.toThrow(
+      "Drive ingest failed",
+    );
+    expect(await screen.findByText("Drive ingest failed")).toBeVisible();
+  });
 });
