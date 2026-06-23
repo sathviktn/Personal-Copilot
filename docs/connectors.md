@@ -44,7 +44,7 @@ Phase 2 now includes a working Drive connector on top of the OAuth/token foundat
 |---|---|
 | Auth URL | `GET /google-drive/auth/url` builds the Google OAuth browser URL from env config |
 | Callback | `GET /google-drive/auth/callback?code=...` exchanges the code and writes token JSON locally |
-| Token file | `GOOGLE_DRIVE_TOKEN_PATH`, default `.local/google-drive-token.json` |
+| Token file | `GOOGLE_DRIVE_TOKEN_PATH`, default `/workspace/.google-drive-token.json` |
 | Scope | Google Drive readonly |
 | Supported content | Google Docs (exported as plain text), Markdown/plain-text files, PDFs |
 | Traversal | Recursive from the configured folder id |

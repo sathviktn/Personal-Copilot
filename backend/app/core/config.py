@@ -169,7 +169,7 @@ class Settings(BaseSettings):
         ),
     )
     google_drive_token_path: str = Field(
-        default=".local/google-drive-token.json",
+        default="/workspace/.google-drive-token.json",
         validation_alias=AliasChoices(
             "GOOGLE_DRIVE_TOKEN_PATH", "google_drive_token_path"
         ),

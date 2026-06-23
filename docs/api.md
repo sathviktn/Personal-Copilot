@@ -62,7 +62,7 @@ Configure these env vars first:
 GOOGLE_CLIENT_ID=
 GOOGLE_CLIENT_SECRET=
 GOOGLE_REDIRECT_URI=http://localhost:8000/google-drive/auth/callback
-GOOGLE_DRIVE_TOKEN_PATH=.local/google-drive-token.json
+GOOGLE_DRIVE_TOKEN_PATH=/workspace/.google-drive-token.json
 ```
 
 `GET /google-drive/auth/url` returns the browser URL used to start OAuth. The URL includes the client ID, redirect URI, readonly Drive scope, and optional `state`; it never includes the client secret.
@@ -79,7 +79,7 @@ GOOGLE_DRIVE_TOKEN_PATH=.local/google-drive-token.json
 {
   "status": "authenticated",
   "token_saved": true,
-  "token_path": ".local/google-drive-token.json"
+  "token_path": "/workspace/.google-drive-token.json"
 }
 ```
 
@@ -88,7 +88,7 @@ GOOGLE_DRIVE_TOKEN_PATH=.local/google-drive-token.json
 ```json
 {
   "connected": true,
-  "token_path": ".local/google-drive-token.json"
+  "token_path": "/workspace/.google-drive-token.json"
 }
 ```
 

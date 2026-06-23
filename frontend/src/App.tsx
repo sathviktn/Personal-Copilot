@@ -51,6 +51,7 @@ import type {
   ConversationArtifact,
   Message,
 } from "./conversationState";
+import { startSequentialPolling } from "./polling";
 
 /** How often to re-probe `/health`. */
 const HEALTH_INTERVAL_MS = 30_000;
@@ -591,11 +592,13 @@ function App() {
         }
       }
     }
-    refresh();
-    const id = setInterval(refresh, GOOGLE_DRIVE_STATUS_INTERVAL_MS);
+    const stopPolling = startSequentialPolling(
+      refresh,
+      GOOGLE_DRIVE_STATUS_INTERVAL_MS,
+    );
     return () => {
       cancelled = true;
-      clearInterval(id);
+      stopPolling();
     };
   }, []);
 

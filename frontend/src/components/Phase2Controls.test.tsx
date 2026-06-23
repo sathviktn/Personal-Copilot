@@ -32,6 +32,7 @@ const watcherStatus: WatcherStatus = {
 
 describe("Phase2Controls", () => {
   afterEach(() => {
+    vi.useRealTimers();
     cleanup();
     vi.restoreAllMocks();
   });
@@ -80,5 +81,28 @@ describe("Phase2Controls", () => {
 
     expect(await screen.findByText("Phase 2")).toBeVisible();
     expect(screen.queryByText("Google Drive")).not.toBeInTheDocument();
+  });
+
+  it("waits for a status poll to finish before scheduling the next poll", async () => {
+    vi.useFakeTimers();
+    let resolveWikiStatus: (status: WikiStatus) => void = () => undefined;
+    vi.spyOn(api, "wikiStatus").mockImplementation(
+      () =>
+        new Promise<WikiStatus>((resolve) => {
+          resolveWikiStatus = resolve;
+        }),
+    );
+    vi.spyOn(api, "watcherStatus").mockResolvedValue(watcherStatus);
+
+    render(<Phase2Controls />);
+
+    await vi.advanceTimersByTimeAsync(3000);
+
+    expect(api.wikiStatus).toHaveBeenCalledTimes(1);
+
+    await Promise.resolve(resolveWikiStatus(wikiStatus));
+    await vi.advanceTimersByTimeAsync(3000);
+
+    expect(api.wikiStatus).toHaveBeenCalledTimes(2);
   });
 });

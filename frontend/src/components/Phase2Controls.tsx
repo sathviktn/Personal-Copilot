@@ -15,6 +15,7 @@ import {
 import { useEffect, useState } from "react";
 import { api, ApiError } from "../api/client";
 import type { WatcherStatus, WikiStatus } from "../api/client";
+import { startSequentialPolling } from "../polling";
 import type { ThemeMode } from "./SettingsPage";
 
 const POLL_INTERVAL_MS = 3000;
@@ -65,11 +66,10 @@ export function Phase2Controls({ theme = "light" }: { theme?: ThemeMode }) {
         if (!cancelled) setError("Phase 2 status unavailable");
       }
     }
-    safeRefresh();
-    const id = window.setInterval(safeRefresh, POLL_INTERVAL_MS);
+    const stopPolling = startSequentialPolling(safeRefresh, POLL_INTERVAL_MS);
     return () => {
       cancelled = true;
-      window.clearInterval(id);
+      stopPolling();
     };
   }, []);
 
