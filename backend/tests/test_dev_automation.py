@@ -170,12 +170,28 @@ def test_watcher_polling_scans_files_off_event_loop() -> None:
     assert "def _scan_files(self) -> dict[Path, float]:" in watcher
 
 
+def test_watcher_ingest_checks_path_existence_off_event_loop() -> None:
+    """Watcher ingest should not block FastAPI's event loop on file stat calls."""
+    main = (REPO_ROOT / "backend" / "app" / "main.py").read_text()
+
+    assert "path_exists = await asyncio.to_thread(path.exists)" in main
+    assert "if path.exists():" not in main
+
+
 def test_docker_compose_maps_host_docker_internal_on_linux() -> None:
     """Linux containers need host-gateway for host Ollama compatibility."""
     compose = DOCKER_COMPOSE.read_text()
 
     assert "extra_hosts:" in compose
     assert '"host.docker.internal:host-gateway"' in compose
+
+
+def test_docker_compose_persists_google_drive_token_in_workspace_mount() -> None:
+    """Docker should override the local-safe token default to the mounted volume."""
+    compose = DOCKER_COMPOSE.read_text()
+
+    assert "GOOGLE_DRIVE_TOKEN_PATH: /workspace/.google-drive-token.json" in compose
+    assert "- ../../workspace:/workspace" in compose
 
 
 def test_agents_env_example_uses_local_ollama_llm_defaults() -> None:

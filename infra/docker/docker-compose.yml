@@ -27,6 +27,7 @@ services:
       DATABASE_URL: postgresql://copilot:copilot@postgres:5432/copilot
       OLLAMA_BASE_URL: http://host.docker.internal:11434
       DOCS_FOLDER: /workspace
+      GOOGLE_DRIVE_TOKEN_PATH: /workspace/.google-drive-token.json
     extra_hosts:
       - "host.docker.internal:host-gateway"
     ports:

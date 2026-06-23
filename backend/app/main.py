@@ -829,7 +829,8 @@ async def _watcher_ingest(path: Path, folder_path: Path) -> None:
     """Re-index or delete one changed local file, then schedule wiki refresh."""
     ingest_service = IngestService()
     try:
-        if path.exists():
+        path_exists = await asyncio.to_thread(path.exists)
+        if path_exists:
             await ingest_service.ingest_local_path(
                 folder_path=folder_path,
                 file_path=path,
