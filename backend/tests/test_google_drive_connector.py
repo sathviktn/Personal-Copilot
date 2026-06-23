@@ -298,6 +298,43 @@ async def test_google_drive_connector_skips_single_file_failures(tmp_path) -> No
 
 
 @pytest.mark.asyncio
+async def test_google_drive_pdf_temp_file_is_removed_when_write_fails(
+    tmp_path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Partial Drive PDF temp files should not remain after a write failure."""
+    import app.connectors.google_drive as google_drive_module
+    from app.connectors.google_drive import GoogleDriveConnector
+
+    temp_path = tmp_path / "partial.pdf"
+
+    class BrokenTempFile:
+        def __enter__(self):
+            temp_path.touch()
+            self.name = str(temp_path)
+            return self
+
+        def __exit__(self, exc_type, exc, traceback):
+            return False
+
+        def write(self, data: bytes) -> None:
+            raise OSError("disk full")
+
+    monkeypatch.setattr(
+        google_drive_module.tempfile,
+        "NamedTemporaryFile",
+        lambda **kwargs: BrokenTempFile(),
+    )
+
+    connector = GoogleDriveConnector(folder_id="root")
+
+    with pytest.raises(OSError, match="disk full"):
+        await connector._load_pdf_bytes(b"%PDF", "broken.pdf")
+
+    assert not temp_path.exists()
+
+
+@pytest.mark.asyncio
 async def test_google_drive_connector_skips_single_folder_failures(tmp_path) -> None:
     """One inaccessible Drive folder should not abort the rest of the sync."""
     from app.connectors.google_drive import GoogleDriveConnector

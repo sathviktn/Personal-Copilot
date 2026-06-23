@@ -55,4 +55,20 @@ describe("startSequentialPolling", () => {
 
     expect(poll).toHaveBeenCalledTimes(1);
   });
+
+  it("continues polling after a rejected tick", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const poll = vi
+      .fn<() => Promise<void>>()
+      .mockRejectedValueOnce(new Error("temporary failure"))
+      .mockResolvedValue(undefined);
+
+    const stop = startSequentialPolling(poll, 3000);
+
+    await vi.advanceTimersByTimeAsync(3000);
+
+    expect(poll).toHaveBeenCalledTimes(2);
+    stop();
+  });
 });

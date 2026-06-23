@@ -115,13 +115,20 @@ class WatcherService:
         """Return supported files under the watched folder in stable order."""
         if not self.folder_path.exists():
             return []
-        return sorted(
-            path
-            for path in self.folder_path.rglob("*")
-            if path.is_file()
-            and path.suffix.lower() in SUPPORTED_SUFFIXES
-            and not any(
-                part.startswith(".")
-                for part in path.relative_to(self.folder_path).parts
-            )
-        )
+        results: list[Path] = []
+        try:
+            paths = self.folder_path.rglob("*")
+            for path in paths:
+                try:
+                    relative_parts = path.relative_to(self.folder_path).parts
+                    if (
+                        path.is_file()
+                        and path.suffix.lower() in SUPPORTED_SUFFIXES
+                        and not any(part.startswith(".") for part in relative_parts)
+                    ):
+                        results.append(path)
+                except (OSError, ValueError):
+                    continue
+        except OSError:
+            return []
+        return sorted(results)

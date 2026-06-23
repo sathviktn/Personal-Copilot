@@ -28,9 +28,14 @@ export function startSequentialPolling(
   let timeoutId: number | undefined;
 
   async function tick() {
-    await poll();
-    if (!cancelled) {
-      timeoutId = window.setTimeout(tick, intervalMs);
+    try {
+      await poll();
+    } catch (err) {
+      console.error("Polling tick failed:", err);
+    } finally {
+      if (!cancelled) {
+        timeoutId = window.setTimeout(tick, intervalMs);
+      }
     }
   }
 

@@ -214,14 +214,15 @@ class GoogleDriveConnector:
 
     async def _load_pdf_bytes(self, pdf_bytes: bytes, file_path: str) -> list[Document]:
         """Parse a Drive PDF through the same loader path used for local files."""
-        with tempfile.NamedTemporaryFile(suffix=".pdf", delete=False) as temp_file:
-            temp_file.write(pdf_bytes)
-            temp_path = Path(temp_file.name)
-
+        temp_path: Path | None = None
         try:
+            with tempfile.NamedTemporaryFile(suffix=".pdf", delete=False) as temp_file:
+                temp_path = Path(temp_file.name)
+                temp_file.write(pdf_bytes)
             documents = await asyncio.to_thread(PyPDFLoader(str(temp_path)).load)
         finally:
-            await asyncio.to_thread(temp_path.unlink, missing_ok=True)
+            if temp_path is not None:
+                await asyncio.to_thread(temp_path.unlink, missing_ok=True)
 
         for document in documents:
             document.metadata["source"] = file_path

@@ -114,6 +114,30 @@ async def test_watcher_poll_once_coalesces_multiple_changes_into_one_callback(
     assert changed == [first, second]
 
 
+def test_watcher_supported_files_skips_inaccessible_paths(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    """One restricted path should not crash the watcher scan."""
+    from app.services.watcher import WatcherService
+
+    good = tmp_path / "good.md"
+    bad = tmp_path / "bad.md"
+    good.write_text("# Good", encoding="utf-8")
+    bad.write_text("# Bad", encoding="utf-8")
+    original_is_file = Path.is_file
+
+    def flaky_is_file(path: Path) -> bool:
+        if path == bad:
+            raise PermissionError("restricted")
+        return original_is_file(path)
+
+    monkeypatch.setattr(Path, "is_file", flaky_is_file)
+    service = WatcherService(folder_path=tmp_path, on_change=lambda _: None)
+
+    assert service._supported_files() == [good]
+
+
 async def test_watcher_poll_once_dispatches_batch_concurrently(
     tmp_path: Path,
 ) -> None:
