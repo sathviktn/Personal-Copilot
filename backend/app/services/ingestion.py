@@ -392,37 +392,53 @@ class IngestService:
 
         await init_db()
         embeddings = get_embeddings()
-        file_results: list[dict] = []
-        for done_idx, (file_path, file_chunks) in enumerate(by_file.items(), 1):
+        semaphore = asyncio.Semaphore(settings.ingest_concurrency)
+        counter_lock = asyncio.Lock()
+        completed_count = 0
+
+        async def ingest_prepared_file(
+            file_path: str,
+            file_chunks: list[Document],
+        ) -> dict:
+            """Embed and persist one already-chunked file with bounded concurrency."""
+            nonlocal completed_count
             try:
-                vectors = await _embed_chunks_batched(file_chunks, embeddings)
-                await self._replace_file_chunks(
-                    relative_path=file_path,
-                    namespace=namespace,
-                    source_type=file_chunks[0].metadata["source_type"],
-                    chunks=file_chunks,
-                    vectors=vectors,
-                )
-                file_results.append(
-                    {
-                        "file_path": file_path,
-                        "status": "ingested",
-                        "chunks": len(file_chunks),
-                        "error": None,
-                    }
-                )
+                async with semaphore:
+                    vectors = await _embed_chunks_batched(file_chunks, embeddings)
+                    await self._replace_file_chunks(
+                        relative_path=file_path,
+                        namespace=namespace,
+                        source_type=file_chunks[0].metadata["source_type"],
+                        chunks=file_chunks,
+                        vectors=vectors,
+                    )
+                result = {
+                    "file_path": file_path,
+                    "status": "ingested",
+                    "chunks": len(file_chunks),
+                    "error": None,
+                }
             except Exception as exc:
                 logger.exception("failed to ingest prepared chunks for %s", file_path)
-                file_results.append(
-                    {
-                        "file_path": file_path,
-                        "status": "failed",
-                        "chunks": 0,
-                        "error": str(exc),
-                    }
-                )
+                result = {
+                    "file_path": file_path,
+                    "status": "failed",
+                    "chunks": 0,
+                    "error": str(exc),
+                }
+            async with counter_lock:
+                completed_count += 1
+                done_idx = completed_count
             if progress is not None:
                 progress(file_path, done_idx, total_files)
+            return result
+
+        file_results = await asyncio.gather(
+            *(
+                ingest_prepared_file(file_path, file_chunks)
+                for file_path, file_chunks in by_file.items()
+            )
+        )
 
         ingested = [item for item in file_results if item["status"] == "ingested"]
         status = "ok" if len(ingested) == len(file_results) else "partial"

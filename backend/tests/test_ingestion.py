@@ -432,6 +432,56 @@ async def test_ingest_folder_processes_files_with_bounded_concurrency(
     assert 1 < max_active <= 4
 
 
+@pytest.mark.asyncio
+async def test_ingest_documents_processes_files_with_bounded_concurrency(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Pre-chunked Drive/wiki ingest should parallelize per-file persistence."""
+    import app.services.ingestion as ingestion_module
+    from app.services.ingestion import IngestService
+
+    chunks = [
+        Document(
+            page_content=f"chunk {index}",
+            metadata={
+                "file_path": f"{index}.md",
+                "source_type": "google_drive",
+            },
+        )
+        for index in range(6)
+    ]
+    active = 0
+    max_active = 0
+
+    async def fake_init_db() -> None:
+        return None
+
+    async def fake_embed_chunks_batched(file_chunks, embeddings):
+        nonlocal active, max_active
+        active += 1
+        max_active = max(max_active, active)
+        await asyncio.sleep(0)
+        active -= 1
+        return [[0.01] * 768 for _ in file_chunks]
+
+    async def fake_replace_file_chunks(self, **kwargs):
+        return None
+
+    monkeypatch.setattr("app.core.database.init_db", fake_init_db)
+    monkeypatch.setattr(ingestion_module, "get_embeddings", lambda: object())
+    monkeypatch.setattr(
+        ingestion_module, "_embed_chunks_batched", fake_embed_chunks_batched
+    )
+    monkeypatch.setattr(
+        IngestService, "_replace_file_chunks", fake_replace_file_chunks
+    )
+
+    result = await IngestService().ingest_documents(chunks)
+
+    assert result["documents"] == 6
+    assert 1 < max_active <= 4
+
+
 def test_ingest_file_resolves_mixed_paths_before_relativizing() -> None:
     """Mixed relative and absolute inputs should produce one logical path."""
     from app.services.ingestion import IngestService

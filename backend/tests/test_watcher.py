@@ -133,20 +133,23 @@ def test_watcher_supported_files_does_not_stat_each_candidate(
     assert service._supported_files() == [good]
 
 
-async def test_watcher_poll_once_dispatches_batch_concurrently(
+async def test_watcher_poll_once_dispatches_batch_sequentially(
     tmp_path: Path,
 ) -> None:
-    """A batch of file changes should debounce and process in parallel."""
+    """Watcher batches should avoid flooding local embedding workers."""
     from app.services.watcher import WatcherService
 
-    started: list[Path] = []
-    release = asyncio.Event()
+    active = 0
+    max_active = 0
+    handled: list[Path] = []
 
     async def on_change(path: Path) -> None:
-        started.append(path)
-        if len(started) == 2:
-            release.set()
-        await release.wait()
+        nonlocal active, max_active
+        active += 1
+        max_active = max(max_active, active)
+        handled.append(path)
+        await asyncio.sleep(0)
+        active -= 1
 
     service = WatcherService(
         folder_path=tmp_path,
@@ -164,7 +167,8 @@ async def test_watcher_poll_once_dispatches_batch_concurrently(
 
     await asyncio.wait_for(service.poll_once(), timeout=1)
 
-    assert started == [first, second]
+    assert handled == [first, second]
+    assert max_active == 1
 
 
 async def test_watcher_ignores_hidden_files_and_directories(tmp_path: Path) -> None:

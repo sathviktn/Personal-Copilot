@@ -7,6 +7,7 @@ the app uses local Ollama.
 """
 
 import asyncio
+import logging
 from typing import Protocol
 
 from langchain_core.documents import Document
@@ -14,6 +15,8 @@ from langchain_ollama import ChatOllama
 
 from app.core.config import settings
 from app.services.ingestion import IngestService, chunk_documents
+
+logger = logging.getLogger(__name__)
 
 WIKI_PROMPT = """/no_think
 You compile a private local wiki from the user's documents.
@@ -92,11 +95,16 @@ class WikiCompiler:
                 },
             )
 
-        pages = list(
-            await asyncio.gather(
-                *(generate_page(file_path, docs) for file_path, docs in by_file.items())
-            )
+        results = await asyncio.gather(
+            *(generate_page(file_path, docs) for file_path, docs in by_file.items()),
+            return_exceptions=True,
         )
+        pages: list[Document] = []
+        for result in results:
+            if isinstance(result, BaseException):
+                logger.warning("skipping failed wiki page generation: %s", result)
+                continue
+            pages.append(result)
         pages.append(self._index_page(pages))
         return pages
 

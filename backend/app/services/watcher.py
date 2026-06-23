@@ -90,9 +90,8 @@ class WatcherService:
             ]
             deleted = [path for path in self._seen if path not in current]
             self._seen = current
-            await asyncio.gather(
-                *(self.handle_path_changed(path) for path in changed + deleted)
-            )
+            for path in changed + deleted:
+                await self.handle_path_changed(path)
         except OSError as exc:
             self.mark_error(str(exc))
 

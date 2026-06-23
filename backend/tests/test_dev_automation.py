@@ -153,6 +153,16 @@ def test_ingest_folder_scans_files_off_event_loop() -> None:
     assert "list(connector.iter_supported_files())" not in ingestion
 
 
+def test_google_drive_pdf_writes_run_off_event_loop() -> None:
+    """Drive PDF temp writes should not block the async event loop."""
+    connector = (
+        REPO_ROOT / "backend" / "app" / "connectors" / "google_drive.py"
+    ).read_text()
+
+    assert "def write_temp()" in connector
+    assert "temp_path = await asyncio.to_thread(write_temp)" in connector
+
+
 def test_wiki_compile_reads_raw_chunks_in_file_order() -> None:
     """Wiki compilation must reconstruct raw files in deterministic chunk order."""
     main = (REPO_ROOT / "backend" / "app" / "main.py").read_text()

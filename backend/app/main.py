@@ -885,14 +885,15 @@ async def _watcher_loop() -> None:
         return
     try:
         while _watcher.status().state == "running":
-            await _watcher.poll_once()
+            try:
+                await _watcher.poll_once()
+            except Exception as exc:
+                logger.exception("watcher polling failed")
+                if _watcher is not None:
+                    _watcher.mark_error(str(exc))
             await asyncio.sleep(WATCHER_POLL_SECONDS)
     except asyncio.CancelledError:
         raise
-    except Exception as exc:
-        logger.exception("watcher polling failed")
-        if _watcher is not None:
-            _watcher.mark_error(str(exc))
 
 
 @app.post("/watcher/start", response_model=WatcherStatusResponse)

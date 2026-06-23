@@ -999,6 +999,44 @@ async def test_watcher_change_failure_does_not_stop_polling(
 
 
 @pytest.mark.asyncio
+async def test_watcher_loop_continues_after_poll_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Transient watcher poll errors should not terminate the background loop."""
+    import app.main as main_module
+
+    class FakeWatcher:
+        def __init__(self) -> None:
+            self.polls = 0
+            self.errors: list[str] = []
+
+        def status(self):
+            state = "running" if self.polls < 2 else "idle"
+            return type("Status", (), {"state": state})()
+
+        async def poll_once(self):
+            self.polls += 1
+            if self.polls == 1:
+                raise RuntimeError("temporary poll failure")
+
+        def mark_error(self, error: str) -> None:
+            self.errors.append(error)
+
+    watcher = FakeWatcher()
+
+    async def fake_sleep(seconds: float) -> None:
+        return None
+
+    monkeypatch.setattr(main_module, "_watcher", watcher)
+    monkeypatch.setattr(main_module.asyncio, "sleep", fake_sleep)
+
+    await main_module._watcher_loop()
+
+    assert watcher.polls == 2
+    assert watcher.errors == ["temporary poll failure"]
+
+
+@pytest.mark.asyncio
 async def test_run_uploaded_ingest_cleans_temp_and_records_result(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

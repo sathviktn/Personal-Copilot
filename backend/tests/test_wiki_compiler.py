@@ -173,3 +173,26 @@ async def test_wiki_compiler_limits_generation_concurrency(
 
     assert max_active == 2
     assert len(pages) == 4
+
+
+async def test_wiki_compiler_skips_failed_page_generation() -> None:
+    """One failed file summary should not abort the entire wiki compilation."""
+    from app.services.wiki_compiler import WikiCompiler
+
+    class PartiallyFailingWikiLLM:
+        async def ainvoke(self, prompt: str) -> str:
+            file_path = prompt.split("Document path: ", 1)[1].splitlines()[0]
+            if file_path == "b.md":
+                raise RuntimeError("ollama timeout")
+            return f"# Page for {file_path}"
+
+    pages = await WikiCompiler(llm=PartiallyFailingWikiLLM()).generate_pages(
+        [
+            Document(page_content="A", metadata={"file_path": "a.md"}),
+            Document(page_content="B", metadata={"file_path": "b.md"}),
+            Document(page_content="C", metadata={"file_path": "c.md"}),
+        ]
+    )
+
+    page_paths = [page.metadata["file_path"] for page in pages]
+    assert page_paths == ["wiki/a.md", "wiki/c.md", "wiki/index.md"]

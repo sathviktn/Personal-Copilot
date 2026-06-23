@@ -214,11 +214,25 @@ class GoogleDriveConnector:
 
     async def _load_pdf_bytes(self, pdf_bytes: bytes, file_path: str) -> list[Document]:
         """Parse a Drive PDF through the same loader path used for local files."""
+        def write_temp() -> Path:
+            """Write Drive PDF bytes to a temp file off the event loop."""
+            path: Path | None = None
+            try:
+                with tempfile.NamedTemporaryFile(
+                    suffix=".pdf",
+                    delete=False,
+                ) as temp_file:
+                    path = Path(temp_file.name)
+                    temp_file.write(pdf_bytes)
+                    return path
+            except OSError:
+                if path is not None:
+                    path.unlink(missing_ok=True)
+                raise
+
         temp_path: Path | None = None
         try:
-            with tempfile.NamedTemporaryFile(suffix=".pdf", delete=False) as temp_file:
-                temp_path = Path(temp_file.name)
-                temp_file.write(pdf_bytes)
+            temp_path = await asyncio.to_thread(write_temp)
             documents = await asyncio.to_thread(PyPDFLoader(str(temp_path)).load)
         finally:
             if temp_path is not None:
