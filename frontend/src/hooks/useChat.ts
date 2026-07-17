@@ -8,6 +8,14 @@
  * response always lands in the conversation that asked — even if the user
  * switched chats meanwhile (covered by `App.test.tsx`).
  *
+ * Chats persist in Postgres so they survive a refresh: on mount, existing
+ * conversations load from `GET /conversations` (the first one hydrates its
+ * full history immediately; the rest hydrate lazily on first selection). A
+ * chat's backend row is only created on its *first* message — via
+ * `POST /conversations` — so clicking "New chat" never litters the backend
+ * with empty rows. Persistence is best-effort: a failed mirror write is
+ * logged and swallowed rather than blocking the local chat experience.
+ *
  * Retrieval still searches the shared local pgvector corpus; per-conversation
  * artifacts are a UI memory of what was ingested from that chat, not a hard
  * retrieval boundary.
@@ -18,6 +26,24 @@ import { api, ApiError } from "../api/client";
 import type { IngestStatus, QueryMode } from "../api/client";
 import { applyConversationUpdate } from "../conversationState";
 import type { Conversation, Message } from "../conversationState";
+
+/** Map one persisted message row onto the UI's `Message` shape. */
+function messageFromBackend(message: {
+  id: string;
+  role: string;
+  content: string;
+  sources: unknown;
+}): Message {
+  return {
+    id: message.id,
+    role: message.role === "assistant" ? "assistant" : "user",
+    content: message.content,
+    sources:
+      message.role === "assistant"
+        ? (message.sources as Message["sources"])
+        : undefined,
+  };
+}
 
 /** Create a new empty conversation. */
 function createConversation(index: number): Conversation {
@@ -109,6 +135,60 @@ export function useChat(): UseChatResult {
     if (el) el.scrollTop = el.scrollHeight;
   }, [activeConversation?.messages.length, loading, activeId]);
 
+  // Load persisted conversations on mount. Each starts un-hydrated (summary
+  // only); the first (active) one hydrates immediately since it's on screen,
+  // the rest hydrate lazily when selected.
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const { conversations: summaries } = await api.listConversations();
+        if (cancelled || summaries.length === 0) return;
+        const loaded: Conversation[] = summaries.map((row) => ({
+          id: row.id,
+          backendId: row.id,
+          title: row.title,
+          messages: [],
+          artifacts: [],
+          hydrated: false,
+        }));
+        setConversations(loaded);
+        const firstId = loaded[0]?.id;
+        setActiveId(firstId ?? "");
+        if (firstId) await hydrateConversation(firstId);
+      } catch (err) {
+        // Loading history is best-effort: a failed fetch just leaves the
+        // fresh local placeholder chat in place.
+        console.error("Failed to load conversations", err);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // Runs once on mount only; hydrateConversation is stable across renders.
+  }, []);
+
+  /** Fetch and merge one conversation's full history, once per chat. */
+  async function hydrateConversation(id: string) {
+    try {
+      const detail = await api.getConversation(id);
+      setConversations((prev) =>
+        prev.map((conversation) =>
+          conversation.id === id
+            ? {
+                ...conversation,
+                title: detail.title,
+                messages: detail.messages.map(messageFromBackend),
+                hydrated: true,
+              }
+            : conversation,
+        ),
+      );
+    } catch (err) {
+      console.error("Failed to load conversation history", err);
+    }
+  }
+
   function updateActiveConversation(
     update: (conversation: Conversation) => Conversation,
     targetId: string = activeId,
@@ -120,6 +200,10 @@ export function useChat(): UseChatResult {
 
   function selectConversation(id: string) {
     setActiveId(id);
+    const target = conversations.find((conversation) => conversation.id === id);
+    if (target?.backendId && !target.hydrated) {
+      void hydrateConversation(id);
+    }
   }
 
   function newChat(): boolean {
@@ -141,6 +225,23 @@ export function useChat(): UseChatResult {
     const chatId = activeId;
     const question = input.trim();
     if (!question || loading || !activeConversation) return;
+
+    // A chat's backend row is created lazily on its first message so
+    // "New chat" clicks never litter the backend with empty conversations.
+    let backendId = activeConversation.backendId;
+    if (!backendId) {
+      try {
+        const created = await api.createConversation();
+        backendId = created.id;
+        updateActiveConversation(
+          (conversation) => ({ ...conversation, backendId, hydrated: true }),
+          chatId,
+        );
+      } catch (err) {
+        console.error("Failed to create persisted conversation", err);
+      }
+    }
+
     const userMsg: Message = {
       id: crypto.randomUUID(),
       role: "user",
@@ -158,6 +259,11 @@ export function useChat(): UseChatResult {
       }),
       chatId,
     );
+    if (backendId) {
+      api
+        .appendMessage(backendId, { role: "user", content: question })
+        .catch((err) => console.error("Failed to persist user message", err));
+    }
     setInput("");
     setLoading(true);
     try {
@@ -181,6 +287,17 @@ export function useChat(): UseChatResult {
         }),
         chatId,
       );
+      if (backendId) {
+        api
+          .appendMessage(backendId, {
+            role: "assistant",
+            content: res.answer,
+            sources: res.sources,
+          })
+          .catch((err) =>
+            console.error("Failed to persist assistant message", err),
+          );
+      }
     } catch (err) {
       const message =
         err instanceof ApiError

@@ -33,6 +33,19 @@ export type Conversation = {
   title: string;
   messages: Message[];
   artifacts: ConversationArtifact[];
+  /**
+   * Id of the persisted `conversations` row backing this chat, once one
+   * exists. Undefined until the first message is sent — a chat is only
+   * persisted once it has content, so "New chat" clicks never litter the
+   * backend with empty rows.
+   */
+  backendId?: string;
+  /**
+   * Whether `messages` reflects the full backend history. Conversations
+   * loaded from `GET /conversations` start un-hydrated (summary only);
+   * `selectConversation` fetches full history on first visit.
+   */
+  hydrated?: boolean;
 };
 
 /** Apply a conversation update to the active chat or an explicit target chat. */

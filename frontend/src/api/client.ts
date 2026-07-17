@@ -185,6 +185,48 @@ export interface WatcherStatus {
   error: string | null;
 }
 
+/** Request body of `POST /conversations`. */
+export interface ConversationCreateRequest {
+  title?: string;
+}
+
+/** Sidebar row for one persisted conversation. */
+export interface ConversationSummary {
+  id: string;
+  title: string;
+  updated_at: string;
+  message_count: number;
+}
+
+/** Response body of `GET /conversations`. */
+export interface ConversationListResponse {
+  conversations: ConversationSummary[];
+}
+
+/** One persisted message in a conversation's history. */
+export interface MessageOut {
+  id: string;
+  role: "user" | "assistant" | string;
+  content: string;
+  sources: QuerySource[];
+  created_at: string;
+}
+
+/** Response body of `GET /conversations/{id}` — the full message history. */
+export interface ConversationDetail {
+  id: string;
+  title: string;
+  created_at: string;
+  messages: MessageOut[];
+}
+
+/** Request body of `POST /conversations/{id}/messages`. */
+export interface MessageCreateRequest {
+  role: "user" | "assistant";
+  content: string;
+  sources?: QuerySource[];
+}
+
 /**
  * Error thrown by `request()` on any non-2xx response.
  *
@@ -354,4 +396,30 @@ export const api = {
 
   /** Poll current watcher status. */
   watcherStatus: () => request<WatcherStatus>("/watcher/status"),
+
+  /** Create a persisted conversation (chats survive a page refresh). */
+  createConversation: (req: ConversationCreateRequest = {}) =>
+    request<ConversationSummary>("/conversations", {
+      method: "POST",
+      body: JSON.stringify(req),
+    }),
+
+  /** List conversations for the sidebar, most recently active first. */
+  listConversations: () =>
+    request<ConversationListResponse>("/conversations"),
+
+  /** Fetch one conversation's full ordered message history. */
+  getConversation: (id: string) =>
+    request<ConversationDetail>(`/conversations/${id}`),
+
+  /** Persist one turn (user or assistant) onto a conversation. */
+  appendMessage: (id: string, req: MessageCreateRequest) =>
+    request<MessageOut>(`/conversations/${id}/messages`, {
+      method: "POST",
+      body: JSON.stringify(req),
+    }),
+
+  /** Delete a conversation; its messages cascade with it. */
+  deleteConversation: (id: string) =>
+    request<null>(`/conversations/${id}`, { method: "DELETE" }),
 };
