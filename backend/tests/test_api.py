@@ -19,6 +19,13 @@ from fastapi.testclient import TestClient
 from langchain_core.documents import Document
 from test_google_drive_auth import FakeGoogleDriveHttpClient
 
+import app.api.health as health_api
+import app.api.ingest as ingest_api
+import app.api.query as query_api
+import app.api.watcher as watcher_api
+import app.api.wiki as wiki_api
+from app.core.jobs import SingletonTask
+
 
 class FakeEmbeddings:
     """Deterministic embedding stub for API tests that exercise ingestion."""
@@ -341,7 +348,7 @@ async def test_lifespan_removes_orphan_upload_temp_dirs(
         return None
 
     monkeypatch.setattr(main_module, "init_db", fake_init_db)
-    monkeypatch.setattr(main_module.tempfile, "gettempdir", lambda: str(tmp_path))
+    monkeypatch.setattr(ingest_api.tempfile, "gettempdir", lambda: str(tmp_path))
 
     async with main_module.lifespan(main_module.app):
         assert not orphan.exists()
@@ -408,15 +415,14 @@ def test_wiki_status_endpoint(client: TestClient) -> None:
 @pytest.mark.asyncio
 async def test_compile_wiki_rejects_concurrent_job() -> None:
     """Manual wiki compiles should not spawn parallel background jobs."""
-    import app.main as main_module
 
-    original_status = dict(main_module._wiki_status)
-    main_module._wiki_status.update(state="running", error=None)
+    original_status = dict(wiki_api._wiki_status)
+    wiki_api._wiki_status.update(state="running", error=None)
     try:
         with pytest.raises(HTTPException) as exc_info:
-            await main_module.compile_wiki(FakeBackgroundTasks())
+            await wiki_api.compile_wiki(FakeBackgroundTasks())
     finally:
-        main_module._wiki_status.update(original_status)
+        wiki_api._wiki_status.update(original_status)
 
     assert exc_info.value.status_code == 409
     assert "already running" in exc_info.value.detail
@@ -425,20 +431,19 @@ async def test_compile_wiki_rejects_concurrent_job() -> None:
 @pytest.mark.asyncio
 async def test_compile_wiki_marks_status_running_before_background_task() -> None:
     """The endpoint should close the double-click race before the task starts."""
-    import app.main as main_module
 
-    original_status = dict(main_module._wiki_status)
-    main_module._wiki_status.update(state="idle", error=None)
+    original_status = dict(wiki_api._wiki_status)
+    wiki_api._wiki_status.update(state="idle", error=None)
     background = FakeBackgroundTasks()
     try:
-        response = await main_module.compile_wiki(background)
+        response = await wiki_api.compile_wiki(background)
 
         assert response.status == "started"
-        assert main_module._wiki_status["state"] == "running"
+        assert wiki_api._wiki_status["state"] == "running"
         assert len(background.tasks) == 1
         assert background.tasks[0][2] == {"status_reserved": True}
     finally:
-        main_module._wiki_status.update(original_status)
+        wiki_api._wiki_status.update(original_status)
 
 
 @pytest.mark.asyncio
@@ -446,21 +451,20 @@ async def test_run_wiki_compile_skips_unreserved_overlap(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Automatic compiles should not overlap an already-running job."""
-    import app.main as main_module
 
     class UnexpectedWikiCompiler:
         def __init__(self):
             raise AssertionError("overlapping compiler should not start")
 
-    original_status = dict(main_module._wiki_status)
-    main_module._wiki_status.update(state="running", error=None)
-    monkeypatch.setattr(main_module, "WikiCompiler", UnexpectedWikiCompiler)
+    original_status = dict(wiki_api._wiki_status)
+    wiki_api._wiki_status.update(state="running", error=None)
+    monkeypatch.setattr(wiki_api, "WikiCompiler", UnexpectedWikiCompiler)
     try:
-        await main_module._run_wiki_compile()
+        await wiki_api._run_wiki_compile()
 
-        assert main_module._wiki_status["state"] == "running"
+        assert wiki_api._wiki_status["state"] == "running"
     finally:
-        main_module._wiki_status.update(original_status)
+        wiki_api._wiki_status.update(original_status)
 
 
 @pytest.mark.asyncio
@@ -468,7 +472,6 @@ async def test_run_wiki_compile_reruns_after_overlap_request(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Automatic wiki requests during a compile should run after it finishes."""
-    import app.main as main_module
 
     compile_calls = 0
     overlap_recorded = asyncio.Event()
@@ -486,23 +489,23 @@ async def test_run_wiki_compile_reruns_after_overlap_request(
     async def fake_raw_documents():
         return []
 
-    original_status = dict(main_module._wiki_status)
-    main_module._wiki_status.update(state="idle", error=None)
-    monkeypatch.setattr(main_module, "WikiCompiler", BlockingWikiCompiler)
-    monkeypatch.setattr(main_module, "_raw_documents_from_db", fake_raw_documents)
+    original_status = dict(wiki_api._wiki_status)
+    wiki_api._wiki_status.update(state="idle", error=None)
+    monkeypatch.setattr(wiki_api, "WikiCompiler", BlockingWikiCompiler)
+    monkeypatch.setattr(wiki_api, "_raw_documents_from_db", fake_raw_documents)
     try:
         first_compile = asyncio.create_task(
-            main_module._run_wiki_compile(status_reserved=True)
+            wiki_api._run_wiki_compile(status_reserved=True)
         )
         await overlap_recorded.wait()
-        await main_module._run_wiki_compile()
+        await wiki_api._run_wiki_compile()
         allow_first_compile_to_finish.set()
         await first_compile
 
         assert compile_calls == 2
-        assert main_module._wiki_status["state"] == "done"
+        assert wiki_api._wiki_status["state"] == "done"
     finally:
-        main_module._wiki_status.update(original_status)
+        wiki_api._wiki_status.update(original_status)
 
 
 @pytest.mark.asyncio
@@ -510,7 +513,6 @@ async def test_run_wiki_compile_resets_status_when_cancelled(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Cancelled automatic wiki jobs should not leave the compiler stuck running."""
-    import app.main as main_module
 
     class CancelledWikiCompiler:
         async def compile_and_store(self, raw_docs):
@@ -519,17 +521,17 @@ async def test_run_wiki_compile_resets_status_when_cancelled(
     async def fake_raw_documents():
         return []
 
-    original_status = dict(main_module._wiki_status)
-    monkeypatch.setattr(main_module, "WikiCompiler", CancelledWikiCompiler)
-    monkeypatch.setattr(main_module, "_raw_documents_from_db", fake_raw_documents)
+    original_status = dict(wiki_api._wiki_status)
+    monkeypatch.setattr(wiki_api, "WikiCompiler", CancelledWikiCompiler)
+    monkeypatch.setattr(wiki_api, "_raw_documents_from_db", fake_raw_documents)
     try:
         with pytest.raises(asyncio.CancelledError):
-            await main_module._run_wiki_compile()
+            await wiki_api._run_wiki_compile()
 
-        assert main_module._wiki_status["state"] == "idle"
-        assert main_module._wiki_status["error"] == "Cancelled"
+        assert wiki_api._wiki_status["state"] == "idle"
+        assert wiki_api._wiki_status["error"] == "Cancelled"
     finally:
-        main_module._wiki_status.update(original_status)
+        wiki_api._wiki_status.update(original_status)
 
 
 def test_watcher_status_endpoint(client: TestClient) -> None:
@@ -546,7 +548,6 @@ async def test_watcher_loop_marks_status_error_on_poll_failure(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Polling failures should stop reporting the watcher as running."""
-    import app.main as main_module
     from app.services.watcher import WatcherService
 
     async def fail_ingest(_: Path) -> None:
@@ -561,9 +562,9 @@ async def test_watcher_loop_marks_status_error_on_poll_failure(
     )
     watcher.start()
     note.write_text("# After", encoding="utf-8")
-    monkeypatch.setattr(main_module, "_watcher", watcher)
+    monkeypatch.setattr(watcher_api, "_watcher", watcher)
 
-    await main_module._watcher_loop()
+    await watcher_api._watcher_loop()
 
     status = watcher.status()
     assert status.state == "error"
@@ -580,14 +581,14 @@ async def test_watcher_start_rejects_project_source_folder(
     monkeypatch.setattr(
         main_module.settings,
         "docs_folder",
-        str(main_module.PROJECT_ROOT),
+        str(watcher_api.PROJECT_ROOT),
     )
-    monkeypatch.setattr(main_module, "_watcher", None)
-    monkeypatch.setattr(main_module, "_watcher_task", None)
-    monkeypatch.setattr(main_module, "_watcher_folder_path", None)
+    monkeypatch.setattr(watcher_api, "_watcher", None)
+    monkeypatch.setattr(watcher_api, "_watcher_task", SingletonTask())
+    monkeypatch.setattr(watcher_api, "_watcher_folder_path", None)
 
     with pytest.raises(HTTPException) as exc_info:
-        await main_module.watcher_start()
+        await watcher_api.watcher_start()
 
     assert exc_info.value.status_code == 400
     assert "workspace/" in exc_info.value.detail
@@ -597,20 +598,19 @@ def test_ensure_watcher_skips_project_source_folder(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Auto-start should ignore repo paths instead of watching README/docs."""
-    import app.main as main_module
 
     class ForbiddenWatcherService:
         def __init__(self, *args, **kwargs) -> None:
             raise AssertionError("source folders should not be watched")
 
-    monkeypatch.setattr(main_module, "WatcherService", ForbiddenWatcherService)
-    monkeypatch.setattr(main_module, "_watcher", None)
-    monkeypatch.setattr(main_module, "_watcher_task", None)
-    monkeypatch.setattr(main_module, "_watcher_folder_path", None)
+    monkeypatch.setattr(watcher_api, "WatcherService", ForbiddenWatcherService)
+    monkeypatch.setattr(watcher_api, "_watcher", None)
+    monkeypatch.setattr(watcher_api, "_watcher_task", SingletonTask())
+    monkeypatch.setattr(watcher_api, "_watcher_folder_path", None)
 
-    main_module._ensure_watcher_for_folder(main_module.PROJECT_ROOT / "backend")
+    watcher_api._ensure_watcher_for_folder(watcher_api.PROJECT_ROOT / "backend")
 
-    assert main_module._watcher is None
+    assert watcher_api._watcher is None
 
 
 def test_ingest_upload_accepts_folder_files(
@@ -676,9 +676,9 @@ def test_ingest_upload_rejects_oversized_files(
 
 def test_ingest_status_store_returns_isolated_snapshots() -> None:
     """Status snapshots must not expose mutable store internals."""
-    from app.main import _IngestStatusStore
+    from app.api.ingest import IngestStatusStore
 
-    store = _IngestStatusStore()
+    store = IngestStatusStore()
     snapshot = store.snapshot()
     snapshot["files"].append(
         {"file_path": "leaked.md", "status": "failed", "chunks": 0}
@@ -692,48 +692,45 @@ def test_ingest_status_store_returns_isolated_snapshots() -> None:
 
 def test_system_prompt_for_fast_mode_includes_style() -> None:
     """Mode-specific prompts append the requested answer style."""
-    from app.main import _system_prompt_for_mode
+    from app.services.rag_service import _system_prompt_for_mode
 
     assert "1–3 sentences maximum" in _system_prompt_for_mode("fast")
 
 
 def test_reset_ingest_status_sets_running_state() -> None:
     """Compatibility reset helper should still delegate to the status store."""
-    import app.main as main_module
 
-    main_module._reset_ingest_status("manual")
+    ingest_api._ingest_status.reset_running("manual")
 
-    snapshot = main_module._ingest_status.snapshot()
+    snapshot = ingest_api._ingest_status.snapshot()
     assert snapshot["state"] == "running"
     assert snapshot["folder_label"] == "manual"
-    main_module._ingest_status.fail("test cleanup")
+    ingest_api._ingest_status.fail("test cleanup")
 
 
 def test_progress_with_zero_total_does_not_divide() -> None:
     """Progress callbacks may report zero files without changing percent math."""
-    import app.main as main_module
 
-    main_module._reset_ingest_status("manual")
-    main_module._on_progress("empty.md", 0, 0)
+    ingest_api._ingest_status.reset_running("manual")
+    ingest_api._on_progress("empty.md", 0, 0)
 
-    snapshot = main_module._ingest_status.snapshot()
+    snapshot = ingest_api._ingest_status.snapshot()
     assert snapshot["documents"] == 0
     assert snapshot["progress"] == 0
-    main_module._ingest_status.fail("test cleanup")
+    ingest_api._ingest_status.fail("test cleanup")
 
 
 def test_progress_with_positive_total_updates_percent() -> None:
     """Normal progress events should map into the 5-95 percent band."""
-    import app.main as main_module
 
-    main_module._reset_ingest_status("manual")
-    main_module._on_progress("notes.md", 1, 2)
+    ingest_api._ingest_status.reset_running("manual")
+    ingest_api._on_progress("notes.md", 1, 2)
 
-    snapshot = main_module._ingest_status.snapshot()
+    snapshot = ingest_api._ingest_status.snapshot()
     assert snapshot["documents"] == 2
     assert snapshot["documents_done"] == 1
     assert snapshot["progress"] == 50
-    main_module._ingest_status.fail("test cleanup")
+    ingest_api._ingest_status.fail("test cleanup")
 
 
 @pytest.mark.asyncio
@@ -741,7 +738,6 @@ async def test_health_dependency_probes_fail_closed(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Health probes should return false rather than leaking dependency errors."""
-    import app.main as main_module
 
     class BrokenClient:
         async def get(self, url: str):
@@ -754,10 +750,10 @@ async def test_health_dependency_probes_fail_closed(
         async def __aexit__(self, exc_type, exc, tb) -> None:
             return None
 
-    monkeypatch.setattr(main_module, "AsyncSessionLocal", lambda: BrokenSession())
+    monkeypatch.setattr(health_api, "AsyncSessionLocal", lambda: BrokenSession())
 
-    assert await main_module._ollama_healthy(BrokenClient()) is False
-    assert await main_module._db_healthy() is False
+    assert await health_api._ollama_healthy(BrokenClient()) is False
+    assert await health_api._db_healthy() is False
 
 
 @pytest.mark.asyncio
@@ -765,7 +761,6 @@ async def test_db_health_returns_true_on_success(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A successful SELECT 1 should mark the DB dependency healthy."""
-    import app.main as main_module
 
     class HealthySession:
         async def __aenter__(self):
@@ -777,9 +772,9 @@ async def test_db_health_returns_true_on_success(
         async def execute(self, stmt) -> None:
             return None
 
-    monkeypatch.setattr(main_module, "AsyncSessionLocal", lambda: HealthySession())
+    monkeypatch.setattr(health_api, "AsyncSessionLocal", lambda: HealthySession())
 
-    assert await main_module._db_healthy() is True
+    assert await health_api._db_healthy() is True
 
 
 @pytest.mark.asyncio
@@ -797,7 +792,7 @@ async def test_ollama_health_returns_true_on_success(
             assert url == main_module.settings.ollama_base_url
             return HealthyResponse()
 
-    assert await main_module._ollama_healthy(HealthyClient()) is True
+    assert await health_api._ollama_healthy(HealthyClient()) is True
 
 
 @pytest.mark.asyncio
@@ -856,7 +851,6 @@ async def test_lifespan_initializes_database(monkeypatch: pytest.MonkeyPatch) ->
 @pytest.mark.asyncio
 async def test_run_ingest_updates_done_status(monkeypatch: pytest.MonkeyPatch) -> None:
     """Background folder ingest should mark the status store done on success."""
-    import app.main as main_module
 
     scheduled_wiki: list[float] = []
     started_watchers: list[str] = []
@@ -866,22 +860,22 @@ async def test_run_ingest_updates_done_status(monkeypatch: pytest.MonkeyPatch) -
             progress("scanned", 0, 1)
             return {"documents": 1, "chunks": 2, "files": [{"file_path": "a.md"}]}
 
-    monkeypatch.setattr(main_module, "IngestService", FakeIngestService)
+    monkeypatch.setattr(ingest_api, "IngestService", FakeIngestService)
     monkeypatch.setattr(
-        main_module,
+        wiki_api,
         "_schedule_wiki_compile",
         lambda debounce_seconds=None: scheduled_wiki.append(debounce_seconds or 0),
     )
     monkeypatch.setattr(
-        main_module,
+        watcher_api,
         "_ensure_watcher_for_folder",
         lambda folder_path: started_watchers.append(folder_path),
     )
-    main_module._reset_ingest_status("manual")
+    ingest_api._ingest_status.reset_running("manual")
 
-    await main_module._run_ingest("/tmp/vault", "local")
+    await ingest_api._run_ingest("/tmp/vault", "local")
 
-    snapshot = main_module._ingest_status.snapshot()
+    snapshot = ingest_api._ingest_status.snapshot()
     assert snapshot["state"] == "done"
     assert snapshot["chunks"] == 2
     assert started_watchers == ["/tmp/vault"]
@@ -893,18 +887,17 @@ async def test_run_ingest_records_background_failure(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Background folder ingest exceptions should surface through status."""
-    import app.main as main_module
 
     class BrokenIngestService:
         async def ingest_folder(self, folder_path, source_type, progress):
             raise RuntimeError("ingest failed")
 
-    monkeypatch.setattr(main_module, "IngestService", BrokenIngestService)
-    main_module._reset_ingest_status("manual")
+    monkeypatch.setattr(ingest_api, "IngestService", BrokenIngestService)
+    ingest_api._ingest_status.reset_running("manual")
 
-    await main_module._run_ingest("/tmp/vault", "local")
+    await ingest_api._run_ingest("/tmp/vault", "local")
 
-    snapshot = main_module._ingest_status.snapshot()
+    snapshot = ingest_api._ingest_status.snapshot()
     assert snapshot["state"] == "error"
     assert snapshot["error"] == "ingest failed"
 
@@ -914,7 +907,6 @@ async def test_watcher_change_ingests_only_changed_file(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Watcher changes should replace only the touched file's raw chunks."""
-    import app.main as main_module
 
     changed_file = tmp_path / "notes.md"
     changed_file.write_text("# Notes", encoding="utf-8")
@@ -927,14 +919,14 @@ async def test_watcher_change_ingests_only_changed_file(
             assert namespace == "raw"
             ingested_paths.append(file_path)
 
-    monkeypatch.setattr(main_module, "IngestService", FakeIngestService)
+    monkeypatch.setattr(watcher_api, "IngestService", FakeIngestService)
     monkeypatch.setattr(
-        main_module,
+        wiki_api,
         "_schedule_wiki_compile",
         lambda debounce_seconds=None: scheduled_wiki.append(debounce_seconds or 0),
     )
 
-    await main_module._watcher_ingest(changed_file, folder_path=tmp_path)
+    await watcher_api._watcher_ingest(changed_file, folder_path=tmp_path)
 
     assert ingested_paths == [changed_file]
     assert len(scheduled_wiki) == 1
@@ -945,7 +937,6 @@ async def test_watcher_change_deletes_removed_file_chunks(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Watcher deletes should remove only the deleted file's raw chunks."""
-    import app.main as main_module
 
     deleted_file = tmp_path / "notes.md"
     scheduled_wiki: list[float] = []
@@ -955,14 +946,14 @@ async def test_watcher_change_deletes_removed_file_chunks(
         async def delete_local_path(self, folder_path, file_path, namespace="raw"):
             deleted_paths.append((folder_path, file_path, namespace))
 
-    monkeypatch.setattr(main_module, "IngestService", FakeIngestService)
+    monkeypatch.setattr(watcher_api, "IngestService", FakeIngestService)
     monkeypatch.setattr(
-        main_module,
+        wiki_api,
         "_schedule_wiki_compile",
         lambda debounce_seconds=None: scheduled_wiki.append(debounce_seconds or 0),
     )
 
-    await main_module._watcher_ingest(deleted_file, folder_path=tmp_path)
+    await watcher_api._watcher_ingest(deleted_file, folder_path=tmp_path)
 
     assert deleted_paths == [(tmp_path, deleted_file, "raw")]
     assert len(scheduled_wiki) == 1
@@ -975,7 +966,6 @@ async def test_watcher_change_failure_does_not_stop_polling(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """One malformed or locked file should not terminate the watcher loop."""
-    import app.main as main_module
 
     changed_file = tmp_path / "broken.md"
     changed_file.write_text("# Broken", encoding="utf-8")
@@ -985,14 +975,14 @@ async def test_watcher_change_failure_does_not_stop_polling(
         async def ingest_local_path(self, folder_path, file_path, namespace="raw"):
             raise RuntimeError("temporary file failure")
 
-    monkeypatch.setattr(main_module, "IngestService", BrokenIngestService)
+    monkeypatch.setattr(watcher_api, "IngestService", BrokenIngestService)
     monkeypatch.setattr(
-        main_module,
+        wiki_api,
         "_schedule_wiki_compile",
         lambda debounce_seconds=None: scheduled_wiki.append(debounce_seconds or 0),
     )
 
-    await main_module._watcher_ingest(changed_file, folder_path=tmp_path)
+    await watcher_api._watcher_ingest(changed_file, folder_path=tmp_path)
 
     assert scheduled_wiki == []
     assert "temporary file failure" in caplog.text
@@ -1003,7 +993,6 @@ async def test_watcher_loop_continues_after_poll_failure(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Transient watcher poll errors should not terminate the background loop."""
-    import app.main as main_module
 
     class FakeWatcher:
         def __init__(self) -> None:
@@ -1027,10 +1016,10 @@ async def test_watcher_loop_continues_after_poll_failure(
     async def fake_sleep(seconds: float) -> None:
         return None
 
-    monkeypatch.setattr(main_module, "_watcher", watcher)
-    monkeypatch.setattr(main_module.asyncio, "sleep", fake_sleep)
+    monkeypatch.setattr(watcher_api, "_watcher", watcher)
+    monkeypatch.setattr(watcher_api.asyncio, "sleep", fake_sleep)
 
-    await main_module._watcher_loop()
+    await watcher_api._watcher_loop()
 
     assert watcher.polls == 2
     assert watcher.errors == ["temporary poll failure"]
@@ -1042,7 +1031,6 @@ async def test_run_uploaded_ingest_cleans_temp_and_records_result(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Uploaded ingest should merge initial failures and remove the temp tree."""
-    import app.main as main_module
 
     class FakeIngestService:
         async def ingest_folder(self, *args, **kwargs):
@@ -1059,12 +1047,12 @@ async def test_run_uploaded_ingest_cleans_temp_and_records_result(
 
     temp_root = tmp_path / "upload"
     temp_root.mkdir()
-    monkeypatch.setattr(main_module, "IngestService", FakeIngestService)
-    main_module._reset_ingest_status("upload")
+    monkeypatch.setattr(ingest_api, "IngestService", FakeIngestService)
+    ingest_api._ingest_status.reset_running("upload")
 
-    await main_module._run_uploaded_ingest(str(temp_root), "upload", [])
+    await ingest_api._run_uploaded_ingest(str(temp_root), "upload", [])
 
-    snapshot = main_module._ingest_status.snapshot()
+    snapshot = ingest_api._ingest_status.snapshot()
     assert snapshot["state"] == "done"
     assert snapshot["documents"] == 1
     assert not temp_root.exists()
@@ -1076,7 +1064,6 @@ async def test_run_uploaded_ingest_records_failure_and_cleans_temp(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Uploaded ingest failures should still remove temporary files."""
-    import app.main as main_module
 
     class BrokenIngestService:
         async def ingest_folder(self, *args, **kwargs):
@@ -1084,12 +1071,12 @@ async def test_run_uploaded_ingest_records_failure_and_cleans_temp(
 
     temp_root = tmp_path / "upload"
     temp_root.mkdir()
-    monkeypatch.setattr(main_module, "IngestService", BrokenIngestService)
-    main_module._reset_ingest_status("upload")
+    monkeypatch.setattr(ingest_api, "IngestService", BrokenIngestService)
+    ingest_api._ingest_status.reset_running("upload")
 
-    await main_module._run_uploaded_ingest(str(temp_root), "upload", [])
+    await ingest_api._run_uploaded_ingest(str(temp_root), "upload", [])
 
-    snapshot = main_module._ingest_status.snapshot()
+    snapshot = ingest_api._ingest_status.snapshot()
     assert snapshot["state"] == "error"
     assert snapshot["error"] == "upload failed"
     assert not temp_root.exists()
@@ -1098,22 +1085,21 @@ async def test_run_uploaded_ingest_records_failure_and_cleans_temp(
 @pytest.mark.asyncio
 async def test_ingest_initializes_status_before_background_task() -> None:
     """Polling immediately after POST /ingest should see the new running job."""
-    import app.main as main_module
     from app.models.schemas import IngestRequest
 
-    main_module._ingest_status.complete(
+    ingest_api._ingest_status.complete(
         {"documents": 2, "chunks": 4, "files": [{"file_path": "old.md"}]}
     )
     background = FakeBackgroundTasks()
 
-    resp = await main_module.ingest(
+    resp = await ingest_api.ingest(
         IngestRequest(folder_path="/tmp/new-vault"),
         background,
     )
 
     assert resp == {"status": "started"}
-    assert main_module._ingest_status.snapshot()["state"] == "running"
-    assert main_module._ingest_status.snapshot()["folder_label"] == "/tmp/new-vault"
+    assert ingest_api._ingest_status.snapshot()["state"] == "running"
+    assert ingest_api._ingest_status.snapshot()["folder_label"] == "/tmp/new-vault"
     assert len(background.tasks) == 1
 
 
@@ -1126,12 +1112,12 @@ async def test_ingest_initializes_status_for_google_drive_background_task(
     from app.models.schemas import IngestRequest
 
     monkeypatch.setattr(main_module.settings, "google_drive_enabled", True)
-    main_module._ingest_status.complete(
+    ingest_api._ingest_status.complete(
         {"documents": 1, "chunks": 2, "files": [{"file_path": "old.md"}]}
     )
     background = FakeBackgroundTasks()
 
-    resp = await main_module.ingest(
+    resp = await ingest_api.ingest(
         IngestRequest.model_validate(
             {"source": {"type": "google_drive", "folder_id": "root"}}
         ),
@@ -1139,9 +1125,9 @@ async def test_ingest_initializes_status_for_google_drive_background_task(
     )
 
     assert resp == {"status": "started"}
-    assert main_module._ingest_status.snapshot()["state"] == "running"
+    assert ingest_api._ingest_status.snapshot()["state"] == "running"
     assert (
-        main_module._ingest_status.snapshot()["folder_label"]
+        ingest_api._ingest_status.snapshot()["folder_label"]
         == "Google Drive: root"
     )
     assert len(background.tasks) == 1
@@ -1159,7 +1145,7 @@ async def test_ingest_rejects_google_drive_when_disabled(
     background = FakeBackgroundTasks()
 
     with pytest.raises(HTTPException) as exc_info:
-        await main_module.ingest(
+        await ingest_api.ingest(
             IngestRequest.model_validate(
                 {"source": {"type": "google_drive", "folder_id": "root"}}
             ),
@@ -1174,20 +1160,19 @@ async def test_ingest_rejects_google_drive_when_disabled(
 @pytest.mark.asyncio
 async def test_ingest_rejects_concurrent_job() -> None:
     """A second folder ingest must not start while one is already running."""
-    import app.main as main_module
     from app.models.schemas import IngestRequest
 
-    main_module._ingest_status.reset_running("active")
+    ingest_api._ingest_status.reset_running("active")
 
     with pytest.raises(HTTPException) as exc_info:
-        await main_module.ingest(
+        await ingest_api.ingest(
             IngestRequest(folder_path="/tmp/new-vault"),
             FakeBackgroundTasks(),
         )
 
     assert exc_info.value.status_code == 409
     assert exc_info.value.detail == "An ingestion job is already running"
-    main_module._ingest_status.fail("test cleanup")
+    ingest_api._ingest_status.fail("test cleanup")
 
 
 @pytest.mark.asyncio
@@ -1195,25 +1180,24 @@ async def test_ingest_upload_initializes_status_before_background_task(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Polling immediately after upload should see running state and rejections."""
-    import app.main as main_module
 
     temp_upload_root = tmp_path / "upload-temp"
     monkeypatch.setattr(
-        main_module.tempfile,
+        ingest_api.tempfile,
         "mkdtemp",
         lambda prefix: str(temp_upload_root),
     )
-    main_module._ingest_status.complete({"documents": 1, "chunks": 1, "files": []})
+    ingest_api._ingest_status.complete({"documents": 1, "chunks": 1, "files": []})
     background = FakeBackgroundTasks()
 
-    resp = await main_module.ingest_upload(
+    resp = await ingest_api.ingest_upload(
         background,
         folder_label="picked-folder",
         relative_paths=["skip.txt"],
         files=[UploadFile(file=BytesIO(b"skip me"), filename="skip.txt")],
     )
 
-    snapshot = main_module._ingest_status.snapshot()
+    snapshot = ingest_api._ingest_status.snapshot()
     assert resp == {"status": "started"}
     assert snapshot["state"] == "running"
     assert snapshot["folder_label"] == "picked-folder"
@@ -1234,25 +1218,24 @@ async def test_ingest_upload_records_unsafe_paths_before_background_task(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Unsafe upload paths should become failed rows and never be written."""
-    import app.main as main_module
 
     temp_upload_root = tmp_path / "upload-temp"
     monkeypatch.setattr(
-        main_module.tempfile,
+        ingest_api.tempfile,
         "mkdtemp",
         lambda prefix: str(temp_upload_root),
     )
-    main_module._ingest_status.complete({"documents": 1, "chunks": 1, "files": []})
+    ingest_api._ingest_status.complete({"documents": 1, "chunks": 1, "files": []})
     background = FakeBackgroundTasks()
 
-    resp = await main_module.ingest_upload(
+    resp = await ingest_api.ingest_upload(
         background,
         folder_label="picked-folder",
         relative_paths=[r"..\secret.md"],
         files=[UploadFile(file=BytesIO(b"# Secret"), filename="secret.md")],
     )
 
-    snapshot = main_module._ingest_status.snapshot()
+    snapshot = ingest_api._ingest_status.snapshot()
     assert resp == {"status": "started"}
     assert snapshot["files"] == [
         {
@@ -1276,7 +1259,7 @@ async def test_ingest_upload_removes_partial_file_after_size_failure(
     temp_upload_root = tmp_path / "upload-temp"
     partial_file = temp_upload_root / "large.md"
     monkeypatch.setattr(
-        main_module.tempfile,
+        ingest_api.tempfile,
         "mkdtemp",
         lambda prefix: str(temp_upload_root),
     )
@@ -1285,10 +1268,10 @@ async def test_ingest_upload_removes_partial_file_after_size_failure(
         destination.write_bytes(b"partial")
         raise ValueError("file too large")
 
-    monkeypatch.setattr(main_module, "_save_upload_file", fail_after_partial_write)
-    main_module._ingest_status.complete({"documents": 1, "chunks": 1, "files": []})
+    monkeypatch.setattr(ingest_api, "_save_upload_file", fail_after_partial_write)
+    ingest_api._ingest_status.complete({"documents": 1, "chunks": 1, "files": []})
 
-    resp = await main_module.ingest_upload(
+    resp = await ingest_api.ingest_upload(
         FakeBackgroundTasks(),
         folder_label="picked-folder",
         relative_paths=["large.md"],
@@ -1297,7 +1280,7 @@ async def test_ingest_upload_removes_partial_file_after_size_failure(
 
     assert resp == {"status": "started"}
     assert not partial_file.exists()
-    assert main_module._ingest_status.snapshot()["files"] == [
+    assert ingest_api._ingest_status.snapshot()["files"] == [
         {
             "file_path": "large.md",
             "status": "failed",
@@ -1316,7 +1299,7 @@ def test_ingest_upload_does_not_mislabel_other_value_errors(
     temp_upload_root = tmp_path / "upload-temp"
     client = TestClient(main_module.app, raise_server_exceptions=False)
     monkeypatch.setattr(
-        main_module.tempfile,
+        ingest_api.tempfile,
         "mkdtemp",
         lambda prefix: str(temp_upload_root),
     )
@@ -1325,8 +1308,8 @@ def test_ingest_upload_does_not_mislabel_other_value_errors(
         destination.write_bytes(b"partial")
         raise ValueError("embedded null byte")
 
-    monkeypatch.setattr(main_module, "_save_upload_file", fail_upload_save)
-    main_module._ingest_status.complete({"documents": 1, "chunks": 1, "files": []})
+    monkeypatch.setattr(ingest_api, "_save_upload_file", fail_upload_save)
+    ingest_api._ingest_status.complete({"documents": 1, "chunks": 1, "files": []})
 
     resp = client.post(
         "/ingest/upload",
@@ -1341,19 +1324,18 @@ def test_ingest_upload_does_not_mislabel_other_value_errors(
 
     assert resp.status_code == 500
     assert not temp_upload_root.exists()
-    assert main_module._ingest_status.snapshot()["state"] == "error"
-    assert main_module._ingest_status.snapshot()["error"] == "Upload staging failed"
+    assert ingest_api._ingest_status.snapshot()["state"] == "error"
+    assert ingest_api._ingest_status.snapshot()["error"] == "Upload staging failed"
 
 
 @pytest.mark.asyncio
 async def test_ingest_upload_rejects_concurrent_job() -> None:
     """Folder uploads share the same single active ingest slot."""
-    import app.main as main_module
 
-    main_module._ingest_status.reset_running("active")
+    ingest_api._ingest_status.reset_running("active")
 
     with pytest.raises(HTTPException) as exc_info:
-        await main_module.ingest_upload(
+        await ingest_api.ingest_upload(
             FakeBackgroundTasks(),
             folder_label="picked-folder",
             relative_paths=["notes.md"],
@@ -1362,12 +1344,12 @@ async def test_ingest_upload_rejects_concurrent_job() -> None:
 
     assert exc_info.value.status_code == 409
     assert exc_info.value.detail == "An ingestion job is already running"
-    main_module._ingest_status.fail("test cleanup")
+    ingest_api._ingest_status.fail("test cleanup")
 
 
 def test_safe_relative_path_rejects_empty_and_current_dir() -> None:
     """Upload paths must point to files, not the temp directory root."""
-    from app.main import _safe_relative_path
+    from app.api.ingest import _safe_relative_path
 
     assert _safe_relative_path("") is None
     assert _safe_relative_path("   ") is None
@@ -1376,7 +1358,7 @@ def test_safe_relative_path_rejects_empty_and_current_dir() -> None:
 
 def test_safe_relative_path_rejects_windows_traversal() -> None:
     """Backslash traversal must be rejected before writing upload bytes."""
-    from app.main import _safe_relative_path
+    from app.api.ingest import _safe_relative_path
 
     assert _safe_relative_path(r"C:\temp\note.md") is None
     assert _safe_relative_path(r"..\..\etc\passwd") is None
@@ -1385,7 +1367,7 @@ def test_safe_relative_path_rejects_windows_traversal() -> None:
 
 def test_safe_relative_path_normalizes_windows_separators() -> None:
     """Safe Windows-style relative paths should stay inside the temp root."""
-    from app.main import _safe_relative_path
+    from app.api.ingest import _safe_relative_path
 
     assert _safe_relative_path(r"folder\note.md") == Path("folder/note.md")
 
@@ -1422,7 +1404,7 @@ def test_ingest_upload_cleans_temp_folder_on_write_failure(
     temp_upload_root = tmp_path / "upload-temp"
     client = TestClient(main_module.app, raise_server_exceptions=False)
     monkeypatch.setattr(
-        main_module.tempfile,
+        ingest_api.tempfile,
         "mkdtemp",
         lambda prefix: str(temp_upload_root),
     )
@@ -1430,7 +1412,7 @@ def test_ingest_upload_cleans_temp_folder_on_write_failure(
     def fail_upload_save(upload, destination: Path, max_bytes: int) -> None:
         raise OSError("simulated disk failure")
 
-    monkeypatch.setattr(main_module, "_save_upload_file", fail_upload_save)
+    monkeypatch.setattr(ingest_api, "_save_upload_file", fail_upload_save)
 
     resp = client.post(
         "/ingest/upload",
@@ -1473,20 +1455,20 @@ def test_query_greeting_returns_conversational_reply(client: TestClient) -> None
 
 def test_query_retrieval_text_uses_question_only_without_hints() -> None:
     """Simple standalone questions should stay clean for embedding retrieval."""
-    from app.main import _build_retrieval_query
     from app.models.schemas import QueryRequest
+    from app.services.rag_service import _build_retrieval_query
 
     req = QueryRequest(question="What is Sat building?")
 
-    retrieval_query = _build_retrieval_query(req)
+    retrieval_query = _build_retrieval_query(req.question)
 
     assert retrieval_query == "What is Sat building?"
 
 
 def test_query_retrieval_text_uses_question_only_with_hints() -> None:
     """Artifact and chat hints should not dilute the embedded question text."""
-    from app.main import _build_retrieval_query
     from app.models.schemas import QueryRequest
+    from app.services.rag_service import _build_retrieval_query
 
     req = QueryRequest(
         question="who is that person?",
@@ -1494,7 +1476,7 @@ def test_query_retrieval_text_uses_question_only_with_hints() -> None:
         artifact_files=["Kian Shivanna's OT FCA report.pdf"],
     )
 
-    retrieval_query = _build_retrieval_query(req)
+    retrieval_query = _build_retrieval_query(req.question)
 
     assert retrieval_query == "who is that person?"
 
@@ -1514,12 +1496,17 @@ def test_query_uses_explicit_top_k_when_mode_omitted(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Legacy callers can still set top_k without also sending mode."""
-    import app.main as main_module
 
     observed: dict[str, int] = {}
 
     class FakeRetrievalService:
-        async def retrieve(self, question: str, top_k: int) -> list[Document]:
+        async def retrieve(
+            self,
+            question: str,
+            top_k: int,
+            namespace: str | None = None,
+            file_paths: list[str] | None = None,
+        ) -> list[Document]:
             observed["top_k"] = top_k
             return [
                 Document(
@@ -1544,8 +1531,8 @@ def test_query_uses_explicit_top_k_when_mode_omitted(
                 {"content": "Sat works on Personal Copilot."},
             )()
 
-    monkeypatch.setattr(main_module, "RetrievalService", FakeRetrievalService)
-    monkeypatch.setattr(main_module, "ChatOllama", FakeChatOllama)
+    monkeypatch.setattr(query_api, "RetrievalService", FakeRetrievalService)
+    monkeypatch.setattr(query_api, "ChatOllama", FakeChatOllama)
 
     resp = client.post("/query", json={"question": "What project?", "top_k": 3})
 
@@ -1557,10 +1544,15 @@ def test_query_returns_503_when_ollama_generation_fails(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Generation failures should surface as service-unavailable responses."""
-    import app.main as main_module
 
     class FakeRetrievalService:
-        async def retrieve(self, question: str, top_k: int) -> list[Document]:
+        async def retrieve(
+            self,
+            question: str,
+            top_k: int,
+            namespace: str | None = None,
+            file_paths: list[str] | None = None,
+        ) -> list[Document]:
             return [
                 Document(
                     page_content="Sat works on Personal Copilot.",
@@ -1580,8 +1572,8 @@ def test_query_returns_503_when_ollama_generation_fails(
         async def ainvoke(self, messages):
             raise ConnectionError("ollama down")
 
-    monkeypatch.setattr(main_module, "RetrievalService", FakeRetrievalService)
-    monkeypatch.setattr(main_module, "ChatOllama", BrokenChatOllama)
+    monkeypatch.setattr(query_api, "RetrievalService", FakeRetrievalService)
+    monkeypatch.setattr(query_api, "ChatOllama", BrokenChatOllama)
 
     resp = client.post("/query", json={"question": "What project?"})
 
@@ -1596,13 +1588,18 @@ def test_query_returns_503_when_retrieval_embedding_fails(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Embedding/retrieval failures should not leak as 500 responses."""
-    import app.main as main_module
 
     class BrokenRetrievalService:
-        async def retrieve(self, question: str, top_k: int) -> list[Document]:
+        async def retrieve(
+            self,
+            question: str,
+            top_k: int,
+            namespace: str | None = None,
+            file_paths: list[str] | None = None,
+        ) -> list[Document]:
             raise ConnectionError("ollama down during embedding")
 
-    monkeypatch.setattr(main_module, "RetrievalService", BrokenRetrievalService)
+    monkeypatch.setattr(query_api, "RetrievalService", BrokenRetrievalService)
 
     resp = client.post("/query", json={"question": "What project?"})
 
@@ -1616,13 +1613,12 @@ def test_query_returns_503_when_retrieval_embedding_fails(
 @pytest.mark.asyncio
 async def test_ingest_upload_rejects_bad_chunk_settings() -> None:
     """Invalid upload chunk settings should fail synchronously with 400."""
-    import app.main as main_module
 
     background = FakeBackgroundTasks()
-    main_module._ingest_status.complete({"documents": 0, "chunks": 0, "files": []})
+    ingest_api._ingest_status.complete({"documents": 0, "chunks": 0, "files": []})
 
     with pytest.raises(HTTPException) as exc_info:
-        await main_module.ingest_upload(
+        await ingest_api.ingest_upload(
             background,
             folder_label="picked-folder",
             relative_paths=["notes.md"],
@@ -1634,23 +1630,28 @@ async def test_ingest_upload_rejects_bad_chunk_settings() -> None:
     assert exc_info.value.status_code == 400
     assert exc_info.value.detail == "chunk_overlap must be smaller than chunk_size"
     assert background.tasks == []
-    assert main_module._ingest_status.snapshot()["state"] == "done"
+    assert ingest_api._ingest_status.snapshot()["state"] == "done"
 
 
 def test_query_uses_mode_top_k_when_mode_present(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Current UI mode should drive top_k even when top_k is also sent."""
-    import app.main as main_module
 
     observed: dict[str, int] = {}
 
     class FakeRetrievalService:
-        async def retrieve(self, question: str, top_k: int) -> list[Document]:
+        async def retrieve(
+            self,
+            question: str,
+            top_k: int,
+            namespace: str | None = None,
+            file_paths: list[str] | None = None,
+        ) -> list[Document]:
             observed["top_k"] = top_k
             return []
 
-    monkeypatch.setattr(main_module, "RetrievalService", FakeRetrievalService)
+    monkeypatch.setattr(query_api, "RetrievalService", FakeRetrievalService)
 
     resp = client.post(
         "/query",
@@ -1665,7 +1666,6 @@ def test_query_prioritizes_current_artifacts_then_keeps_global_fallback(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Current-chat files should rank first without excluding stored chunks."""
-    import app.main as main_module
 
     observed: list[dict] = []
 
@@ -1674,6 +1674,7 @@ def test_query_prioritizes_current_artifacts_then_keeps_global_fallback(
             self,
             question: str,
             top_k: int,
+            namespace: str | None = None,
             file_paths: list[str] | None = None,
         ) -> list[Document]:
             observed.append(
@@ -1723,8 +1724,8 @@ def test_query_prioritizes_current_artifacts_then_keeps_global_fallback(
                 {"content": "Kian Shivanna is the person in the report."},
             )()
 
-    monkeypatch.setattr(main_module, "RetrievalService", FakeRetrievalService)
-    monkeypatch.setattr(main_module, "ChatOllama", FakeChatOllama)
+    monkeypatch.setattr(query_api, "RetrievalService", FakeRetrievalService)
+    monkeypatch.setattr(query_api, "ChatOllama", FakeChatOllama)
 
     resp = client.post(
         "/query",
@@ -1756,7 +1757,6 @@ def test_query_includes_conversation_context_as_non_authoritative_prompt_hint(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Conversation context should resolve references without entering embeddings."""
-    import app.main as main_module
 
     observed: dict[str, str] = {}
 
@@ -1765,6 +1765,7 @@ def test_query_includes_conversation_context_as_non_authoritative_prompt_hint(
             self,
             question: str,
             top_k: int,
+            namespace: str | None = None,
             file_paths: list[str] | None = None,
         ) -> list[Document]:
             observed["retrieval_query"] = question
@@ -1792,8 +1793,8 @@ def test_query_includes_conversation_context_as_non_authoritative_prompt_hint(
                 {"content": "Kian Shivanna is the person in the report."},
             )()
 
-    monkeypatch.setattr(main_module, "RetrievalService", FakeRetrievalService)
-    monkeypatch.setattr(main_module, "ChatOllama", FakeChatOllama)
+    monkeypatch.setattr(query_api, "RetrievalService", FakeRetrievalService)
+    monkeypatch.setattr(query_api, "ChatOllama", FakeChatOllama)
 
     resp = client.post(
         "/query",
@@ -1812,7 +1813,7 @@ def test_query_includes_conversation_context_as_non_authoritative_prompt_hint(
 
 def test_merge_current_artifacts_yields_to_much_stronger_global_match() -> None:
     """A weak current-file chunk should not outrank a much stronger global hit."""
-    from app.main import _merge_current_artifact_results
+    from app.services.rag_service import _merge_current_artifact_results
 
     current = Document(
         page_content="Weak current artifact match.",

@@ -233,66 +233,6 @@ class RagService:
         self.answerer = answerer or OllamaAnswerer()
         self.refusal = refusal
 
-    async def _answer(
-        self,
-        question: str,
-        docs: list[Document],
-        mode: str,
-        conversation_context: str | None,
-    ) -> str:
-        """Call the answerer while preserving older test fakes."""
-        try:
-            return await self.answerer.answer(
-                question,
-                docs,
-                mode=mode,
-                conversation_context=conversation_context,
-            )
-        except TypeError:
-            return await self.answerer.answer(question, docs)
-
-    async def _retrieve(
-        self,
-        question: str,
-        top_k: int,
-        namespace: str | None = None,
-        file_paths: list[str] | None = None,
-    ) -> list[Document]:
-        """Call retrievers with the richest supported signature.
-
-        The production retriever accepts both ``namespace`` and ``file_paths``.
-        Older unit-test fakes from Phase 1 accepted smaller signatures, so this
-        adapter keeps those tests focused on routing behavior instead of fake
-        method parameters.
-        """
-        try:
-            return await self.retriever.retrieve(
-                question,
-                top_k=top_k,
-                namespace=namespace,
-                file_paths=file_paths,
-            )
-        except TypeError:
-            if file_paths is not None:
-                try:
-                    return await self.retriever.retrieve(
-                        question,
-                        top_k=top_k,
-                        file_paths=file_paths,
-                    )
-                except TypeError:
-                    pass
-            if namespace is not None:
-                try:
-                    return await self.retriever.retrieve(
-                        question,
-                        top_k=top_k,
-                        namespace=namespace,
-                    )
-                except TypeError:
-                    pass
-            return await self.retriever.retrieve(question, top_k=top_k)
-
     async def query(
         self,
         question: str,
@@ -310,13 +250,13 @@ class RagService:
         candidate_top_k = _candidate_top_k(top_k, cleaned_artifacts)
 
         if cleaned_artifacts:
-            current_docs = await self._retrieve(
+            current_docs = await self.retriever.retrieve(
                 retrieval_query,
                 top_k=top_k,
                 namespace="raw",
                 file_paths=cleaned_artifacts,
             )
-            global_docs = await self._retrieve(
+            global_docs = await self.retriever.retrieve(
                 retrieval_query,
                 top_k=candidate_top_k,
                 namespace="raw",
@@ -325,8 +265,9 @@ class RagService:
                 current_docs, global_docs, limit=top_k
             )
             if raw_docs:
-                raw_answer = await self._answer(
-                    question, raw_docs, mode, conversation_context
+                raw_answer = await self.answerer.answer(
+                    question, raw_docs, mode=mode,
+                    conversation_context=conversation_context,
                 )
                 if raw_answer.strip() != self.refusal:
                     return QueryResponse(
@@ -334,12 +275,13 @@ class RagService:
                         sources=_sources_from_documents(raw_docs),
                     )
 
-        wiki_docs = await self._retrieve(
+        wiki_docs = await self.retriever.retrieve(
             retrieval_query, top_k=top_k, namespace="wiki"
         )
         if wiki_docs:
-            wiki_answer = await self._answer(
-                question, wiki_docs, mode, conversation_context
+            wiki_answer = await self.answerer.answer(
+                question, wiki_docs, mode=mode,
+                conversation_context=conversation_context,
             )
             if wiki_answer.strip() != self.refusal:
                 return QueryResponse(
@@ -347,13 +289,15 @@ class RagService:
                     sources=_sources_from_documents(wiki_docs),
                 )
 
-        raw_docs = await self._retrieve(
+        raw_docs = await self.retriever.retrieve(
             retrieval_query, top_k=top_k, namespace="raw"
         )
         if not raw_docs:
             return QueryResponse(answer=self.refusal, sources=[])
 
-        raw_answer = await self._answer(question, raw_docs, mode, conversation_context)
+        raw_answer = await self.answerer.answer(
+            question, raw_docs, mode=mode, conversation_context=conversation_context
+        )
         return QueryResponse(
             answer=raw_answer,
             sources=_sources_from_documents(raw_docs),

@@ -15,9 +15,13 @@ class FakeRetriever:
         self.calls: list[str] = []
 
     async def retrieve(
-        self, question: str, top_k: int = 5, namespace: str | None = None
+        self,
+        question: str,
+        top_k: int = 5,
+        namespace: str | None = None,
+        file_paths: list[str] | None = None,
     ) -> list[Document]:
-        del question, top_k
+        del question, top_k, file_paths
         key = namespace or "raw"
         self.calls.append(key)
         return self.docs_by_namespace.get(key, [])
@@ -30,8 +34,14 @@ class FakeAnswerer:
         self.answers = answers
         self.calls: list[list[Document]] = []
 
-    async def answer(self, question: str, docs: list[Document]) -> str:
-        del question
+    async def answer(
+        self,
+        question: str,
+        docs: list[Document],
+        mode: str = "medium",
+        conversation_context: str | None = None,
+    ) -> str:
+        del question, mode, conversation_context
         self.calls.append(docs)
         return self.answers.pop(0)
 

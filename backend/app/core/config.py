@@ -26,6 +26,10 @@ from typing import Self
 from pydantic import AliasChoices, Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+# Surfaced in ``/health`` so the frontend can warn when API and UI fall
+# out of sync after a deploy. Bump on every breaking schema change.
+APP_VERSION = "0.2.0"
+
 
 class Settings(BaseSettings):
     """Strongly-typed settings object, populated from env vars / .env.

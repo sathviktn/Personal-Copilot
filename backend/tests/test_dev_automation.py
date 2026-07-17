@@ -27,6 +27,7 @@ FRONTEND_INGEST_PANEL = (
 FRONTEND_PACKAGE = REPO_ROOT / "frontend" / "package.json"
 FRONTEND_CSS = REPO_ROOT / "frontend" / "src" / "index.css"
 DOCKER_COMPOSE = REPO_ROOT / "infra" / "docker" / "docker-compose.yml"
+CLAUDE_MD = REPO_ROOT / "CLAUDE.md"
 AGENTS_MD = REPO_ROOT / "AGENTS.md"
 
 
@@ -133,14 +134,13 @@ def test_frontend_client_handles_non_json_error_bodies() -> None:
 
 
 def test_query_response_requires_retrieval_metadata_contract() -> None:
-    """Query formatting should rely on RetrievalService's required metadata."""
-    main = (REPO_ROOT / "backend" / "app" / "main.py").read_text()
+    """Ranking must rely on RetrievalService's required metadata keys."""
+    rag_service = (
+        REPO_ROOT / "backend" / "app" / "services" / "rag_service.py"
+    ).read_text()
 
-    assert 'doc.metadata["file_path"]' in main
-    assert 'doc.metadata["score"]' in main
-    assert 'doc.metadata.get("file_path", "unknown")' not in main
-    assert "doc.metadata.get('file_path', 'unknown')" not in main
-    assert 'doc.metadata.get("score", 0)' not in main
+    assert 'doc.metadata["file_path"]' in rag_service
+    assert 'doc.metadata.get("score", 0)' not in rag_service
 
 
 def test_ingest_folder_scans_files_off_event_loop() -> None:
@@ -165,17 +165,17 @@ def test_google_drive_pdf_writes_run_off_event_loop() -> None:
 
 def test_wiki_compile_reads_raw_chunks_in_file_order() -> None:
     """Wiki compilation must reconstruct raw files in deterministic chunk order."""
-    main = (REPO_ROOT / "backend" / "app" / "main.py").read_text()
+    wiki_api = (REPO_ROOT / "backend" / "app" / "api" / "wiki.py").read_text()
 
-    assert ".order_by(ChunkRecord.file_path, ChunkRecord.chunk_index)" in main
+    assert ".order_by(ChunkRecord.file_path, ChunkRecord.chunk_index)" in wiki_api
 
 
 def test_path_relativity_uses_python311_helper() -> None:
     """Project targets Python 3.11, so path relativity can use the native API."""
-    main = (REPO_ROOT / "backend" / "app" / "main.py").read_text()
+    watcher_api = (REPO_ROOT / "backend" / "app" / "api" / "watcher.py").read_text()
 
-    assert "return path.is_relative_to(parent)" in main
-    assert "path.relative_to(parent)" not in main
+    assert "return path.is_relative_to(parent)" in watcher_api
+    assert "path.relative_to(parent)" not in watcher_api
 
 
 def test_watcher_polling_scans_files_off_event_loop() -> None:
@@ -211,10 +211,10 @@ def test_watcher_file_scan_avoids_redundant_exists_per_file() -> None:
 
 def test_watcher_ingest_checks_path_existence_off_event_loop() -> None:
     """Watcher ingest should not block FastAPI's event loop on file stat calls."""
-    main = (REPO_ROOT / "backend" / "app" / "main.py").read_text()
+    watcher_api = (REPO_ROOT / "backend" / "app" / "api" / "watcher.py").read_text()
 
-    assert "path_exists = await asyncio.to_thread(path.exists)" in main
-    assert "if path.exists():" not in main
+    assert "path_exists = await asyncio.to_thread(path.exists)" in watcher_api
+    assert "if path.exists():" not in watcher_api
 
 
 def test_docker_compose_maps_host_docker_internal_on_linux() -> None:
@@ -234,13 +234,20 @@ def test_docker_compose_persists_google_drive_token_in_workspace_mount() -> None
 
 
 def test_agents_env_example_uses_local_ollama_llm_defaults() -> None:
-    """Repository instructions must match the local-first Ollama stack."""
-    agents = AGENTS_MD.read_text()
+    """Repository instructions must match the local-first Ollama stack.
 
-    assert "LLM_MODEL=qwen3:14b" in agents
-    assert "LLM_PROVIDER=ollama" in agents
-    assert "OPENAI_API_KEY=sk-..." not in agents
-    assert "LLM_MODEL=gpt-4o-mini" not in agents
+    CLAUDE.md is the single source of truth for agent guidance;
+    AGENTS.md must stay a pointer so the two can never drift again.
+    """
+    claude = CLAUDE_MD.read_text()
+
+    assert "LLM_MODEL=qwen3:14b" in claude
+    assert "LLM_PROVIDER=ollama" in claude
+    assert "OPENAI_API_KEY=sk-..." not in claude
+    assert "LLM_MODEL=gpt-4o-mini" not in claude
+
+    agents = AGENTS_MD.read_text()
+    assert "CLAUDE.md" in agents
 
 
 def test_frontend_settings_keep_overlap_below_chunk_size() -> None:

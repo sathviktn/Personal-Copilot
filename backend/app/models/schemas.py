@@ -55,20 +55,6 @@ class IngestRequest(BaseModel):
         return data
 
 
-class IngestResponse(BaseModel):
-    """Body of ``POST /ingest`` when ingestion runs synchronously.
-
-    The current implementation kicks ingestion off as a FastAPI
-    ``BackgroundTask`` and returns ``{"status": "started"}`` immediately,
-    leaving this schema as a forward-compatible shape for a future
-    synchronous mode.
-    """
-
-    status: str
-    documents: int = 0
-    chunks: int = 0
-
-
 class QueryRequest(BaseModel):
     """Body of ``POST /query``."""
 
