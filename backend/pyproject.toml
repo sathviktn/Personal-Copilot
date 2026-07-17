@@ -45,6 +45,9 @@ ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 addopts = "--cov=app --cov-report=term-missing --cov-fail-under=90"
+markers = [
+    "eval: slow LLM-judged golden-set evaluation (needs Ollama; run with -m eval)",
+]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "session"
 asyncio_default_test_loop_scope = "session"

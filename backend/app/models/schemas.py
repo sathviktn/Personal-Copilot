@@ -126,6 +126,58 @@ class HealthResponse(BaseModel):
     db: bool
 
 
+class ConversationCreateRequest(BaseModel):
+    """Body of ``POST /conversations``."""
+
+    # Optional explicit title; untitled chats get "New chat" and are
+    # auto-titled from the first user message.
+    title: str | None = None
+
+
+class MessageCreateRequest(BaseModel):
+    """Body of ``POST /conversations/{id}/messages``."""
+
+    # Only end-user-visible turns are persisted; system prompts are
+    # rebuilt per query and never stored.
+    role: Literal["user", "assistant"]
+    content: str = Field(min_length=1)
+    sources: list[QuerySource] = Field(default_factory=list)
+
+
+class MessageOut(BaseModel):
+    """One persisted message in a conversation detail response."""
+
+    id: str
+    role: str
+    content: str
+    sources: list[QuerySource] = Field(default_factory=list)
+    created_at: str
+
+
+class ConversationSummary(BaseModel):
+    """Sidebar row for one conversation."""
+
+    id: str
+    title: str
+    updated_at: str
+    message_count: int
+
+
+class ConversationListResponse(BaseModel):
+    """Body of ``GET /conversations``."""
+
+    conversations: list[ConversationSummary]
+
+
+class ConversationDetail(BaseModel):
+    """Body of ``GET /conversations/{id}`` — the full message history."""
+
+    id: str
+    title: str
+    created_at: str
+    messages: list[MessageOut]
+
+
 class GoogleDriveAuthUrlResponse(BaseModel):
     """Response from `GET /google-drive/auth/url`."""
 

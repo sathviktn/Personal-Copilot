@@ -15,7 +15,15 @@ import httpx
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api import google_drive, health, ingest, query, watcher, wiki
+from app.api import (
+    conversations,
+    google_drive,
+    health,
+    ingest,
+    query,
+    watcher,
+    wiki,
+)
 from app.api.ingest import _cleanup_orphan_upload_dirs
 from app.core.config import APP_VERSION, settings
 from app.core.database import engine, init_db
@@ -62,3 +70,4 @@ app.include_router(wiki.router)
 app.include_router(watcher.router)
 app.include_router(google_drive.router)
 app.include_router(query.router)
+app.include_router(conversations.router)

@@ -30,6 +30,11 @@ docker compose -f infra/docker/docker-compose.yml up --build
 # Tests (full suite — DB tests auto-skip if Postgres isn't up)
 cd backend && uv run pytest tests/ -v
 
+# Golden-set RAG evaluation (slow; needs Ollama + Postgres running)
+# Scores the refusal contract deterministically and grounded-answer
+# faithfulness with a local Ollama judge via DeepEval.
+cd backend && uv run pytest -m eval -v
+
 # Single file
 cd backend && uv run pytest tests/test_parser.py -v
 

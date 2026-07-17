@@ -12,7 +12,7 @@ Liveness + dependency probe. Always returns `200`; the body's bool fields say wh
 ```json
 {
   "status": "ok",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "ollama": true,
   "db": true
 }
@@ -136,6 +136,23 @@ GET  /watcher/status
 ```
 
 Watcher events re-ingest raw documents and then schedule a debounced wiki rebuild automatically — no manual compile call is needed. `POST /wiki/compile` remains available as an immediate manual override.
+
+## Conversation Endpoints
+
+Chats persist in PostgreSQL so a page refresh restores history. Plain
+CRUD — no LLM-managed memory (see docs/research.md, MemGPT entry).
+
+```http
+POST   /conversations                      {"title": "optional"}  -> 201 summary
+GET    /conversations                      -> {"conversations": [...]} newest-activity first
+GET    /conversations/{id}                 -> full message history
+POST   /conversations/{id}/messages        {"role", "content", "sources?"} -> 201 message
+DELETE /conversations/{id}                 -> 204 (messages cascade)
+```
+
+- `role` is `"user"` or `"assistant"` only; other roles are rejected with 422.
+- The first user message auto-titles an untitled chat (truncated to 60 chars).
+- `sources` stores the citation payload of assistant turns for redisplay.
 
 ## `POST /query`
 
