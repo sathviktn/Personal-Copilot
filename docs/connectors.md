@@ -30,7 +30,7 @@ Recursively walks `root_path`, loads supported file types, and yields documents.
 | `metadata["source"]` | Path **relative to `root_path`**, overriding the absolute path that loaders set by default |
 | Unsupported files | Silently skipped (no exception) |
 
-## Google Drive connector
+## Google Drive connector (experimental — disabled by default)
 
 The API schema includes:
 
@@ -38,13 +38,13 @@ The API schema includes:
 {"type": "google_drive", "folder_id": "root"}
 ```
 
-Phase 2 now includes a working Drive connector on top of the OAuth/token foundation:
+The Drive connector is fully implemented (real OAuth, token persistence, readonly BFS traversal) but **disabled by default**: `GOOGLE_DRIVE_ENABLED=false` makes every Drive route return `404` until you register your own Google OAuth app and set the credentials. Treat it as experimental — the local-folder path is the supported core:
 
 | Piece | Detail |
 |---|---|
 | Auth URL | `GET /google-drive/auth/url` builds the Google OAuth browser URL from env config |
 | Callback | `GET /google-drive/auth/callback?code=...` exchanges the code and writes token JSON locally |
-| Token file | `GOOGLE_DRIVE_TOKEN_PATH`, default `./workspace/.google-drive-token.json`; Docker overrides it to `/workspace/.google-drive-token.json` |
+| Token file | `GOOGLE_DRIVE_TOKEN_PATH` — code default `./workspace/.google-drive-token.json`; `.env.example` overrides to `.local/google-drive-token.json` (keeps tokens out of the document vault); Docker uses `/workspace/.google-drive-token.json` |
 | Scope | Google Drive readonly |
 | Supported content | Google Docs (exported as plain text), Markdown/plain-text files, PDFs |
 | Traversal | Recursive from the configured folder id |

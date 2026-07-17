@@ -35,11 +35,11 @@ Inspired by two approaches combined:
 | Package manager | uv | 100x faster than pip; modern standard |
 | Orchestration | LangChain v0.3+ (split packages) | RAG chains, loaders, retrievers |
 | Embeddings | Nomic Embed v2 via Ollama (MLX) | Free, local, private, top MTEB quality on M5 |
-| Vector DB | PostgreSQL + pgvector | One DB for everything; SQL joins; upgrade path to Qdrant |
+| Vector DB | PostgreSQL + pgvector | One DB for everything; SQL joins; typed metadata columns |
 | LLM | qwen3:14b via Ollama (local, free) | Best instruction-following + reasoning at 24GB; 128K context; $0 cost |
-| Testing | Pytest + DeepEval | TDD + LLM-as-judge eval |
+| Testing | Pytest + a small DeepEval golden set | TDD + lightweight LLM-as-judge eval |
 | Frontend | React + TypeScript + Vite | Production-grade; industry standard in AU |
-| Infra | Docker Compose → Kubernetes → Terraform | Phase progression |
+| Infra | Docker Compose (ARM64-aware, Ollama on host) | Single-command local stack; no K8s/Terraform (see ADR-007) |
 | CI/CD | GitHub Actions | Auto on every push; free for public repos |
 
 ***
@@ -63,78 +63,55 @@ Never skip this order. If asked to "just build it quickly," still write the test
 
 ```
 personal-copilot/
-├── CLAUDE.md                        ← This file
+├── CLAUDE.md                        ← This file (single source of truth for agents)
 ├── README.md
+├── CHANGELOG.md
 ├── .env                             ← Never commit (gitignored)
 ├── .env.example                     ← Commit this (no real values)
-├── .gitignore
-├── .github/
-│   └── workflows/
-│       ├── ci-backend.yml
-│       ├── ci-frontend.yml
-│       └── deploy.yml               ← Phase 4+
+├── .github/workflows/
+│   ├── ci-backend.yml               ← ruff + mypy + pytest (pgvector service; Ollama tests skip)
+│   ├── ci-frontend.yml              ← lint + typecheck + vitest + build
+│   └── pr-review.yml                ← label-triggered AI review
 ├── backend/
 │   ├── pyproject.toml               ← uv managed
-│   ├── .python-version              ← pins 3.11
 │   ├── app/
-│   │   ├── main.py                  ← FastAPI app entrypoint
-│   │   ├── api/
-│   │   │   └── routes.py            ← /ingest, /query, /health endpoints
+│   │   ├── main.py                  ← app factory, lifespan, CORS, router wiring
+│   │   ├── api/                     ← one route module per feature area
+│   │   │   ├── health.py, query.py, ingest.py, wiki.py,
+│   │   │   ├── watcher.py, google_drive.py, conversations.py
 │   │   ├── core/
 │   │   │   ├── config.py            ← Pydantic Settings (loads .env)
-│   │   │   └── database.py          ← SQLAlchemy + pgvector connection
+│   │   │   ├── database.py          ← async SQLAlchemy + pgvector bootstrap
+│   │   │   ├── jobs.py              ← shared background-task state pattern
+│   │   │   └── reset_db.py          ← `make reset-db` helper
 │   │   ├── services/
-│   │   │   ├── ingestion.py         ← Parse → chunk → embed → store
-│   │   │   ├── retrieval.py         ← pgvector similarity search
-│   │   │   ├── rag_chain.py         ← LangChain RAG chain (grounded prompt)
-│   │   │   └── wiki_compiler.py     ← Phase 2: LLM Wiki compile mode
+│   │   │   ├── ingestion.py         ← chunk → embed → transactional store
+│   │   │   ├── retrieval.py         ← namespace-aware pgvector cosine search
+│   │   │   ├── rag_service.py       ← wiki-first routing + refusal contract
+│   │   │   ├── wiki_compiler.py     ← LLM Wiki compile/store
+│   │   │   ├── watcher.py           ← polling watcher (mtime snapshots)
+│   │   │   └── google_drive_auth.py ← OAuth URL/exchange/refresh (disabled by default)
 │   │   ├── connectors/
-│   │   │   ├── base.py              ← SourceConnector abstract base class
-│   │   │   └── local_folder.py      ← Local .md + PDF connector
+│   │   │   ├── base.py              ← SourceConnector Protocols + factory
+│   │   │   ├── local_folder.py      ← .md/.pdf loader
+│   │   │   └── google_drive.py      ← Drive BFS connector (experimental)
 │   │   └── models/
+│   │       ├── chunk.py             ← ChunkRecord ORM (vector(768), namespace, file_hash)
+│   │       ├── conversation.py      ← conversation + message ORM
 │   │       └── schemas.py           ← Pydantic request/response models
-│   └── tests/
-│       ├── conftest.py              ← Shared fixtures
-│       ├── test_parser.py           ← PDF + Markdown extraction tests
-│       ├── test_chunking.py         ← Chunk size + overlap tests
-│       ├── test_embedding.py        ← Ollama connection + vector dim tests
-│       ├── test_metadata.py         ← Metadata persistence tests
-│       ├── test_retrieval.py        ← Similarity search tests
-│       └── test_api.py              ← FastAPI endpoint integration tests
+│   └── tests/                       ← 200+ tests; require_db / require_ollama skip-gates
 ├── frontend/
-│   ├── package.json
-│   ├── vite.config.ts
-│   ├── tsconfig.json
 │   └── src/
-│       ├── App.tsx
-│       ├── components/
-│       │   ├── Chat.tsx
-│       │   ├── MessageBubble.tsx
-│       │   ├── SourceCard.tsx       ← Shows which doc the answer came from
-│       │   └── FileManager.tsx      ← Phase 2+
-│       └── api/
-│           └── client.ts            ← API calls to FastAPI backend
-├── infra/
-│   ├── docker/
-│   │   ├── docker-compose.yml       ← postgres + backend + frontend
-│   │   └── docker-compose.dev.yml   ← local dev with hot reload
-│   ├── k8s/                         ← Phase 3
-│   └── terraform/                   ← Phase 4
+│       ├── App.tsx                  ← thin shell
+│       ├── hooks/                   ← feature hooks (chat, ingest, wiki/watcher, health)
+│       ├── components/              ← ChatMessage, SourceCard, IngestPanel, Phase2Controls, SettingsPage
+│       └── api/client.ts            ← typed fetch wrapper
+├── infra/docker/                    ← docker-compose.yml + Dockerfiles (ARM64)
 ├── docs/
-│   ├── architecture.md
-│   ├── setup-guide.md
-│   ├── ingestion-pipeline.md
-│   └── adr/
-│       ├── adr-001-pgvector.md
-│       ├── adr-002-nomic-embed.md
-│       ├── adr-003-langchain.md
-│       ├── adr-004-tdd-deepeval.md
-│       └── adr-005-hybrid-rag-wiki.md
+│   ├── architecture.md, api.md, connectors.md, development-guide.md,
+│   ├── ingestion-pipeline.md, wiki-compiler.md, research.md
+│   └── adr/adr-001-pgvector.md … adr-007-descoping.md
 └── workspace/                       ← GITIGNORED — personal docs go here
-    ├── about-me/
-    ├── work/
-    ├── learning/
-    └── projects/
 ```
 
 ***
@@ -143,28 +120,41 @@ personal-copilot/
 
 All loaded from `.env` via Pydantic Settings in `backend/app/core/config.py`.
 
+`.env.example` is the canonical reference — keep it and this block in sync. Highlights:
+
 ```env
-# LLM
-OPENAI_API_KEY=sk-...
-LLM_MODEL=gpt-4o-mini
+# LLM (all local — there is no OpenAI key anywhere in this project)
+LLM_MODEL=qwen3:14b
+LLM_PROVIDER=ollama
 
 # Database
-POSTGRES_USER=copilot
-POSTGRES_PASSWORD=copilot
-POSTGRES_DB=copilot
 DATABASE_URL=postgresql://copilot:copilot@localhost:5432/copilot
+TEST_DATABASE_URL=postgresql://copilot:copilot@localhost:5432/copilot_test
 
-# Ingestion
+# Ingestion (CHUNK_SIZE/OVERLAP are CHARACTERS, not tokens)
 DOCS_FOLDER=./workspace
 CHUNK_SIZE=400
 CHUNK_OVERLAP=50
+MAX_UPLOAD_FILE_MB=10
+INGEST_CONCURRENCY=4
+WIKI_COMPILE_CONCURRENCY=2
+
+# Retrieval
+RETRIEVAL_MIN_SCORE=0.5
 
 # Embeddings (Ollama local)
 EMBEDDING_MODEL=nomic-embed-text
 OLLAMA_BASE_URL=http://localhost:11434
 
+# Google Drive (experimental; disabled until you supply OAuth creds)
+GOOGLE_DRIVE_ENABLED=false
+GOOGLE_CLIENT_ID=
+GOOGLE_CLIENT_SECRET=
+GOOGLE_REDIRECT_URI=http://localhost:8000/google-drive/auth/callback
+GOOGLE_DRIVE_TOKEN_PATH=.local/google-drive-token.json
+
 # App
-DEMO_MODE=false
+CORS_ORIGINS=["http://localhost:5175","http://127.0.0.1:5175"]
 LOG_LEVEL=INFO
 ```
 
@@ -213,11 +203,11 @@ Example: `feat: add PDF ingestion with metadata tagging`
 ```
 workspace/ docs
     → parse (PDF/Markdown)
-    → chunk (400 tokens, 50 overlap, preserve headings)
-    → embed (Nomic Embed v2, local Ollama)
-    → store in pgvector with metadata (file_path, page_number, chunk_index, timestamp)
-    → query: embed question → cosine similarity → top-8 chunks
-    → grounded prompt → gpt-4o-mini → answer + citations
+    → chunk (400 characters, 50 overlap)
+    → embed (nomic-embed-text, local Ollama)
+    → store in pgvector with metadata (file_path, page_number, chunk_index, namespace, file_hash, timestamp)
+    → query: embed question → cosine similarity → top-5 chunks (default; mode-dependent)
+    → grounded prompt → qwen3:14b via Ollama → answer + citations
 ```
 
 ### Layer 2 — LLM Wiki (Phase 2, compile mode)
@@ -229,15 +219,16 @@ workspace/ docs
     → query hits wiki first, falls back to raw RAG
 ```
 
-### Phase 3 — Advanced RAG (hybrid search + reranking)
+### Phase 3 — Retrieval Quality (hybrid search)
 ```
 query
-    → BM25 keyword search (sparse)
+    → Postgres full-text keyword search (sparse)
     → pgvector semantic search (dense)
-    → merge with Reciprocal Rank Fusion (RRF)
-    → cross-encoder reranking (local model)
-    → top-5 reranked chunks → grounded prompt → answer
+    → merge with Reciprocal Rank Fusion (RRF, k=60)
+    → top-5 chunks → grounded prompt → answer
 ```
+HyDE query expansion ships behind a config flag. Cross-encoder reranking is added
+only if the golden-set eval proves relevant chunks are landing below the top-5 cut.
 
 ***
 
@@ -261,14 +252,18 @@ query
 
 ## Phase Roadmap
 
+The roadmap was collapsed from six phases to three (ADR-007). Optimize for solo
+development, iteration speed, and retrieval quality — not infrastructure breadth.
+
 | Phase | What gets built | Key skills demonstrated |
 |---|---|---|
-| 1 | TDD ingestion + RAG + FastAPI + React + Docker + CI | LangChain, pgvector, TDD, FastAPI, Docker |
-| 2 | LLM Wiki layer + folder watcher + Google Drive connector + light/dark theme toggle + conversation persistence (PostgreSQL) | Karpathy Wiki, connector architecture, automation |
-| 3 | Kubernetes deployment (local kind cluster) | K8s manifests, StatefulSet, CronJob, Ingress |
-| 4 | Terraform IaC + LLM observability + DeepEval golden set | Terraform, MLOps, eval pipelines |
-| 5 | Voice interface (Whisper STT + ElevenLabs TTS) | Multimodal, streaming, Jarvis UX |
-| 6 | Upgrades: Qdrant, BGE-M3, live demo deploy | Production-grade swap, Vercel + Railway |
+| 1 — Foundation | TDD ingestion + RAG + FastAPI + React + Docker Compose + CI | LangChain, pgvector, TDD, FastAPI, Docker |
+| 2 — Consolidate & Complete (current) | LLM Wiki layer + watcher with debounced wiki auto-compile + local upload + experimental Google Drive connector + conversation persistence (PostgreSQL) + doc/code consolidation + small DeepEval golden set | Karpathy Wiki pattern, pragmatic descoping, eval-driven development |
+| 3 — Retrieval Quality | Hybrid full-text + vector search with RRF; HyDE behind a flag; golden set as regression gate; reranking only if measured | Hybrid retrieval, evaluation, evidence-driven tuning |
+
+Cut deliberately (ADR-007): Terraform, Qdrant/BGE-M3 swap, ElevenLabs TTS
+(cloud TTS contradicts local-first; any future voice must be local-only).
+Kubernetes is not a phase — at most a small optional portfolio demo later.
 
 ***
 
@@ -294,6 +289,26 @@ cd frontend && npm run dev
 ***
 
 ## Current Status
+
+**Phase 1 — Foundation: shipped.** Full RAG path works end-to-end (Ollama + pgvector + FastAPI + React); Docker Compose single-command start; CI green. Historical detail lives in CHANGELOG.md and git history — do not duplicate it here.
+
+**Phase 2 — Consolidate & Complete: in progress.**
+
+Shipped:
+- LLM Wiki layer (`WikiCompiler`, `namespace="wiki"` storage, wiki-first query routing with raw fallback)
+- Polling folder watcher with debounced wiki auto-compile after changes settle
+- Browser folder upload ingestion with per-file progress + `/ingest/status` polling
+- Google Drive OAuth + readonly BFS connector — **real, but experimental and disabled by default** (`GOOGLE_DRIVE_ENABLED=false`); not a stub
+- ARM64 Docker stack; `make reset-db`; ~216 backend tests + frontend Vitest suites
+
+In progress (the rest of Phase 2):
+- Backend/frontend consolidation (split `main.py` into `api/` package; split `App.tsx` into hooks; delete compat shims)
+- Conversation persistence in PostgreSQL (chats must survive refresh)
+- Small DeepEval golden set (including refusal-contract cases)
+- ADR-006 (wiki layer), ADR-007 (descoping), docs/research.md
+
+<details>
+<summary>Historical Phase 1 checklists (superseded — kept for reference)</summary>
 
 ### Phase 1 Progress
 - [x] Repo scaffold
@@ -351,4 +366,6 @@ cd frontend && npm run dev
 - [x] `backend/Dockerfile`, `frontend/Dockerfile`, final ARM64 Compose
 - [x] README/docs/changelog/status files updated for Phase 2 core
 
-Phase 2.x starts with real Google Drive OAuth/token handling. Do not fake Drive ingestion; keep the disabled stub until auth, token persistence, and deterministic tests exist.
+</details>
+
+Note: some checklist lines above are stale (e.g. "27/27 tests", "disabled Google Drive stub") — trust the summary at the top of this section, not the historical checklists.

@@ -49,7 +49,7 @@ The grounding rule is enforced in code and prompt: if retrieved context is empty
 Included:
 - Local Markdown and PDF ingestion
 - Browser folder upload for local ingestion
-- Token-backed Google Drive folder ingestion
+- Google Drive folder ingestion (experimental — real OAuth + readonly connector, but disabled by default via `GOOGLE_DRIVE_ENABLED=false` until you supply your own OAuth app credentials)
 - Chunk metadata: file path, page number, chunk index, source type, timestamp
 - Local embeddings and local LLM calls through Ollama
 - pgvector similarity search
@@ -61,7 +61,10 @@ Included:
 - GitHub Actions for backend and frontend checks
 
 Deferred:
-- Auth, multi-user mode, hosted demo, Kubernetes, Terraform
+- Auth, multi-user mode, hosted demo
+
+Deliberately descoped (see [ADR-007](docs/adr/adr-007-descoping.md)):
+- Terraform IaC, Qdrant/BGE-M3 migration, cloud TTS voice. Kubernetes is no longer a project phase; at most it may appear later as a small optional portfolio demo.
 
 ## Tech Stack
 
@@ -73,9 +76,9 @@ Deferred:
 | LLM | `qwen3:14b` via local Ollama |
 | Vector store | PostgreSQL 16 + pgvector |
 | Frontend | React 19, TypeScript, Vite, Tailwind v4 |
-| Infra | Docker Compose (Phase 2 core) → K8s (Phase 3) → Terraform (Phase 4) |
+| Infra | Docker Compose (ARM64-aware; Ollama on the host) |
 | CI/CD | GitHub Actions |
-| Tests | pytest (27 tests), ruff, mypy, ESLint, TypeScript build |
+| Tests | pytest (216 backend tests), ruff, mypy, Vitest, ESLint, TypeScript build |
 
 See [docs/architecture.md](docs/architecture.md) and the [ADRs](docs/adr/) for the why behind each choice.
 
@@ -130,8 +133,8 @@ Copy `.env.example` to `.env` at the repo root. The backend reads from both `./.
 | `OLLAMA_BASE_URL` | `http://localhost:11434` | Where Ollama serves |
 | `EMBEDDING_MODEL` | `nomic-embed-text` | 768-dim; must match across ingest + query |
 | `LLM_MODEL` | `qwen3:14b` | Any local Ollama model with strong instruction-following |
-| `CHUNK_SIZE` | `400` | Tokens per chunk |
-| `CHUNK_OVERLAP` | `50` | Chunk overlap |
+| `CHUNK_SIZE` | `400` | **Characters** per chunk (`RecursiveCharacterTextSplitter` with the default `len` measure) |
+| `CHUNK_OVERLAP` | `50` | Characters of overlap between adjacent chunks |
 | `DOCS_FOLDER` | `./workspace` | Convenience default for the ingest panel |
 | `VITE_API_URL` | empty in local dev | Optional frontend API base override; Vite proxies to `http://localhost:8000` by default |
 | `VITE_DEFAULT_FOLDER` | `/absolute/path/to/workspace` | Optional ingest-panel prefill |
@@ -170,18 +173,19 @@ Personal Copilot still depends on local FastAPI, Ollama, and Postgres, so GitHub
 
 ## Phase Roadmap
 
+The roadmap was deliberately collapsed from six phases to three after an architecture review (see [ADR-007](docs/adr/adr-007-descoping.md)). The project optimizes for solo development, iteration speed, and retrieval quality — not infrastructure breadth.
+
 | Phase | What ships | Status |
 |---|---|---|
-| **1** | TDD ingestion + RAG + FastAPI + React + Docker + CI | ✅ shipped |
-| **2** | LLM Wiki layer, auto local watcher, local upload + Google Drive connectors, single `docker compose up` start | ✅ shipped |
-| 3 | Kubernetes (local kind cluster) — StatefulSet for Postgres, CronJob for re-ingest, Ingress | ⏳ planned |
-| 4 | Terraform IaC + DeepEval golden-set evals + LLM observability | ⏳ planned |
-| 5 | Voice interface (Whisper STT + ElevenLabs TTS) — Jarvis UX | ⏳ planned |
-| 6 | Upgrades: Qdrant swap, BGE-M3 embeddings, hosted demo deploy | ⏳ planned |
+| **1 — Foundation** | TDD ingestion + RAG + FastAPI + React + Docker Compose + CI | ✅ shipped |
+| **2 — Consolidate & Complete** | LLM Wiki layer, folder watcher with debounced wiki auto-compile, local upload + experimental Google Drive connector, conversation persistence, doc/code consolidation, lightweight golden-set evaluation | 🔨 current |
+| **3 — Retrieval Quality** | Hybrid search (Postgres full-text + pgvector merged with Reciprocal Rank Fusion), optional HyDE query expansion behind a config flag, golden set as a regression gate; cross-encoder reranking only if the golden set proves it's needed | ⏳ planned |
 
-### Phase 2 note
+Cut from the old roadmap: Terraform, Qdrant/BGE-M3 swap, and ElevenLabs TTS (a cloud service that contradicted the local-first rule). If voice ever returns, it will be local-first only (e.g. local Whisper + local TTS). Kubernetes survives only as a possible future one-weekend portfolio demo, not a phase.
 
-Phase 2 now supports two ingestion paths: browser-uploaded local folders and token-backed Google Drive folders. Everything remains local-first after the initial Google OAuth handshake: tokens stay on disk, chunking stays in-process, and retrieval still runs only against the local pgvector store.
+### Ingestion paths note
+
+Two ingestion paths are supported: browser-uploaded local folders and (when explicitly enabled) token-backed Google Drive folders. Everything remains local-first after the initial Google OAuth handshake: tokens stay on disk, chunking stays in-process, and retrieval still runs only against the local pgvector store.
 
 ## Docs
 
@@ -191,6 +195,7 @@ Phase 2 now supports two ingestion paths: browser-uploaded local folders and tok
 - [Wiki compiler](docs/wiki-compiler.md) — LLM Wiki generation and query fallback
 - [Connectors](docs/connectors.md) — current and planned source connectors
 - [Development guide](docs/development-guide.md) — env vars, `uv` workflow, `make` targets
+- [Research & citations](docs/research.md) — the papers behind the RAG + wiki design
 - [ADRs](docs/adr/) — the design decisions behind the current stack
 
 ## License

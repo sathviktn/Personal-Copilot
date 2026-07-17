@@ -54,16 +54,18 @@ curl -X POST http://localhost:8000/ingest \
   -d '{"source": {"type": "local", "folder_path": "./workspace"}}'
 ```
 
-## Google Drive Endpoints
+## Google Drive Endpoints (experimental — disabled by default)
 
-Configure these env vars first:
+Google Drive support is real (OAuth + readonly connector) but ships disabled: all Drive routes return `404` until `GOOGLE_DRIVE_ENABLED=true` and you supply your own Google OAuth app credentials. Configure these env vars first:
 
 ```env
 GOOGLE_CLIENT_ID=
 GOOGLE_CLIENT_SECRET=
 GOOGLE_REDIRECT_URI=http://localhost:8000/google-drive/auth/callback
-GOOGLE_DRIVE_TOKEN_PATH=./workspace/.google-drive-token.json
+GOOGLE_DRIVE_TOKEN_PATH=.local/google-drive-token.json
 ```
+
+The code default for the token path is `./workspace/.google-drive-token.json`; the sample `.env.example` overrides it to `.local/google-drive-token.json` so tokens never sit inside the ingested document vault. Docker overrides it again to `/workspace/.google-drive-token.json` inside the container.
 
 `GET /google-drive/auth/url` returns the browser URL used to start OAuth. The URL includes the client ID, redirect URI, readonly Drive scope, and a server-generated `state`; it never includes the client secret.
 
@@ -133,7 +135,7 @@ GET  /watcher/status
 }
 ```
 
-Watcher events re-ingest raw documents only. Run `POST /wiki/compile` manually after file changes settle.
+Watcher events re-ingest raw documents and then schedule a debounced wiki rebuild automatically — no manual compile call is needed. `POST /wiki/compile` remains available as an immediate manual override.
 
 ## `POST /query`
 

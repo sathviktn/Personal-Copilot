@@ -38,13 +38,14 @@ workspace/
 | 005 | Local model runner | Ollama (MLX) | OpenAI API, HuggingFace, LM Studio | Runs on M5 GPU; zero cost; 100% private; easy model swap |
 | 006 | Embedding model | Nomic Embed v2 | OpenAI text-embedding-3-small, BGE-M3 | Free, local, top-10 MTEB quality, 8K context, runs on CPU |
 | 007 | LLM (generation) | qwen3:14b | llama3.3, gemma3, gpt-4o-mini | Best instruction-following + reasoning locally on 24GB M5 |
-| 008 | Vector store | pgvector (Postgres) | Qdrant, Pinecone, ChromaDB | One DB for everything; SQL joins; clear upgrade path to Qdrant |
+| 008 | Vector store | pgvector (Postgres) | Qdrant, Pinecone, ChromaDB | One DB for everything; SQL joins; typed metadata columns |
 | 009 | Frontend | React + TypeScript + Vite | Streamlit, Gradio, Vue, Next.js | Production-grade; AU market standard; type-safe |
-| 010 | Containers | Docker + Compose (ARM64) | Manual install, Podman | One-command setup; identical env on any machine; native M5 |
-| 011 | Orchestration (Phase 3) | Kubernetes (kind local) | Docker Compose only, Nomad | Proves DevOps skills; StatefulSet, CronJob, Ingress |
-| 012 | IaC (Phase 4) | Terraform | Pulumi, AWS CDK, manual | AU DevOps standard; cloud-agnostic; version-controlled infra |
+| 010 | Containers | Docker + Compose (ARM64) | Manual install, Podman, Kubernetes | One-command setup; identical env on any machine; native M5; K8s/Terraform deliberately descoped (ADR-007) |
 | 013 | CI/CD | GitHub Actions | CircleCI, Jenkins, GitLab CI | Free for public repos; native GitHub integration; badges |
-| 014 | Testing | Pytest + DeepEval | unittest, RAGAS, manual | TDD discipline + LLM-as-judge eval = AI Engineer differentiator |
+| 014 | Testing | Pytest + small DeepEval golden set | unittest, RAGAS, manual | TDD discipline + lightweight LLM-as-judge eval |
+
+(Old rows 011 — Kubernetes and 012 — Terraform were removed when the roadmap
+was collapsed to three phases; see [ADR-007](adr/adr-007-descoping.md).)
 
 ---
 
@@ -53,12 +54,14 @@ workspace/
 > **1. Privacy-first, local-first** — personal data never leaves the machine by default.
 > **2. Simple now, upgradeable later** — every component swappable with one config change.
 
-### Planned Upgrade Path
+### Upgrade Paths (documented, not scheduled)
 
-| Current | Phase 6 Upgrade | Trigger |
+These are escape hatches recorded in the ADRs, not roadmap items. None has a
+realistic trigger at single-user scale, which is exactly why they were cut from
+the roadmap ([ADR-007](adr/adr-007-descoping.md)).
+
+| Current | Possible upgrade | Would-be trigger |
 |---|---|---|
-| pgvector | Qdrant | When vectors exceed 1M or need higher concurrency |
-| Nomic Embed v2 | BGE-M3 | When retrieval quality needs improvement |
-| qwen3:14b (local) | gpt-4o-mini (OpenAI) | When API cost is acceptable and quality ceiling matters |
-| Docker Compose | Kubernetes | Phase 3 — already planned |
-| Local Terraform | GCP/AWS via Terraform | Phase 4 — already planned |
+| pgvector | dedicated vector store | vectors exceed ~1M or multi-user concurrency (unreachable for one user's notes) |
+| nomic-embed-text | stronger local embedding model | golden-set eval shows recall is embedding-bound |
+| qwen3:14b | larger local model | golden-set eval shows answer quality is model-bound |
