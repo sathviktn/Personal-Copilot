@@ -1,0 +1,160 @@
+/**
+ * Left rail of the three-pane shell.
+ *
+ * Purely presentational: app title, theme toggle, dependency `HealthDot`,
+ * new-chat / Google Drive actions, the conversation list, the settings
+ * toggle, and the Phase 2 wiki/watcher controls. All state lives in the
+ * shell's hooks; this component only raises callbacks.
+ */
+import { Moon, Plus, Settings, Sparkles, Sun, UploadCloud } from "lucide-react";
+import type { HealthResponse } from "../api/client";
+import type { Conversation } from "../conversationState";
+import { isDarkTheme } from "../theme";
+import { HealthDot } from "./HealthDot";
+import { Phase2Controls } from "./Phase2Controls";
+import type { ThemeMode } from "./SettingsPage";
+
+/** Props for {@link Sidebar}. */
+export interface SidebarProps {
+  /** Active UI theme. */
+  theme: ThemeMode;
+  /** Latest backend health probe, or null while checking. */
+  health: HealthResponse | null;
+  /** All conversations to list. */
+  conversations: Conversation[];
+  /** Id of the selected conversation. */
+  activeId: string;
+  /** Which main pane is showing — highlights list items and settings. */
+  view: "chat" | "settings";
+  /** Whether the Google Drive feature is compiled in. */
+  googleDriveEnabled: boolean;
+  onToggleTheme: () => void;
+  onNewChat: () => void;
+  onOpenGoogleDrive: () => void;
+  onSelectConversation: (id: string) => void;
+  onToggleSettings: () => void;
+}
+
+/** Left rail: branding, health, chat list, settings, Phase 2 controls. */
+export function Sidebar({
+  theme,
+  health,
+  conversations,
+  activeId,
+  view,
+  googleDriveEnabled,
+  onToggleTheme,
+  onNewChat,
+  onOpenGoogleDrive,
+  onSelectConversation,
+  onToggleSettings,
+}: SidebarProps) {
+  const dark = isDarkTheme(theme);
+
+  return (
+    <aside className={dark ? "flex w-72 shrink-0 flex-col border-r border-neutral-800 bg-neutral-900" : "flex w-72 shrink-0 flex-col border-r border-neutral-200 bg-white"}>
+      <div className={dark ? "border-b border-neutral-800 px-4 py-3" : "border-b border-neutral-200 px-4 py-3"}>
+        <div className="mb-3 flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <Sparkles size={18} className="text-emerald-600" />
+            <h1 className={dark ? "text-base font-semibold text-neutral-100" : "text-base font-semibold"}>Personal Copilot</h1>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={onToggleTheme}
+              aria-label={dark ? "Switch to light theme" : "Switch to dark theme"}
+              title={dark ? "Switch to light theme" : "Switch to dark theme"}
+              className={
+                dark
+                  ? "rounded-md p-1.5 text-neutral-300 hover:bg-neutral-800 hover:text-neutral-100"
+                  : "rounded-md p-1.5 text-neutral-600 hover:bg-neutral-100 hover:text-neutral-900"
+              }
+            >
+              {dark ? <Sun size={16} /> : <Moon size={16} />}
+            </button>
+            <HealthDot health={health} />
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={onNewChat}
+          className="flex w-full items-center justify-center gap-2 rounded-md bg-neutral-900 px-3 py-2 text-sm font-medium text-white hover:bg-neutral-800"
+        >
+          <Plus size={16} />
+          New chat
+        </button>
+        {googleDriveEnabled && (
+          <button
+            type="button"
+            onClick={onOpenGoogleDrive}
+            className={
+              dark
+                ? "mt-2 flex w-full items-center justify-center gap-2 rounded-md border border-neutral-700 px-3 py-2 text-sm text-neutral-200 hover:border-neutral-500 hover:bg-neutral-800"
+                : "mt-2 flex w-full items-center justify-center gap-2 rounded-md border border-neutral-300 px-3 py-2 text-sm text-neutral-700 hover:border-neutral-500 hover:bg-neutral-50"
+            }
+          >
+            <UploadCloud size={16} />
+            Upload Google Drive
+          </button>
+        )}
+      </div>
+
+      <nav className="min-h-0 flex-1 space-y-1 overflow-y-auto p-3">
+        {conversations.map((conversation) => {
+          const active = conversation.id === activeId;
+          return (
+            <button
+              key={conversation.id}
+              type="button"
+              onClick={() => onSelectConversation(conversation.id)}
+              className={
+                active && view === "chat"
+                  ? "w-full rounded-md bg-neutral-900 px-3 py-2 text-left text-sm text-white"
+                  : dark
+                    ? "w-full rounded-md px-3 py-2 text-left text-sm text-neutral-300 hover:bg-neutral-800"
+                    : "w-full rounded-md px-3 py-2 text-left text-sm text-neutral-700 hover:bg-neutral-100"
+              }
+            >
+              <div className="truncate">{conversation.title}</div>
+              <div
+                className={
+                  active && view === "chat"
+                    ? "text-[11px] text-neutral-300"
+                    : dark
+                      ? "text-[11px] text-neutral-500"
+                      : "text-[11px] text-neutral-400"
+                }
+              >
+                {conversation.messages.length} messages ·{" "}
+                {conversation.artifacts.length} uploads
+              </div>
+            </button>
+          );
+        })}
+      </nav>
+
+      <div className={dark ? "border-t border-neutral-800 p-3" : "border-t border-neutral-200 p-3"}>
+        <button
+          type="button"
+          onClick={onToggleSettings}
+          className={
+            view === "settings"
+              ? dark
+                ? "flex w-full items-center gap-2 rounded-md bg-neutral-800 px-3 py-2 text-sm font-medium text-neutral-100"
+                : "flex w-full items-center gap-2 rounded-md bg-neutral-100 px-3 py-2 text-sm font-medium text-neutral-900"
+              : dark
+                ? "flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm text-neutral-400 hover:bg-neutral-800 hover:text-neutral-100"
+                : "flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm text-neutral-600 hover:bg-neutral-100 hover:text-neutral-900"
+          }
+        >
+          <Settings size={16} />
+          Settings
+        </button>
+      </div>
+      <div className={dark ? "border-t border-neutral-800 p-3" : "border-t border-neutral-200 p-3"}>
+        <Phase2Controls theme={theme} />
+      </div>
+    </aside>
+  );
+}
