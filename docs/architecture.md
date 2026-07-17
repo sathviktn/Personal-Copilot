@@ -1,6 +1,6 @@
 # Architecture
 
-Personal Copilot is a local-first retrieval-augmented generation system. Phase 2 keeps the architecture local and private while adding an LLM Wiki layer, auto local-folder watching, connector abstraction, and single-command Docker startup.
+Personal Copilot is a local-first retrieval-augmented generation system, deliberately built as one modular monolith (FastAPI + Postgres/pgvector + Ollama), not microservices — see [ADR-007](adr/adr-007-descoping.md) for why that's the right call at solo, single-user scale.
 
 ## Phase 2 Core Flow
 
@@ -11,21 +11,34 @@ workspace/
   -> chunk_documents()
   -> OllamaEmbeddings(nomic-embed-text)
   -> ChunkRecord(namespace="raw") rows in PostgreSQL + pgvector
-  -> optional WikiCompiler
+  -> debounced WikiCompiler (auto after ingest/watcher changes, or manual override)
   -> ChunkRecord(namespace="wiki") rows in PostgreSQL + pgvector
   -> RagService wiki-first/raw-fallback search
   -> ChatOllama(qwen3:14b) with strict grounding prompt
   -> FastAPI QueryResponse
-  -> React chat UI with citations
+  -> ConversationRecord/MessageRecord persisted in PostgreSQL
+  -> React chat UI with citations, restored from history on reload
 ```
+
+## Module Map
+
+Each endpoint family in `backend/app/api/` owns its own routes and any
+process-local background state it needs, built on two shared primitives
+in `app/core/jobs.py` (`StatusStore`, a lock-protected status dict; and
+`SingletonTask`, an owner of at-most-one asyncio task with
+ensure/reschedule/cancel semantics). This replaced three independently
+hand-rolled state machines with one pattern used three ways: the ingest
+progress store, the wiki compiler's running/pending state, and the
+watcher's poll loop.
 
 ## Load-Bearing Decisions
 
 - **Privacy first:** documents, embeddings, vector search, and generation all run locally by default.
 - **Typed storage:** pgvector rows use explicit metadata columns instead of an opaque JSON blob so ingestion, retrieval, and future source summaries remain easy to query.
-- **Small Phase 2 surface:** ingestion stays intentionally narrow: browser-uploaded local folders and token-backed Google Drive folders only. There is still no app auth, no multi-user mode, and no hosted live demo.
+- **Small ingestion surface:** browser-uploaded local folders, plus an experimental, disabled-by-default Google Drive connector. There is still no app auth, no multi-user mode, and no hosted live demo.
 - **Grounding over fluency:** the assistant refuses unsupported questions instead of filling gaps with model knowledge.
 - **Namespace separation:** raw and wiki chunks share one table but are separated by `namespace`, which keeps retrieval reusable and migration to a future vector store simple.
+- **Chats persist, memory doesn't get clever:** conversations are plain CRUD rows in Postgres, not LLM-managed memory — see docs/research.md's MemGPT entry for why that restraint matters on a local 14B model.
 
 ## Tech Stack — ADR Summary Table
 

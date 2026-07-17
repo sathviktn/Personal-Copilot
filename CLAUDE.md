@@ -296,16 +296,18 @@ cd frontend && npm run dev
 
 Shipped:
 - LLM Wiki layer (`WikiCompiler`, `namespace="wiki"` storage, wiki-first query routing with raw fallback)
-- Polling folder watcher with debounced wiki auto-compile after changes settle
+- Polling folder watcher with debounced wiki auto-compile after changes settle (real, not just documented)
 - Browser folder upload ingestion with per-file progress + `/ingest/status` polling
 - Google Drive OAuth + readonly BFS connector — **real, but experimental and disabled by default** (`GOOGLE_DRIVE_ENABLED=false`); not a stub
-- ARM64 Docker stack; `make reset-db`; ~216 backend tests + frontend Vitest suites
+- ARM64 Docker stack; `make reset-db`
+- Backend consolidation: `main.py` split into `app/api/{health,ingest,wiki,watcher,google_drive,query,conversations}.py`; one shared background-task pattern (`app/core/jobs.py`); compat shims and the dead `IngestResponse` schema deleted
+- Conversation persistence in PostgreSQL (`conversations`/`messages` tables, full CRUD) — chats survive refresh
+- Golden-set RAG evaluation under `tests/eval/` (`pytest -m eval`): deterministic refusal-contract cases + DeepEval faithfulness judged by the local Ollama model
+- ADR-006 (wiki layer), ADR-007 (descoping), docs/research.md; empty `infra/k8s/`/`infra/terraform/` removed; AGENTS.md reduced to a pointer at this file
+- 220+ backend tests green (ruff + mypy clean)
 
 In progress (the rest of Phase 2):
-- Backend/frontend consolidation (split `main.py` into `api/` package; split `App.tsx` into hooks; delete compat shims)
-- Conversation persistence in PostgreSQL (chats must survive refresh)
-- Small DeepEval golden set (including refusal-contract cases)
-- ADR-006 (wiki layer), ADR-007 (descoping), docs/research.md
+- Frontend consolidation (split `App.tsx` into feature hooks) and wiring the frontend to the new conversation-persistence endpoints
 
 <details>
 <summary>Historical Phase 1 checklists (superseded — kept for reference)</summary>
