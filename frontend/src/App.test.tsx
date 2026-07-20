@@ -39,6 +39,24 @@ describe("App conversation async updates", () => {
       ollama: true,
       db: true,
     });
+    // Conversation persistence is exercised in useChat.test.ts; here it
+    // just needs to not hit the network.
+    vi.spyOn(api, "listConversations").mockResolvedValue({
+      conversations: [],
+    });
+    vi.spyOn(api, "createConversation").mockResolvedValue({
+      id: "backend-test-id",
+      title: "New chat",
+      updated_at: "2026-07-20T00:00:00Z",
+      message_count: 0,
+    });
+    vi.spyOn(api, "appendMessage").mockResolvedValue({
+      id: "msg-test-id",
+      role: "user",
+      content: "",
+      sources: [],
+      created_at: "2026-07-20T00:00:00Z",
+    });
   });
 
   afterEach(() => {
@@ -81,7 +99,8 @@ describe("App conversation async updates", () => {
     );
     expect(screen.queryByText("Sat is an AI engineer.")).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: /who is sat/i }));
+    // ^ anchor: the row's delete button is also named "…Who is Sat?".
+    await user.click(screen.getByRole("button", { name: /^who is sat/i }));
 
     const transcript = screen.getByText("Sat is an AI engineer.").closest("main");
     expect(transcript).not.toBeNull();

@@ -90,6 +90,7 @@ function App() {
         onNewChat={handleNewChat}
         onOpenGoogleDrive={drive.openModal}
         onSelectConversation={handleSelectConversation}
+        onDeleteConversation={(id) => void chat.deleteConversation(id)}
         onToggleSettings={() => setView(view === "settings" ? "chat" : "settings")}
       />
 

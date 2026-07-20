@@ -156,6 +156,82 @@ describe("useChat conversation persistence", () => {
     );
   });
 
+  it("deletes a conversation locally and on the backend", async () => {
+    vi.spyOn(api, "listConversations").mockResolvedValue({
+      conversations: [
+        summary({ id: "backend-1", title: "First" }),
+        summary({ id: "backend-2", title: "Second" }),
+      ],
+    });
+    vi.spyOn(api, "getConversation").mockImplementation(async (id: string) => ({
+      id,
+      title: id === "backend-1" ? "First" : "Second",
+      created_at: "2026-07-17T00:00:00Z",
+      messages: [],
+    }));
+    const deleteSpy = vi
+      .spyOn(api, "deleteConversation")
+      .mockResolvedValue(null);
+
+    const { result } = renderHook(() => useChat());
+    await waitFor(() => expect(result.current.conversations).toHaveLength(2));
+
+    await act(async () => {
+      await result.current.deleteConversation("backend-1");
+    });
+
+    expect(deleteSpy).toHaveBeenCalledWith("backend-1");
+    expect(result.current.conversations).toHaveLength(1);
+    expect(result.current.conversations[0]?.id).toBe("backend-2");
+    // The deleted chat was active; the remaining one takes over.
+    expect(result.current.activeId).toBe("backend-2");
+  });
+
+  it("deleting the last conversation leaves a fresh empty placeholder", async () => {
+    vi.spyOn(api, "listConversations").mockResolvedValue({
+      conversations: [summary({ id: "backend-1", title: "Only chat" })],
+    });
+    vi.spyOn(api, "getConversation").mockResolvedValue({
+      id: "backend-1",
+      title: "Only chat",
+      created_at: "2026-07-17T00:00:00Z",
+      messages: [],
+    });
+    vi.spyOn(api, "deleteConversation").mockResolvedValue(null);
+
+    const { result } = renderHook(() => useChat());
+    await waitFor(() =>
+      expect(result.current.conversations[0]?.backendId).toBe("backend-1"),
+    );
+
+    await act(async () => {
+      await result.current.deleteConversation("backend-1");
+    });
+
+    expect(result.current.conversations).toHaveLength(1);
+    const placeholder = result.current.conversations[0];
+    expect(placeholder?.backendId).toBeUndefined();
+    expect(placeholder?.messages).toHaveLength(0);
+    expect(result.current.activeId).toBe(placeholder?.id);
+  });
+
+  it("does not call the backend when deleting a purely local chat", async () => {
+    const deleteSpy = vi.spyOn(api, "deleteConversation");
+
+    const { result } = renderHook(() => useChat());
+    await waitFor(() => expect(result.current.conversations).toHaveLength(1));
+    const localId = result.current.conversations[0]!.id;
+
+    await act(async () => {
+      await result.current.deleteConversation(localId);
+    });
+
+    expect(deleteSpy).not.toHaveBeenCalled();
+    // A fresh placeholder replaces the deleted local chat.
+    expect(result.current.conversations).toHaveLength(1);
+    expect(result.current.conversations[0]?.id).not.toBe(localId);
+  });
+
   it("reuses an existing backend conversation for later messages", async () => {
     vi.spyOn(api, "listConversations").mockResolvedValue({
       conversations: [summary({ id: "backend-1" })],

@@ -105,6 +105,12 @@ export interface UseChatResult {
    * it is reused instead. Returns whether a new conversation was created.
    */
   newChat: () => boolean;
+  /**
+   * Delete a conversation locally and (when persisted) on the backend.
+   * Deleting the last chat leaves a fresh empty placeholder; deleting the
+   * active chat activates the next remaining one.
+   */
+  deleteConversation: (id: string) => Promise<void>;
   /** Submit the composer input as a question to `/query`. */
   sendMessage: () => Promise<void>;
   /** Record an ingest result as an artifact on the active conversation. */
@@ -217,6 +223,29 @@ export function useChat(): UseChatResult {
     setActiveId(next.id);
     setInput("");
     return true;
+  }
+
+  async function deleteConversation(id: string) {
+    const target = conversations.find((conversation) => conversation.id === id);
+    if (!target) return;
+    // Backend delete is best-effort: local removal must never block on it.
+    if (target.backendId) {
+      try {
+        await api.deleteConversation(target.backendId);
+      } catch (err) {
+        console.error("Failed to delete persisted conversation", err);
+      }
+    }
+    setConversations((prev) => {
+      const remaining = prev.filter((conversation) => conversation.id !== id);
+      // Never leave the UI with zero chats — replace the last one with a
+      // fresh local placeholder (persisted lazily on its first message).
+      const next = remaining.length > 0 ? remaining : [createConversation(1)];
+      if (id === activeId) {
+        setActiveId(next[0]!.id);
+      }
+      return next;
+    });
   }
 
   async function sendMessage() {
@@ -347,6 +376,7 @@ export function useChat(): UseChatResult {
     scrollRef,
     selectConversation,
     newChat,
+    deleteConversation,
     sendMessage,
     addArtifact,
   };

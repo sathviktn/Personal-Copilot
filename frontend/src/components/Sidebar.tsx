@@ -6,7 +6,7 @@
  * toggle, and the Phase 2 wiki/watcher controls. All state lives in the
  * shell's hooks; this component only raises callbacks.
  */
-import { Moon, Plus, Settings, Sparkles, Sun, UploadCloud } from "lucide-react";
+import { Moon, Plus, Settings, Sparkles, Sun, Trash2, UploadCloud } from "lucide-react";
 import type { HealthResponse } from "../api/client";
 import type { Conversation } from "../conversationState";
 import { isDarkTheme } from "../theme";
@@ -32,6 +32,8 @@ export interface SidebarProps {
   onNewChat: () => void;
   onOpenGoogleDrive: () => void;
   onSelectConversation: (id: string) => void;
+  /** Delete one conversation (local + persisted). */
+  onDeleteConversation: (id: string) => void;
   onToggleSettings: () => void;
 }
 
@@ -47,6 +49,7 @@ export function Sidebar({
   onNewChat,
   onOpenGoogleDrive,
   onSelectConversation,
+  onDeleteConversation,
   onToggleSettings,
 }: SidebarProps) {
   const dark = isDarkTheme(theme);
@@ -104,32 +107,53 @@ export function Sidebar({
         {conversations.map((conversation) => {
           const active = conversation.id === activeId;
           return (
-            <button
+            // A div wrapper (not nested <button>s — invalid HTML) so the
+            // row selects on click while the trash icon deletes.
+            <div
               key={conversation.id}
-              type="button"
-              onClick={() => onSelectConversation(conversation.id)}
               className={
                 active && view === "chat"
-                  ? "w-full rounded-md bg-neutral-900 px-3 py-2 text-left text-sm text-white"
+                  ? "group flex w-full items-start gap-1 rounded-md bg-neutral-900 px-3 py-2 text-left text-sm text-white"
                   : dark
-                    ? "w-full rounded-md px-3 py-2 text-left text-sm text-neutral-300 hover:bg-neutral-800"
-                    : "w-full rounded-md px-3 py-2 text-left text-sm text-neutral-700 hover:bg-neutral-100"
+                    ? "group flex w-full items-start gap-1 rounded-md px-3 py-2 text-left text-sm text-neutral-300 hover:bg-neutral-800"
+                    : "group flex w-full items-start gap-1 rounded-md px-3 py-2 text-left text-sm text-neutral-700 hover:bg-neutral-100"
               }
             >
-              <div className="truncate">{conversation.title}</div>
-              <div
+              <button
+                type="button"
+                onClick={() => onSelectConversation(conversation.id)}
+                className="min-w-0 flex-1 text-left"
+              >
+                <div className="truncate">{conversation.title}</div>
+                <div
+                  className={
+                    active && view === "chat"
+                      ? "text-[11px] text-neutral-300"
+                      : dark
+                        ? "text-[11px] text-neutral-500"
+                        : "text-[11px] text-neutral-400"
+                  }
+                >
+                  {conversation.messages.length} messages ·{" "}
+                  {conversation.artifacts.length} uploads
+                </div>
+              </button>
+              <button
+                type="button"
+                onClick={() => onDeleteConversation(conversation.id)}
+                aria-label={`Delete conversation ${conversation.title}`}
+                title="Delete conversation"
                 className={
                   active && view === "chat"
-                    ? "text-[11px] text-neutral-300"
+                    ? "mt-0.5 rounded p-1 text-neutral-400 opacity-0 hover:text-red-400 focus:opacity-100 group-hover:opacity-100"
                     : dark
-                      ? "text-[11px] text-neutral-500"
-                      : "text-[11px] text-neutral-400"
+                      ? "mt-0.5 rounded p-1 text-neutral-500 opacity-0 hover:text-red-400 focus:opacity-100 group-hover:opacity-100"
+                      : "mt-0.5 rounded p-1 text-neutral-400 opacity-0 hover:text-red-500 focus:opacity-100 group-hover:opacity-100"
                 }
               >
-                {conversation.messages.length} messages ·{" "}
-                {conversation.artifacts.length} uploads
-              </div>
-            </button>
+                <Trash2 size={14} />
+              </button>
+            </div>
           );
         })}
       </nav>
