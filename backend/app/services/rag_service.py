@@ -1,11 +1,20 @@
-"""Wiki-first RAG orchestration for Phase 2 queries.
+"""Wiki-first RAG orchestration for grounded queries.
 
 The service owns routing policy: try wiki chunks first, then fall back
 to raw chunks when the wiki layer is empty or explicitly refuses. The
-retriever and answerer are injectable so tests can pin control flow
-without needing Ollama or Postgres.
+retriever, answerer, and optional HyDE generator are injectable so tests
+can pin control flow without needing Ollama or Postgres.
+
+HyDE (Hypothetical Document Embeddings, Gao et al. 2022 — see
+docs/research.md) is a Phase 3 option gated behind ``HYDE_ENABLED``
+(default off): instead of embedding the question, the local LLM first
+writes a short hypothetical answer passage and *that* is embedded,
+bridging the question↔document vocabulary gap. Generation failures
+degrade silently to plain question embedding — HyDE is an enhancement,
+never a dependency.
 """
 
+import logging
 from typing import Protocol
 
 from langchain_core.documents import Document
@@ -156,6 +165,48 @@ def _conversation_context_prompt(conversation_context: str | None) -> str:
     )
 
 
+logger = logging.getLogger(__name__)
+
+HYDE_SYSTEM_PROMPT = (
+    "/no_think\n"
+    "Write a short plausible passage (2-4 sentences) that would answer the "
+    "user's question. Invented specifics are fine — the passage is used only "
+    "as a search probe, never shown to the user."
+)
+
+
+class HydeGenerator(Protocol):
+    """Hypothetical-document generator protocol used by `RagService`."""
+
+    async def generate(self, question: str) -> str:
+        """Return a short hypothetical answer passage for embedding."""
+
+
+class OllamaHyde:
+    """HyDE passage generator backed by the local Ollama model."""
+
+    def __init__(self, chat_model=ChatOllama) -> None:
+        self.chat_model = chat_model
+
+    async def generate(self, question: str) -> str:
+        """Ask the local LLM for a short hypothetical answer passage."""
+        llm = self.chat_model(
+            model=settings.llm_model,
+            base_url=settings.ollama_base_url,
+            # Slight temperature: a fully deterministic hypothetical adds
+            # nothing over the question when the model is unsure.
+            temperature=0.3,
+            num_ctx=2048,
+        )
+        response = await llm.ainvoke(
+            [
+                SystemMessage(content=HYDE_SYSTEM_PROMPT),
+                HumanMessage(content=question),
+            ]
+        )
+        return str(response.content).strip()
+
+
 class Retriever(Protocol):
     """Retriever protocol used by `RagService`."""
 
@@ -228,10 +279,28 @@ class RagService:
         retriever: Retriever | None = None,
         answerer: Answerer | None = None,
         refusal: str = REFUSAL,
+        hyde: HydeGenerator | None = None,
     ) -> None:
         self.retriever = retriever or RetrievalService()
         self.answerer = answerer or OllamaAnswerer()
         self.refusal = refusal
+        # Constructed unconditionally but only *called* when HYDE_ENABLED.
+        self.hyde = hyde or OllamaHyde()
+
+    async def _retrieval_query(self, question: str) -> str:
+        """Return the text to embed: the question, or a HyDE passage.
+
+        HyDE failures fall back to the plain question — retrieval must
+        never break because an optional enhancement did.
+        """
+        if not settings.hyde_enabled:
+            return _build_retrieval_query(question)
+        try:
+            passage = (await self.hyde.generate(question)).strip()
+            return passage or _build_retrieval_query(question)
+        except Exception:
+            logger.exception("HyDE generation failed; embedding raw question")
+            return _build_retrieval_query(question)
 
     async def query(
         self,
@@ -245,7 +314,7 @@ class RagService:
         if _is_small_talk(question):
             return QueryResponse(answer=GREETING_RESPONSE, sources=[])
 
-        retrieval_query = _build_retrieval_query(question)
+        retrieval_query = await self._retrieval_query(question)
         cleaned_artifacts = _clean_artifact_files(artifact_files or [])
         candidate_top_k = _candidate_top_k(top_k, cleaned_artifacts)
 

@@ -87,6 +87,34 @@ class Settings(BaseSettings):
         validation_alias=AliasChoices("RETRIEVAL_MIN_SCORE", "retrieval_min_score"),
     )
 
+    # Phase 3 hybrid search: run a Postgres full-text ranking beside the
+    # pgvector ranking and merge with Reciprocal Rank Fusion. On by
+    # default — exact identifiers (project names, acronyms) are common in
+    # personal corpora and dense embeddings alone miss them.
+    hybrid_search_enabled: bool = Field(
+        default=True,
+        validation_alias=AliasChoices(
+            "HYBRID_SEARCH_ENABLED", "hybrid_search_enabled"
+        ),
+    )
+
+    # RRF constant from Cormack et al. (SIGIR 2009). 60 is the published
+    # default and needs no tuning at personal-corpus scale.
+    rrf_k: int = Field(
+        default=60,
+        ge=1,
+        validation_alias=AliasChoices("RRF_K", "rrf_k"),
+    )
+
+    # Phase 3 HyDE (Gao et al., ACL 2023): embed an LLM-generated
+    # hypothetical answer instead of the raw question. Off by default —
+    # it adds one full LLM round-trip per query, which is a real latency
+    # cost on a local 14B model. Flip on to trade speed for recall.
+    hyde_enabled: bool = Field(
+        default=False,
+        validation_alias=AliasChoices("HYDE_ENABLED", "hyde_enabled"),
+    )
+
     # Maximum number of files embedded at the same time during folder
     # ingestion. Ollama runs locally, so a small cap improves throughput
     # without swamping the model server or opening too many DB sessions.

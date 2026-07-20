@@ -67,6 +67,102 @@ async def test_rag_service_uses_wiki_context_first() -> None:
     assert service.retriever.calls == ["wiki"]
 
 
+class FakeHyde:
+    """Hypothetical-document generator fake."""
+
+    def __init__(self, passage: str | Exception = "hypothetical passage") -> None:
+        self.passage = passage
+        self.calls: list[str] = []
+
+    async def generate(self, question: str) -> str:
+        self.calls.append(question)
+        if isinstance(self.passage, Exception):
+            raise self.passage
+        return self.passage
+
+
+class RecordingRetriever(FakeRetriever):
+    """FakeRetriever that also records the query text it was given."""
+
+    def __init__(self, docs_by_namespace) -> None:
+        super().__init__(docs_by_namespace)
+        self.queries: list[str] = []
+
+    async def retrieve(self, question, top_k=5, namespace=None, file_paths=None):
+        self.queries.append(question)
+        return await super().retrieve(question, top_k, namespace, file_paths)
+
+
+async def test_hyde_disabled_by_default_uses_raw_question() -> None:
+    """With HYDE off (the default), retrieval embeds the question itself."""
+    from app.services.rag_service import REFUSAL, RagService
+
+    doc = Document(
+        page_content="ctx", metadata={"file_path": "a.md", "namespace": "wiki"}
+    )
+    retriever = RecordingRetriever({"wiki": [doc]})
+    hyde = FakeHyde()
+    service = RagService(
+        retriever=retriever,
+        answerer=FakeAnswerer(["answer"]),
+        refusal=REFUSAL,
+        hyde=hyde,
+    )
+
+    await service.query("What does Sat build?", top_k=5)
+
+    assert hyde.calls == []
+    assert retriever.queries == ["What does Sat build?"]
+
+
+async def test_hyde_enabled_embeds_hypothetical_passage(
+    monkeypatch,
+) -> None:
+    """With HYDE on, retrieval embeds the generated passage, not the question."""
+    from app.core.config import settings
+    from app.services.rag_service import REFUSAL, RagService
+
+    monkeypatch.setattr(settings, "hyde_enabled", True)
+    doc = Document(
+        page_content="ctx", metadata={"file_path": "a.md", "namespace": "wiki"}
+    )
+    retriever = RecordingRetriever({"wiki": [doc]})
+    hyde = FakeHyde(passage="Sat builds Personal Copilot, a local RAG app.")
+    service = RagService(
+        retriever=retriever,
+        answerer=FakeAnswerer(["answer"]),
+        refusal=REFUSAL,
+        hyde=hyde,
+    )
+
+    await service.query("What does Sat build?", top_k=5)
+
+    assert hyde.calls == ["What does Sat build?"]
+    assert retriever.queries == ["Sat builds Personal Copilot, a local RAG app."]
+
+
+async def test_hyde_failure_falls_back_to_raw_question(monkeypatch) -> None:
+    """A HyDE generation error degrades to plain retrieval, never a 500."""
+    from app.core.config import settings
+    from app.services.rag_service import REFUSAL, RagService
+
+    monkeypatch.setattr(settings, "hyde_enabled", True)
+    doc = Document(
+        page_content="ctx", metadata={"file_path": "a.md", "namespace": "wiki"}
+    )
+    retriever = RecordingRetriever({"wiki": [doc]})
+    service = RagService(
+        retriever=retriever,
+        answerer=FakeAnswerer(["answer"]),
+        refusal=REFUSAL,
+        hyde=FakeHyde(passage=ConnectionError("ollama busy")),
+    )
+
+    await service.query("What does Sat build?", top_k=5)
+
+    assert retriever.queries == ["What does Sat build?"]
+
+
 async def test_rag_service_falls_back_to_raw_when_wiki_refuses() -> None:
     """The exact refusal sentence from wiki triggers raw fallback."""
     from app.services.rag_service import REFUSAL, RagService

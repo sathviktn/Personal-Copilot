@@ -154,3 +154,12 @@ async def init_db() -> None:
                 "DEFAULT ''"
             )
         )
+        # Phase 3 hybrid search: GIN index for the full-text leg. At
+        # personal-corpus scale a seq scan would also work, but the index
+        # keeps keyword queries flat as the corpus grows.
+        await conn.execute(
+            text(
+                "CREATE INDEX IF NOT EXISTS ix_chunks_content_fts "
+                "ON chunks USING gin(to_tsvector('english', content))"
+            )
+        )
