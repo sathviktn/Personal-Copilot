@@ -1,115 +1,158 @@
-# Personal Copilot
+<div align="center">
 
-A local-first, Jarvis-style AI assistant that knows everything about *your* documents and answers questions grounded strictly in them. No hallucinations. No data leaves your machine.
+# 🧠 Personal Copilot
 
-![Status](https://img.shields.io/badge/phase%202-core-blue)
-![License](https://img.shields.io/badge/license-MIT-blue)
+**A local-first, Jarvis-style AI assistant that answers questions grounded strictly in *your* documents.**
+
+No hallucinations. No cloud. No data leaves your machine.
+
+![Status](https://img.shields.io/badge/version-0.2.0-blue)
+![Phase](https://img.shields.io/badge/phase-2%20consolidate%20%26%20complete-brightgreen)
 [![Backend CI](https://github.com/sathviktn/personal-copilot/actions/workflows/ci-backend.yml/badge.svg)](https://github.com/sathviktn/personal-copilot/actions/workflows/ci-backend.yml)
 [![Frontend CI](https://github.com/sathviktn/personal-copilot/actions/workflows/ci-frontend.yml/badge.svg)](https://github.com/sathviktn/personal-copilot/actions/workflows/ci-frontend.yml)
+![Python](https://img.shields.io/badge/python-3.11-3776AB?logo=python&logoColor=white)
+![React](https://img.shields.io/badge/react-19-61DAFB?logo=react&logoColor=black)
+![License](https://img.shields.io/badge/license-MIT-blue)
 
-## Non-Technical Summary
+[What it does](#-what-it-does) · [How it works](#-how-it-works) · [Architecture](#-architecture) · [Quick start](#-quick-start) · [Configuration](#%EF%B8%8F-configuration) · [Roadmap](#%EF%B8%8F-roadmap) · [Research](#-research--citations)
 
-Personal Copilot is a private AI assistant for your own files. You point it at a folder of notes, PDFs, and work documents, then ask questions in a chat interface. Instead of guessing from the internet or from generic model memory, it searches your documents, answers from the matching passages, and shows which files it used.
+</div>
 
-The important part: it runs locally. Your documents stay on your machine, the database is local, and the AI models run through Ollama. Phase 2 adds an auto-start local folder watcher and an LLM Wiki layer: the assistant can pre-synthesise indexed notes into structured wiki pages, query those first, and fall back to raw document RAG when the wiki does not contain the answer.
+---
 
-## What it does
+## 💡 What it does
 
-- Point it at a folder of Markdown notes and PDFs
-- Ask questions in a chat UI
-- Get answers grounded only in your content, with file-level citations
-- If the answer isn't in your documents, it says so — it will not guess
+Point Personal Copilot at a folder of Markdown notes and PDFs, then ask questions in a chat UI:
 
-Everything runs locally on a single machine. The vector store, embeddings, and LLM are all on-device.
+- **Grounded answers only** — every answer comes from *your* documents, with file-level citations under each reply.
+- **Honest refusals** — if the answer isn't in your documents, it says exactly that: *"I don't have that information in your documents."* It will not guess.
+- **100% local** — embeddings, vector search, and the LLM all run on-device through [Ollama](https://ollama.com). The database is local Postgres. Nothing is sent to any cloud API.
+- **Answers "big picture" questions too** — an LLM-compiled wiki layer pre-synthesizes your notes into cross-linked pages, so corpus-level questions ("what are the main themes across my notes?") work, not just needle-in-haystack lookups.
+- **Stays current automatically** — a folder watcher re-indexes changed files and schedules a debounced wiki rebuild after edits settle.
+- **Chats persist** — conversations are stored in Postgres and survive a page refresh.
 
-## Technical Overview
+## 🔍 How it works
 
-The app implements a complete local RAG + wiki pipeline:
+Two knowledge layers over one vector store, queried wiki-first with raw fallback:
 
-```text
-Markdown/PDF files
-  -> LocalFolderConnector
-  -> LangChain document loaders
-  -> RecursiveCharacterTextSplitter
-  -> nomic-embed-text embeddings via Ollama
-  -> PostgreSQL + pgvector
-  -> raw namespace in PostgreSQL + pgvector
-  -> optional LLM Wiki compile into wiki namespace
-  -> wiki-first FastAPI retrieval endpoint
-  -> qwen3:14b grounded answer via Ollama
-  -> React chat UI with citations
+1. **RAG layer (always on):** documents are chunked (400 chars, 50 overlap), embedded with `nomic-embed-text` (768-dim), and stored in PostgreSQL + pgvector. Questions are embedded the same way and matched by cosine similarity.
+2. **LLM Wiki layer:** the local LLM reads your raw chunks and *compiles* structured Markdown wiki pages (one per source, plus an index) — the [Karpathy "LLM wiki" idea](docs/adr/adr-006-wiki-layer.md), independently validated by the RAPTOR and GraphRAG papers (see [Research](#-research--citations)). Wiki pages live in the same table under a separate `namespace`.
+
+At query time the assistant searches the wiki namespace first; if the wiki is empty or refuses, it falls back to raw chunks. The grounding rule is enforced twice — in the system prompt *and* in code (empty retrieval short-circuits straight to the refusal sentence).
+
+## 🏗 Architecture
+
+One deliberately small **modular monolith** — FastAPI + Postgres/pgvector + Ollama + React. No microservices, no queues, no Kubernetes ([ADR-007](docs/adr/adr-007-descoping.md) explains why that's the right call at solo, single-user scale).
+
+```mermaid
+flowchart LR
+    subgraph Sources
+        W[📁 workspace/<br/>.md + .pdf]
+        U[🌐 Browser folder upload]
+        G[☁️ Google Drive<br/><i>experimental, off by default</i>]
+    end
+
+    subgraph Backend[FastAPI monolith]
+        C[Connectors] --> CH[Chunker<br/>400 chars / 50 overlap]
+        CH --> E[nomic-embed-text<br/>via Ollama]
+        WC[🪄 Wiki Compiler<br/>debounced auto-compile]
+        R[Retrieval<br/>cosine top-k] --> RS[RagService<br/>wiki-first → raw fallback]
+        RS --> LLM[qwen3:14b<br/>via Ollama<br/>strict grounding prompt]
+        FW[👁 Folder watcher<br/>mtime polling] -.re-ingest.-> C
+        FW -.schedule.-> WC
+    end
+
+    subgraph Storage[PostgreSQL 16]
+        PV[(chunks table<br/>pgvector 768-dim<br/>namespace: raw / wiki)]
+        CV[(conversations +<br/>messages)]
+    end
+
+    W & U & G --> C
+    E --> PV
+    PV --> WC --> PV
+    PV --> R
+    LLM --> API[/query + citations/]
+    API --> UI[⚛️ React chat UI]
+    UI <--> CV
 ```
 
-The backend is intentionally small: a single FastAPI app, one connector abstraction, one local-folder connector, ingestion/retrieval/wiki services, and typed Pydantic request/response schemas. The frontend is a Vite/React TypeScript app with a chat surface, source cards, health polling, ingest progress, wiki compile controls, and watcher controls.
+### Query flow
 
-The grounding rule is enforced in code and prompt: if retrieved context is empty or does not contain the answer, the assistant must return `I don't have that information in your documents.`
+```mermaid
+sequenceDiagram
+    participant User
+    participant API as FastAPI /query
+    participant RAG as RagService
+    participant PG as pgvector
+    participant LLM as Ollama (qwen3:14b)
 
-## Current Scope
+    User->>API: question
+    API->>RAG: query(question, mode)
+    RAG->>PG: search namespace="wiki"
+    alt wiki has relevant context
+        RAG->>LLM: grounded prompt + wiki chunks
+        LLM-->>RAG: answer (or refusal)
+    end
+    opt wiki empty or refused
+        RAG->>PG: search namespace="raw"
+        RAG->>LLM: grounded prompt + raw chunks
+        LLM-->>RAG: answer (or refusal)
+    end
+    RAG-->>API: answer + cited sources
+    API-->>User: answer + file-level citations
+```
 
-Included:
-- Local Markdown and PDF ingestion
-- Browser folder upload for local ingestion
-- Google Drive folder ingestion (experimental — real OAuth + readonly connector, but disabled by default via `GOOGLE_DRIVE_ENABLED=false` until you supply your own OAuth app credentials)
-- Chunk metadata: file path, page number, chunk index, source type, timestamp
-- Local embeddings and local LLM calls through Ollama
-- pgvector similarity search
-- FastAPI `/health`, `/ingest`, `/ingest/status`, `/wiki/compile`, `/wiki/status`, `/watcher/start`, `/watcher/stop`, `/watcher/status`, and `/query`
-- Google Drive OAuth/token/status endpoints plus Drive-backed ingest
-- React chat UI with citation cards and ingest progress
-- Sidebar controls for manual wiki compile override, watcher state, and Google Drive actions
-- Pytest coverage for parser, chunking, metadata, embeddings, retrieval, and API behavior
-- GitHub Actions for backend and frontend checks
+### Design principles
 
-Deferred:
-- Auth, multi-user mode, hosted demo
-
-Deliberately descoped (see [ADR-007](docs/adr/adr-007-descoping.md)):
-- Terraform IaC, Qdrant/BGE-M3 migration, cloud TTS voice. Kubernetes is no longer a project phase; at most it may appear later as a small optional portfolio demo.
-
-## Tech Stack
-
-| Layer | Technology |
+| Principle | What it means here |
 |---|---|
-| Backend | Python 3.11, FastAPI (async), SQLAlchemy 2.0 + asyncpg |
-| Orchestration | LangChain v0.3 (loaders + LLM clients only — see [ADR-003](docs/adr/adr-003-langchain-scoped.md)) |
-| Embeddings | `nomic-embed-text` (768-dim) via local Ollama |
-| LLM | `qwen3:14b` via local Ollama |
-| Vector store | PostgreSQL 16 + pgvector |
-| Frontend | React 19, TypeScript, Vite, Tailwind v4 |
-| Infra | Docker Compose (ARM64-aware; Ollama on the host) |
-| CI/CD | GitHub Actions |
-| Tests | pytest (216 backend tests), ruff, mypy, Vitest, ESLint, TypeScript build |
+| 🔒 **Privacy-first, local-first** | Documents, embeddings, search, generation, and even LLM-judged evaluation all run on-device |
+| 🧱 **One database for everything** | pgvector rows carry typed metadata columns (no opaque JSON blobs); conversations live beside them ([ADR-001](docs/adr/adr-001-pgvector.md)) |
+| 🚫 **Grounding over fluency** | The refusal contract is a feature, tested explicitly (the literature calls this *negative rejection*) |
+| ✂️ **Deliberately descoped** | 6 phases collapsed to 3; Terraform/Qdrant/cloud-TTS cut on purpose ([ADR-007](docs/adr/adr-007-descoping.md)) |
+| 🧪 **TDD throughout** | 220+ backend tests + frontend Vitest suites, written red-first; plus a golden-set RAG eval (`pytest -m eval`) |
 
-See [docs/architecture.md](docs/architecture.md) and the [ADRs](docs/adr/) for the why behind each choice.
+## 🧰 Tech stack
 
-## Quick Start
+| Layer | Technology | Why |
+|---|---|---|
+| Backend | Python 3.11 · FastAPI (async) · SQLAlchemy 2 + asyncpg | Async-native, typed, auto-OpenAPI |
+| Orchestration | LangChain v0.3 — *loaders + splitter + LLM clients only* | Retrieval SQL is hand-written to keep typed columns ([ADR-003](docs/adr/adr-003-langchain-scoped.md)) |
+| Embeddings | `nomic-embed-text` (768-dim) via local Ollama | Free, private, strong MTEB quality ([ADR-004](docs/adr/adr-004-ollama-local.md)) |
+| LLM | `qwen3:14b` via local Ollama | Best local instruction-following on a 24 GB Apple Silicon machine |
+| Vector store | PostgreSQL 16 + pgvector | One DB for vectors, metadata, and conversations ([ADR-001](docs/adr/adr-001-pgvector.md)) |
+| Frontend | React 19 · TypeScript · Vite · Tailwind v4 | Thin shell + feature hooks; no god-components |
+| Packaging | `uv` (Python) · npm (frontend) | Fast, lockfile-reproducible |
+| Infra | Docker Compose (ARM64-aware, Ollama on host) | Single-command startup |
+| CI/CD | GitHub Actions | ruff + mypy + pytest (real pgvector service) / ESLint + tsc + Vitest + build |
+| Evaluation | pytest + DeepEval golden set, judged by the **local** model | Refusal-contract + faithfulness scoring, zero cloud calls |
 
-Start Ollama on the host first so Apple Silicon can use the local MLX-optimised runtime:
+## 🚀 Quick start
+
+**Prerequisites:** Docker, and [Ollama](https://ollama.com) running on the host (Apple Silicon uses the native MLX runtime that way):
 
 ```bash
 ollama serve
-# (first run only)
+# first run only
 ollama pull nomic-embed-text
 ollama pull qwen3:14b
 ```
 
-Then start the app:
+**Start everything:**
 
 ```bash
 docker compose -f infra/docker/docker-compose.yml up --build
 ```
 
-Open the frontend at `http://localhost:5175`. The backend runs at `http://localhost:8000`.
+Open **http://localhost:5175** (backend: `http://localhost:8000`). Then:
 
-Then in the UI:
-1. The health dot top-right of the sidebar should be green (Ollama ✓ DB ✓).
-2. Drop notes / PDFs into `./workspace/` (gitignored).
-3. In **Ingest folder**, enter the absolute path to that folder and click **Ingest**.
-4. Local-folder ingests auto-start the watcher and schedule wiki refreshes after changes settle. The watcher only monitors external document folders or this repo's gitignored `workspace/` folder, never the application source tree.
-5. Use **Compile wiki** to force an immediate rebuild, or **Start watcher** as a manual override for `DOCS_FOLDER`.
-6. Ask a question. Citations appear under each answer.
+1. Check the health dot in the sidebar is green (Ollama ✓ DB ✓).
+2. Drop notes/PDFs into `./workspace/` (gitignored — your data stays local).
+3. Use **Upload** to ingest the folder. Local ingests auto-start the watcher and schedule wiki refreshes after changes settle.
+4. Ask a question. Citations appear under each answer, and your chats persist across refreshes.
 
-### Local dev mode
+<details>
+<summary><b>Local dev mode (hot reload)</b></summary>
 
 ```bash
 make dev-postgres
@@ -119,13 +162,25 @@ cd backend && uv sync && uv run uvicorn app.main:app --reload
 cd frontend && npm install && npm run dev
 ```
 
-In local dev, Vite serves the UI on `http://localhost:5175` and proxies API
-requests to the backend on `http://localhost:8000`, so the browser only needs
-the frontend URL.
+Vite serves the UI on `http://localhost:5175` and proxies API requests to the backend, so the browser only needs the frontend URL.
 
-## Environment Variables
+```bash
+# tests (DB/Ollama-gated tests auto-skip when those aren't running)
+cd backend && uv run pytest tests/ -v
+cd frontend && npx vitest run
 
-Copy `.env.example` to `.env` at the repo root. The backend reads from both `./.env` and `./backend/.env`.
+# golden-set RAG evaluation (slow; needs Ollama + Postgres)
+cd backend && uv run pytest -m eval -v
+
+# lint / typecheck
+cd backend && uv run ruff check . && uv run mypy app
+cd frontend && npm run lint && npm run typecheck
+```
+</details>
+
+## ⚙️ Configuration
+
+Copy `.env.example` to `.env` at the repo root — it is the canonical reference for every knob. The backend reads both `./.env` and `./backend/.env`. Highlights:
 
 | Variable | Default | Notes |
 |---|---|---|
@@ -133,71 +188,73 @@ Copy `.env.example` to `.env` at the repo root. The backend reads from both `./.
 | `OLLAMA_BASE_URL` | `http://localhost:11434` | Where Ollama serves |
 | `EMBEDDING_MODEL` | `nomic-embed-text` | 768-dim; must match across ingest + query |
 | `LLM_MODEL` | `qwen3:14b` | Any local Ollama model with strong instruction-following |
-| `CHUNK_SIZE` | `400` | **Characters** per chunk (`RecursiveCharacterTextSplitter` with the default `len` measure) |
-| `CHUNK_OVERLAP` | `50` | Characters of overlap between adjacent chunks |
-| `DOCS_FOLDER` | `./workspace` | Convenience default for the ingest panel |
-| `VITE_API_URL` | empty in local dev | Optional frontend API base override; Vite proxies to `http://localhost:8000` by default |
-| `VITE_DEFAULT_FOLDER` | `/absolute/path/to/workspace` | Optional ingest-panel prefill |
+| `CHUNK_SIZE` / `CHUNK_OVERLAP` | `400` / `50` | **Characters** (RecursiveCharacterTextSplitter, `len` measure) |
+| `RETRIEVAL_MIN_SCORE` | `0.5` | Cosine-similarity floor for retrieved chunks |
+| `DOCS_FOLDER` | `./workspace` | Ingest-panel default |
+| `GOOGLE_DRIVE_ENABLED` | `false` | Drive routes 404 until you supply your own OAuth app credentials |
 | `LOG_LEVEL` | `INFO` | |
 
-Keep `.env` private. Personal documents belong in `workspace/`, which is gitignored.
+Keep `.env` private; personal documents belong in `workspace/`, which is gitignored.
 
-## Project Layout
+## 📁 Project layout
 
 ```
-backend/        FastAPI app + async SQLAlchemy + tests
-frontend/       React + Vite + Tailwind chat UI
-infra/docker/   docker-compose.yml (postgres, backend, frontend)
-docs/           architecture, api, ingestion-pipeline, ADRs
-workspace/      your notes (gitignored)
+backend/
+  app/
+    api/          one route module per feature (health, ingest, wiki, watcher,
+                  google_drive, query, conversations)
+    core/         config, async DB bootstrap, shared background-job primitives
+    services/     ingestion, retrieval, rag_service, wiki_compiler, watcher
+    connectors/   local folder + experimental Google Drive
+    models/       ORM (chunks, conversations) + Pydantic schemas
+  tests/          220+ tests incl. tests/eval/ golden set (pytest -m eval)
+frontend/
+  src/            thin App shell + hooks/ (useChat, useHealth, …) + components/
+infra/docker/     docker-compose.yml + ARM64 Dockerfiles
+docs/             architecture, api, ingestion-pipeline, wiki-compiler,
+                  connectors, development-guide, research.md, adr/ (001–007)
+workspace/        your notes — gitignored, never committed
 ```
 
-## API
+## 🗺️ Roadmap
 
-Core endpoints — see [docs/api.md](docs/api.md) for full request/response shapes.
+Deliberately collapsed from six phases to three after an architecture review ([ADR-007](docs/adr/adr-007-descoping.md)) — the project optimizes for iteration speed and retrieval quality, not infrastructure breadth.
 
-- `GET  /health` — liveness + Ollama + DB probe
-- `POST /ingest` — typed `{source: {type, ...}}` → background re-index
-- `POST /wiki/compile` — immediate wiki rebuild override
-- `GET  /wiki/status` — wiki compiler status
-- `POST /watcher/start` / `POST /watcher/stop` / `GET /watcher/status`
-- `POST /query`  — `{question, top_k}` → `{answer, sources[]}`
-
-## GitHub Actions
-
-CI runs backend lint/typecheck/tests and frontend lint/typecheck/build. The default backend workflow does **not** pull `qwen3:14b` in GitHub Actions; Ollama-dependent tests are written to skip when the local daemon is unavailable. Run the full end-to-end suite locally before a release by starting Ollama and Postgres first.
-
-## GitHub Pages
-
-Personal Copilot still depends on local FastAPI, Ollama, and Postgres, so GitHub Pages cannot host the working assistant itself. Use Pages only for static documentation or a portfolio shell; the actual app still runs locally with the quickstart above.
-
-## Phase Roadmap
-
-The roadmap was deliberately collapsed from six phases to three after an architecture review (see [ADR-007](docs/adr/adr-007-descoping.md)). The project optimizes for solo development, iteration speed, and retrieval quality — not infrastructure breadth.
-
-| Phase | What ships | Status |
+| Phase | Ships | Status |
 |---|---|---|
 | **1 — Foundation** | TDD ingestion + RAG + FastAPI + React + Docker Compose + CI | ✅ shipped |
-| **2 — Consolidate & Complete** | LLM Wiki layer, folder watcher with debounced wiki auto-compile, local upload + experimental Google Drive connector, conversation persistence, doc/code consolidation, lightweight golden-set evaluation | 🔨 current |
-| **3 — Retrieval Quality** | Hybrid search (Postgres full-text + pgvector merged with Reciprocal Rank Fusion), optional HyDE query expansion behind a config flag, golden set as a regression gate; cross-encoder reranking only if the golden set proves it's needed | ⏳ planned |
+| **2 — Consolidate & Complete** | LLM Wiki layer, watcher with debounced wiki auto-compile, browser upload + experimental Drive connector, conversation persistence, golden-set evaluation, doc/code consolidation | ✅ core shipped |
+| **3 — Retrieval Quality** | Hybrid search (Postgres full-text + pgvector merged with Reciprocal Rank Fusion), optional HyDE flag, eval-gated reranking | 🔨 in progress |
 
-Cut from the old roadmap: Terraform, Qdrant/BGE-M3 swap, and ElevenLabs TTS (a cloud service that contradicted the local-first rule). If voice ever returns, it will be local-first only (e.g. local Whisper + local TTS). Kubernetes survives only as a possible future one-weekend portfolio demo, not a phase.
+Cut on purpose: Terraform, Qdrant/BGE-M3 migration, ElevenLabs TTS (cloud TTS contradicts local-first; any future voice will be local-only). Kubernetes survives only as a possible one-weekend portfolio demo, never a phase.
 
-### Ingestion paths note
+## 📚 Research & citations
 
-Two ingestion paths are supported: browser-uploaded local folders and (when explicitly enabled) token-backed Google Drive folders. Everything remains local-first after the initial Google OAuth handshake: tokens stay on disk, chunking stays in-process, and retrieval still runs only against the local pgvector store.
+The architecture is grounded in the RAG literature — full annotated bibliography with each paper's limitations and how they shaped this roadmap in **[docs/research.md](docs/research.md)**. Cornerstones:
 
-## Docs
+| Paper | What it contributes here |
+|---|---|
+| Lewis et al., *Retrieval-Augmented Generation* (NeurIPS 2020) — [arXiv:2005.11401](https://arxiv.org/abs/2005.11401) | The foundational retrieve-then-generate pattern; its index-freshness framing motivates the watcher |
+| Gao et al., *RAG for LLMs: A Survey* (2024) — [arXiv:2312.10997](https://arxiv.org/abs/2312.10997) | The Naive→Advanced→Modular taxonomy this project's phases map onto; names *negative rejection*, which the refusal contract implements |
+| Sarthi et al., *RAPTOR* (ICLR 2024) — [arXiv:2401.18059](https://arxiv.org/abs/2401.18059) | Peer-reviewed validation of storing LLM-written abstractions beside raw chunks — the wiki layer's design |
+| Edge et al., *GraphRAG* (Microsoft, 2024) — [arXiv:2404.16130](https://arxiv.org/abs/2404.16130) | Pre-synthesized summaries answering corpus-level questions raw RAG can't |
+| Cormack et al., *Reciprocal Rank Fusion* (SIGIR 2009) — [DOI:10.1145/1571941.1572114](https://dl.acm.org/doi/10.1145/1571941.1572114) | The Phase 3 fusion algorithm for hybrid keyword + vector search |
+| Es et al., *RAGAS* (EACL 2024) — [arXiv:2309.15217](https://arxiv.org/abs/2309.15217) | Reference-free faithfulness metrics behind the golden-set eval |
+| Packer et al., *MemGPT* (2023) — [arXiv:2310.08560](https://arxiv.org/abs/2310.08560) | A deliberate *anti*-influence: why conversation memory here is plain CRUD, not LLM-managed |
 
-- [Architecture](docs/architecture.md) — overall system layout
-- [API reference](docs/api.md) — endpoint shapes and curl examples
-- [Ingestion pipeline](docs/ingestion-pipeline.md) — chunker, embedder, transactional re-ingest
-- [Wiki compiler](docs/wiki-compiler.md) — LLM Wiki generation and query fallback
-- [Connectors](docs/connectors.md) — current and planned source connectors
-- [Development guide](docs/development-guide.md) — env vars, `uv` workflow, `make` targets
-- [Research & citations](docs/research.md) — the papers behind the RAG + wiki design
-- [ADRs](docs/adr/) — the design decisions behind the current stack
+## 📖 Docs
 
-## License
+| Doc | Contents |
+|---|---|
+| [Architecture](docs/architecture.md) | System layout, module map, ADR summary table |
+| [API reference](docs/api.md) | Every endpoint with request/response shapes and curl examples |
+| [Ingestion pipeline](docs/ingestion-pipeline.md) | Chunker, embedder, transactional re-ingest |
+| [Wiki compiler](docs/wiki-compiler.md) | LLM Wiki generation, auto-compile triggering, query fallback |
+| [Connectors](docs/connectors.md) | Local folder + experimental Google Drive |
+| [Development guide](docs/development-guide.md) | Env vars, `uv` workflow, `make` targets |
+| [Research & citations](docs/research.md) | Annotated bibliography behind the design |
+| [ADRs](docs/adr/) | The seven decision records behind the current stack |
+
+## 📄 License
 
 MIT
