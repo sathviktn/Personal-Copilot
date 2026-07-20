@@ -35,7 +35,11 @@ cd backend && uv run pytest tests/ -v
 
 # Golden-set RAG evaluation (slow; needs Ollama + Postgres running)
 # Scores the refusal contract deterministically and grounded-answer
-# faithfulness with a local Ollama judge via DeepEval.
+# faithfulness with a local Ollama judge via DeepEval. Each grounded
+# case makes 3 qwen3:14b calls (answer + 2 judge extractions), so the
+# full 9-case suite typically takes 20-45+ minutes on a MacBook — the
+# per-attempt timeout is generously set to 600s for this reason; this
+# is a real hardware-speed cost of local-only judging, not a bug.
 cd backend && uv run pytest -m eval -v
 
 # Single file

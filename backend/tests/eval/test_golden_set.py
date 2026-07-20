@@ -19,11 +19,25 @@ them. Run locally:
     uv run pytest -m eval -v
 """
 
+import os
+
 import pytest
 import pytest_asyncio
 from fastapi.testclient import TestClient
 
 from tests.eval.golden_set import GOLDEN_CASES
+
+# DeepEval's default per-attempt LLM-call timeout (88.5s) is tuned for
+# cloud-API judges. The faithfulness metric's structured-output extraction
+# calls (truths + claims) routinely take longer than that on a local 14B
+# model running on consumer hardware — not a faithfulness problem, just an
+# impatient default. Verified against a live qwen3:14b on 2026-07-20:
+# 300s was enough for 4 of 5 grounded cases but one still timed out twice
+# in a row; 600s passed it on the first attempt. `get_settings()`
+# re-fingerprints `os.environ` on every call, so setting this here (module
+# load, well before any test body's deferred `import deepeval` runs) takes
+# effect regardless of import order. `setdefault` lets a caller override it.
+os.environ.setdefault("DEEPEVAL_PER_ATTEMPT_TIMEOUT_SECONDS_OVERRIDE", "600")
 
 REFUSAL = "I don't have that information in your documents."
 FAITHFULNESS_THRESHOLD = 0.7
