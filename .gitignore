@@ -245,3 +245,4 @@ infra/terraform/.terraform/
 infra/terraform/*.tfstate
 infra/terraform/*.tfstate.backup
 .DS_Store
+.deepeval/

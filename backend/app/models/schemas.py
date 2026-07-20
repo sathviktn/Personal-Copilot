@@ -126,6 +126,35 @@ class HealthResponse(BaseModel):
     db: bool
 
 
+class SourceCreateRequest(BaseModel):
+    """Body of ``POST /sources``: a durable, named connection to add."""
+
+    label: str = Field(min_length=1, max_length=255)
+    source: SourceConfig
+
+
+class SourceSummary(BaseModel):
+    """One row in the Sources dashboard."""
+
+    id: str
+    type: str
+    label: str
+    detail: str
+    status: str
+    progress: int = 0
+    documents: int = 0
+    chunks: int = 0
+    error: str | None = None
+    last_synced_at: str | None = None
+    created_at: str
+
+
+class SourceListResponse(BaseModel):
+    """Body of ``GET /sources``."""
+
+    sources: list[SourceSummary]
+
+
 class ConversationCreateRequest(BaseModel):
     """Body of ``POST /conversations``."""
 

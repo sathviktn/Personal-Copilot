@@ -234,6 +234,7 @@ async def test_ingest_folder_orchestrates_files_and_progress(
         namespace="raw",
         chunk_size=None,
         chunk_overlap=None,
+        source_id=None,
     ):
         return {
             "file_path": file_path.name,
@@ -283,6 +284,7 @@ async def test_ingest_source_uses_async_google_drive_connector(
         chunks,
         namespace="raw",
         progress=None,
+        source_id=None,
     ):
         captured["chunks"] = chunks
         captured["namespace"] = namespace
@@ -409,6 +411,7 @@ async def test_ingest_folder_processes_files_with_bounded_concurrency(
         namespace="raw",
         chunk_size=None,
         chunk_overlap=None,
+        source_id=None,
     ):
         nonlocal active, max_active
         active += 1

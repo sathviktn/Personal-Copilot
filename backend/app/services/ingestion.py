@@ -19,6 +19,7 @@ import logging
 from collections.abc import Callable, Iterable
 from datetime import datetime, timezone
 from pathlib import Path
+from uuid import UUID
 
 from langchain_core.documents import Document
 from langchain_ollama import OllamaEmbeddings
@@ -155,6 +156,7 @@ class IngestService:
         namespace: str = "raw",
         chunk_size: int | None = None,
         chunk_overlap: int | None = None,
+        source_id: UUID | None = None,
     ) -> dict:
         """Load, chunk, embed, and store one local file."""
         relative_path = self._relative_path(connector.root_path, file_path)
@@ -176,6 +178,7 @@ class IngestService:
                 source_type=source_type,
                 chunks=chunks,
                 vectors=vectors,
+                source_id=source_id,
             )
             logger.info("ingested file %s with %s chunks", relative_path, len(chunks))
             return {
@@ -200,6 +203,7 @@ class IngestService:
         source_type: str,
         chunks: list[Document],
         vectors: list[list[float]],
+        source_id: UUID | None = None,
     ) -> None:
         """Atomically replace one file's rows in one namespace."""
         async with AsyncSessionLocal() as session:
@@ -222,6 +226,7 @@ class IngestService:
                         indexed_at=chunk.metadata["indexed_at"],
                         content=chunk.page_content,
                         embedding=vector,
+                        source_id=source_id,
                     )
                     for chunk, vector in zip(chunks, vectors, strict=True)
                 )
@@ -286,6 +291,7 @@ class IngestService:
         chunk_size: int | None = None,
         chunk_overlap: int | None = None,
         namespace: str = "raw",
+        source_id: UUID | None = None,
     ) -> dict:
         """Re-ingest every supported local file under ``folder_path``."""
         connector = LocalFolderConnector(root_path=Path(folder_path))
@@ -318,6 +324,7 @@ class IngestService:
                     namespace=namespace,
                     chunk_size=chunk_size,
                     chunk_overlap=chunk_overlap,
+                    source_id=source_id,
                 )
             async with counter_lock:
                 completed_count += 1
@@ -344,6 +351,7 @@ class IngestService:
         source_type: str | None = None,
         namespace: str = "raw",
         progress: ProgressCallback | None = None,
+        source_id: UUID | None = None,
     ) -> dict:
         """Re-ingest every supported document from a typed source config."""
         effective_source_type = source_type or source.type
@@ -353,6 +361,7 @@ class IngestService:
                 source_type=effective_source_type,
                 namespace=namespace,
                 progress=progress,
+                source_id=source_id,
             )
 
         connector = connector_from_source(source)
@@ -369,6 +378,7 @@ class IngestService:
             chunks,
             namespace=namespace,
             progress=progress,
+            source_id=source_id,
         )
 
     async def ingest_documents(
@@ -376,6 +386,7 @@ class IngestService:
         chunks: list[Document],
         namespace: str = "raw",
         progress: ProgressCallback | None = None,
+        source_id: UUID | None = None,
     ) -> dict:
         """Embed and persist already-chunked documents in one namespace."""
         by_file: dict[str, list[Document]] = {}
@@ -411,6 +422,7 @@ class IngestService:
                         source_type=file_chunks[0].metadata["source_type"],
                         chunks=file_chunks,
                         vectors=vectors,
+                        source_id=source_id,
                     )
                 result = {
                     "file_path": file_path,

@@ -163,3 +163,14 @@ async def init_db() -> None:
                 "ON chunks USING gin(to_tsvector('english', content))"
             )
         )
+        # Multi-source dashboard: which SourceRecord produced this chunk.
+        # No FK constraint (see ChunkRecord.source_id docstring).
+        await conn.execute(
+            text("ALTER TABLE chunks ADD COLUMN IF NOT EXISTS source_id UUID")
+        )
+        await conn.execute(
+            text(
+                "CREATE INDEX IF NOT EXISTS ix_chunks_source_id "
+                "ON chunks (source_id)"
+            )
+        )

@@ -21,6 +21,7 @@ from app.api import (
     health,
     ingest,
     query,
+    sources,
     watcher,
     wiki,
 )
@@ -71,3 +72,4 @@ app.include_router(watcher.router)
 app.include_router(google_drive.router)
 app.include_router(query.router)
 app.include_router(conversations.router)
+app.include_router(sources.router)

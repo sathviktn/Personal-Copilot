@@ -78,6 +78,16 @@ class ChunkRecord(Base):
     # wiki page content.
     file_hash: Mapped[str] = mapped_column(String(64), nullable=False, default="")
 
+    # Which SourceRecord produced this chunk, if ingested through the
+    # multi-source dashboard. Nullable: rows from the older single-shot
+    # `/ingest` endpoint and wiki-namespace rows (synthesized from ALL raw
+    # chunks, not owned by one source) have no single source. No DB-level
+    # FK constraint — see core/database.py's idempotent-ALTER philosophy;
+    # deletion is an explicit application-level statement instead.
+    source_id: Mapped[UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), nullable=True, index=True
+    )
+
     # When this row was last (re-)written. Timezone-aware so watcher
     # code can compare against ``os.stat().st_mtime`` deterministically.
     indexed_at: Mapped[datetime] = mapped_column(
