@@ -113,6 +113,85 @@ async def test_wiki_compiler_preserves_curly_braces_in_document_content() -> Non
     assert '{"feature": {"enabled": true}}' in fake_llm.prompts[0]
 
 
+async def test_wiki_pages_start_with_okf_frontmatter() -> None:
+    """Every generated page opens with an OKF YAML frontmatter block.
+
+    Deterministic fields (id, category, updated, source) are stamped by
+    code — never trusted to the LLM.
+    """
+    from app.services.wiki_compiler import WikiCompiler
+
+    pages = await WikiCompiler(llm=FakeWikiLLM()).generate_pages(
+        [
+            Document(
+                page_content="Sat builds Personal Copilot.",
+                metadata={"file_path": "about-me/bio.md"},
+            )
+        ]
+    )
+
+    page = pages[0]
+    body = page.page_content
+    assert body.startswith("---\n")
+    frontmatter = body.split("---", 2)[1]
+    assert "id: about-me-bio" in frontmatter
+    assert "category: about-me" in frontmatter
+    assert "updated: " in frontmatter
+    assert "confidence: medium" in frontmatter
+    assert "source: about-me/bio.md" in frontmatter
+    # The LLM's markdown body follows the frontmatter unchanged.
+    assert "## Summary" in body
+
+
+async def test_wiki_frontmatter_strips_llm_supplied_frontmatter() -> None:
+    """If the LLM emits its own frontmatter, ours replaces it (one block only)."""
+    from app.services.wiki_compiler import WikiCompiler
+
+    class FrontmatterHappyLLM:
+        async def ainvoke(self, prompt: str) -> str:
+            del prompt
+            return "---\nid: llm-made-this-up\n---\n# Page\n\nBody text."
+
+    pages = await WikiCompiler(llm=FrontmatterHappyLLM()).generate_pages(
+        [Document(page_content="text", metadata={"file_path": "work/notes.md"})]
+    )
+
+    body = pages[0].page_content
+    assert body.count("---\n") == 2  # exactly one frontmatter block
+    assert "llm-made-this-up" not in body
+    assert "id: work-notes" in body
+    assert "Body text." in body
+
+
+async def test_root_level_file_gets_general_category() -> None:
+    """Files with no folder land in the 'general' OKF category."""
+    from app.services.wiki_compiler import WikiCompiler
+
+    pages = await WikiCompiler(llm=FakeWikiLLM()).generate_pages(
+        [Document(page_content="text", metadata={"file_path": "todo.md"})]
+    )
+
+    assert "category: general" in pages[0].page_content
+
+
+async def test_index_page_has_okf_frontmatter_and_wiki_links() -> None:
+    """The index is OKF too, and links entries with [[id]] syntax."""
+    from app.services.wiki_compiler import WikiCompiler
+
+    pages = await WikiCompiler(llm=FakeWikiLLM()).generate_pages(
+        [
+            Document(page_content="a", metadata={"file_path": "about-me/bio.md"}),
+            Document(page_content="b", metadata={"file_path": "projects/copilot.md"}),
+        ]
+    )
+
+    index = pages[-1]
+    assert index.page_content.startswith("---\n")
+    assert "id: index" in index.page_content
+    assert "[[about-me-bio]]" in index.page_content
+    assert "[[projects-copilot]]" in index.page_content
+
+
 async def test_wiki_compiler_generates_pages_concurrently() -> None:
     """Independent file wiki prompts should start before earlier ones finish."""
     from app.services.wiki_compiler import WikiCompiler

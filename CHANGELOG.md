@@ -6,6 +6,15 @@ this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-07-20
+
+### Added
+- **OKF-conformant wiki pages** — the wiki compiler now emits Google's Open Knowledge Format (June 2026): YAML frontmatter (`id`, `category`, `updated`, `confidence`, `source`) stamped by code, LLM-supplied frontmatter stripped, `[[id]]` cross-links in the deterministic index page. See ADR-006's OKF section.
+- **More file formats** — `.txt`, `.docx` (paragraphs + table rows), and `.pptx` (one document per slide; slide numbers become citation page numbers) join `.md` and `.pdf`. One shared `SUPPORTED_SUFFIXES` set now gates the connector, the watcher, and the browser-upload endpoint.
+
+### Changed
+- `/health` version now reports `0.4.0`.
+
 ## [0.3.0] - 2026-07-20
 
 Phase 3 core (Retrieval Quality) plus the remaining v1 base-app polish.

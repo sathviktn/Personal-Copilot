@@ -24,7 +24,7 @@ Recursively walks `root_path`, loads supported file types, and yields documents.
 
 | Behaviour | Detail |
 |---|---|
-| Supported types | `.md` via `TextLoader` (UTF-8); `.pdf` via `PyPDFLoader` (one `Document` per page) |
+| Supported types | `.md`/`.txt` via `TextLoader` (UTF-8); `.pdf` via `PyPDFLoader` (one `Document` per page); `.docx` via `python-docx` (paragraphs + table rows); `.pptx` via `python-pptx` (one `Document` per slide, slide number = page for citations). The set lives once in `SUPPORTED_SUFFIXES` (`connectors/local_folder.py`) and is shared by the watcher and the upload endpoint |
 | Recursion | `Path.rglob("*")` over the vault root |
 | Hidden folders | Any directory whose name starts with `.` (e.g. `.obsidian`, `.trash`, `.git`) is skipped, along with all its descendants |
 | `metadata["source"]` | Path **relative to `root_path`**, overriding the absolute path that loaders set by default |

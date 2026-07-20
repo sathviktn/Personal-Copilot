@@ -6,7 +6,8 @@
 
 No hallucinations. No cloud. No data leaves your machine.
 
-![Status](https://img.shields.io/badge/version-0.3.0-blue)
+![Status](https://img.shields.io/badge/version-0.4.0-blue)
+![OKF](https://img.shields.io/badge/wiki%20format-OKF-orange)
 ![Phase](https://img.shields.io/badge/phase-3%20retrieval%20quality-brightgreen)
 [![Backend CI](https://github.com/sathviktn/personal-copilot/actions/workflows/ci-backend.yml/badge.svg)](https://github.com/sathviktn/personal-copilot/actions/workflows/ci-backend.yml)
 [![Frontend CI](https://github.com/sathviktn/personal-copilot/actions/workflows/ci-frontend.yml/badge.svg)](https://github.com/sathviktn/personal-copilot/actions/workflows/ci-frontend.yml)
@@ -22,7 +23,7 @@ No hallucinations. No cloud. No data leaves your machine.
 
 ## 💡 What it does
 
-Point Personal Copilot at a folder of Markdown notes and PDFs, then ask questions in a chat UI:
+Point Personal Copilot at a folder of documents — Markdown, plain text, PDFs, Word (`.docx`), PowerPoint (`.pptx`) — then ask questions in a chat UI:
 
 - **Grounded answers only** — every answer comes from *your* documents, with file-level citations under each reply.
 - **Honest refusals** — if the answer isn't in your documents, it says exactly that: *"I don't have that information in your documents."* It will not guess.
@@ -36,7 +37,7 @@ Point Personal Copilot at a folder of Markdown notes and PDFs, then ask question
 Two knowledge layers over one vector store, queried wiki-first with raw fallback:
 
 1. **RAG layer (always on):** documents are chunked (400 chars, 50 overlap), embedded with `nomic-embed-text` (768-dim), and stored in PostgreSQL + pgvector. Questions are embedded the same way and matched by cosine similarity.
-2. **LLM Wiki layer:** the local LLM reads your raw chunks and *compiles* structured Markdown wiki pages (one per source, plus an index) — the [Karpathy "LLM wiki" idea](docs/adr/adr-006-wiki-layer.md), independently validated by the RAPTOR and GraphRAG papers (see [Research](#-research--citations)). Wiki pages live in the same table under a separate `namespace`.
+2. **LLM Wiki layer:** the local LLM reads your raw chunks and *compiles* structured wiki pages (one per source, plus a cross-linked index) — the [Karpathy "LLM wiki" idea](docs/adr/adr-006-wiki-layer.md), independently validated by the RAPTOR and GraphRAG papers (see [Research](#-research--citations)) and since standardized by Google as the **[Open Knowledge Format](docs/adr/adr-006-wiki-layer.md)**. Pages are emitted OKF-conformant (YAML frontmatter with `id`/`category`/`updated`/`confidence`/`source`, `[[id]]` cross-links), so the compiled wiki is portable to any OKF-aware tool — including plain Obsidian. Wiki pages live in the same table under a separate `namespace`.
 
 At query time the assistant searches the wiki namespace first; if the wiki is empty or refuses, it falls back to raw chunks. The grounding rule is enforced twice — in the system prompt *and* in code (empty retrieval short-circuits straight to the refusal sentence).
 
@@ -147,7 +148,7 @@ docker compose -f infra/docker/docker-compose.yml up --build
 Open **http://localhost:5175** (backend: `http://localhost:8000`). Then:
 
 1. Check the health dot in the sidebar is green (Ollama ✓ DB ✓).
-2. Drop notes/PDFs into `./workspace/` (gitignored — your data stays local).
+2. Drop documents into `./workspace/` (gitignored — your data stays local). Supported today: `.md`, `.txt`, `.pdf`, `.docx`, `.pptx`.
 3. Use **Upload** to ingest the folder. Local ingests auto-start the watcher and schedule wiki refreshes after changes settle.
 4. Ask a question. Citations appear under each answer, and your chats persist across refreshes.
 

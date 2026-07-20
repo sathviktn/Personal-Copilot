@@ -32,6 +32,26 @@ curl -X POST http://localhost:8000/wiki/compile
 
 Use the manual endpoint (or the sidebar button) to force an immediate rebuild without waiting for the debounce.
 
+## Page format: Open Knowledge Format (OKF)
+
+Generated pages conform to Google's [Open Knowledge Format](adr/adr-006-wiki-layer.md) (June 2026): each opens with a YAML frontmatter block, and the index cross-links entries with `[[id]]` syntax.
+
+```markdown
+---
+id: about-me-bio
+category: about-me
+updated: 2026-07-20T11:30:00+00:00
+confidence: medium
+source: about-me/bio.md
+---
+
+# <LLM-written title>
+## Summary
+...
+```
+
+The deterministic fields (`id`, `category`, `updated`, `source`) are stamped by code after generation — never trusted to the LLM. `confidence` is `medium` for LLM-synthesized pages and `high` for the deterministic index. Any frontmatter the LLM emits on its own is stripped and replaced.
+
 ## Storage
 
 Wiki chunks use:

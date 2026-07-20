@@ -12,7 +12,9 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-SUPPORTED_SUFFIXES = {".md", ".pdf"}
+# Shared with the connector and the upload endpoint — one definition
+# of "ingestable file" across the whole app.
+from app.connectors.local_folder import SUPPORTED_SUFFIXES  # noqa: E402
 
 
 @dataclass

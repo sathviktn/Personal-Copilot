@@ -1193,8 +1193,8 @@ async def test_ingest_upload_initializes_status_before_background_task(
     resp = await ingest_api.ingest_upload(
         background,
         folder_label="picked-folder",
-        relative_paths=["skip.txt"],
-        files=[UploadFile(file=BytesIO(b"skip me"), filename="skip.txt")],
+        relative_paths=["skip.log"],
+        files=[UploadFile(file=BytesIO(b"skip me"), filename="skip.log")],
     )
 
     snapshot = ingest_api._ingest_status.snapshot()
@@ -1203,7 +1203,7 @@ async def test_ingest_upload_initializes_status_before_background_task(
     assert snapshot["folder_label"] == "picked-folder"
     assert snapshot["files"] == [
         {
-            "file_path": "skip.txt",
+            "file_path": "skip.log",
             "status": "failed",
             "chunks": 0,
             "error": "Unsupported file type",

@@ -1,13 +1,24 @@
-"""LLM Wiki compiler for Phase 2.
+"""LLM Wiki compiler.
 
 The compiler turns raw retrieved/source documents into structured
 Markdown wiki pages, then stores those pages as `namespace="wiki"`
 chunks. Generation is dependency-injected so tests use a fake LLM while
 the app uses local Ollama.
+
+Pages conform to Google's Open Knowledge Format (OKF, June 2026): each
+opens with a YAML frontmatter block (``id``, ``category``, ``updated``,
+``confidence``, ``source``) and cross-links related entries with
+``[[id]]`` syntax. The deterministic frontmatter fields are stamped by
+*code*, never trusted to the LLM — an LLM-invented ``id`` or ``source``
+would silently corrupt the knowledge graph. ``confidence`` is a constant
+``medium`` because pages are LLM-synthesized (RAPTOR measured ~4% minor
+hallucination in generated summaries; see ADR-006).
 """
 
 import asyncio
 import logging
+import re
+from datetime import datetime, timezone
 from typing import Protocol
 
 from langchain_core.documents import Document
@@ -28,10 +39,56 @@ Write Markdown with these sections:
 ## Key Facts
 ## Source References
 
+Do not write a YAML frontmatter block — it is added automatically.
+
 Document path: {file_path}
 Document text:
 {content}
 """
+
+# LLM-synthesized content is never "high" confidence — see module docstring.
+WIKI_PAGE_CONFIDENCE = "medium"
+
+
+def okf_id(raw_source: str) -> str:
+    """Derive a stable OKF entry id from a source path.
+
+    ``about-me/bio.md`` → ``about-me-bio``. The extension is dropped and
+    every non-alphanumeric run collapses to one hyphen, so ids are safe
+    inside ``[[...]]`` links and as filenames.
+    """
+    stem = raw_source.rsplit(".", 1)[0] if "." in raw_source else raw_source
+    slug = re.sub(r"[^A-Za-z0-9]+", "-", stem).strip("-").lower()
+    return slug or "entry"
+
+
+def _okf_category(raw_source: str) -> str:
+    """The top-level folder is the OKF category; root files are 'general'."""
+    normalized = raw_source.replace("\\", "/")
+    return normalized.split("/", 1)[0] if "/" in normalized else "general"
+
+
+def _strip_llm_frontmatter(markdown: str) -> str:
+    """Drop any frontmatter block the LLM emitted despite instructions."""
+    if markdown.startswith("---"):
+        parts = markdown.split("---", 2)
+        if len(parts) == 3:
+            return parts[2].lstrip("\n")
+    return markdown
+
+
+def _okf_page(raw_source: str, body: str, confidence: str) -> str:
+    """Prepend the code-stamped OKF frontmatter to a page body."""
+    frontmatter = (
+        "---\n"
+        f"id: {okf_id(raw_source)}\n"
+        f"category: {_okf_category(raw_source)}\n"
+        f"updated: {datetime.now(timezone.utc).isoformat()}\n"
+        f"confidence: {confidence}\n"
+        f"source: {raw_source}\n"
+        "---\n\n"
+    )
+    return frontmatter + _strip_llm_frontmatter(body)
 
 
 class WikiLLM(Protocol):
@@ -85,7 +142,9 @@ class WikiCompiler:
             async with semaphore:
                 markdown = await self.llm.ainvoke(prompt)
             return Document(
-                page_content=markdown,
+                page_content=_okf_page(
+                    file_path, markdown, WIKI_PAGE_CONFIDENCE
+                ),
                 metadata={
                     "source": f"wiki/{file_path}",
                     "file_path": f"wiki/{file_path}",
@@ -117,14 +176,24 @@ class WikiCompiler:
 
     @staticmethod
     def _index_page(pages: list[Document]) -> Document:
-        """Build a deterministic index page linking every generated page."""
+        """Build a deterministic OKF index page linking every entry.
+
+        Links use the OKF ``[[id]]`` syntax with the source path beside
+        each so both machines and humans can navigate. The index itself
+        is deterministic, hence ``confidence: high``.
+        """
         links = "\n".join(
-            f"- {page.metadata.get('raw_source', page.metadata['file_path'])}"
+            "- [[{id}]] — {source}".format(
+                id=okf_id(str(page.metadata.get("raw_source", ""))),
+                source=page.metadata.get(
+                    "raw_source", page.metadata["file_path"]
+                ),
+            )
             for page in pages
         )
         content = "# Corpus Index\n\n## Source Pages\n" + links
         return Document(
-            page_content=content,
+            page_content=_okf_page("index.md", content, confidence="high"),
             metadata={
                 "source": "wiki/index.md",
                 "file_path": "wiki/index.md",

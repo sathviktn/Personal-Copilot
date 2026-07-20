@@ -33,6 +33,22 @@ project's main differentiator over plain RAG), implemented as:
    never hide raw evidence, because the refusal sentence triggers
    fallback.
 
+## Industry validation: Open Knowledge Format (July 2026 update)
+
+In June 2026 Google published the **Open Knowledge Format (OKF)** — a
+vendor-neutral spec for exactly this pattern: LLM-maintained knowledge
+bases as folders of Markdown files with standardized YAML frontmatter
+(`id`, `category`, `updated`, `confidence`, `source`) and `[[id]]`
+cross-links, explicitly building on Karpathy's LLM-wiki concept. OKF is
+a *content format*, not a retrieval system — Google's own material is
+clear it complements RAG rather than replacing it.
+
+As of v0.4 the wiki compiler emits OKF-conformant pages. Deterministic
+frontmatter fields are stamped by code (never trusted to the LLM);
+`confidence` is a constant `medium` for synthesized pages, reflecting
+RAPTOR's ~4% summary-hallucination finding below, and `high` only for
+the deterministic index page.
+
 ## Academic grounding
 
 This design was arrived at independently but matches two published

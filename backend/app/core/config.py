@@ -28,7 +28,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Surfaced in ``/health`` so the frontend can warn when API and UI fall
 # out of sync after a deploy. Bump on every breaking schema change.
-APP_VERSION = "0.3.0"
+APP_VERSION = "0.4.0"
 
 
 class Settings(BaseSettings):

@@ -31,7 +31,7 @@ async def test_watcher_debounces_supported_file_changes(tmp_path: Path) -> None:
     note.write_text("# Note", encoding="utf-8")
 
     await service.handle_path_changed(note)
-    await service.handle_path_changed(tmp_path / "ignored.txt")
+    await service.handle_path_changed(tmp_path / "ignored.log")
 
     assert changed == [note]
     assert service.status().last_event_path == str(note)
@@ -50,7 +50,7 @@ async def test_watcher_poll_once_detects_changed_supported_files(
         debounce_seconds=0,
     )
     note = tmp_path / "notes.md"
-    ignored = tmp_path / "ignored.txt"
+    ignored = tmp_path / "ignored.log"
     note.write_text("# Before", encoding="utf-8")
     ignored.write_text("before", encoding="utf-8")
 

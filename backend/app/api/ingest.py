@@ -27,6 +27,7 @@ from fastapi import (
 
 from app.api import watcher, wiki
 from app.api.google_drive import _require_google_drive_enabled
+from app.connectors.local_folder import SUPPORTED_SUFFIXES as SUPPORTED_UPLOAD_SUFFIXES
 from app.core.config import settings
 from app.core.jobs import StatusStore
 from app.models.schemas import (
@@ -333,7 +334,6 @@ async def ingest_upload(
         )
     tmp_root = Path(tempfile.mkdtemp(prefix=UPLOAD_TEMP_PREFIX))
     initial_files: list[dict] = []
-    supported_suffixes = {".md", ".pdf"}
     max_upload_bytes = settings.max_upload_file_mb * 1024 * 1024
 
     try:
@@ -354,7 +354,7 @@ async def ingest_upload(
                     }
                 )
                 continue
-            if relative.suffix.lower() not in supported_suffixes:
+            if relative.suffix.lower() not in SUPPORTED_UPLOAD_SUFFIXES:
                 initial_files.append(
                     {
                         "file_path": str(relative),
