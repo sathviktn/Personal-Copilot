@@ -6,8 +6,8 @@
 
 No hallucinations. No cloud. No data leaves your machine.
 
-![Status](https://img.shields.io/badge/version-0.2.0-blue)
-![Phase](https://img.shields.io/badge/phase-2%20consolidate%20%26%20complete-brightgreen)
+![Status](https://img.shields.io/badge/version-0.3.0-blue)
+![Phase](https://img.shields.io/badge/phase-3%20retrieval%20quality-brightgreen)
 [![Backend CI](https://github.com/sathviktn/personal-copilot/actions/workflows/ci-backend.yml/badge.svg)](https://github.com/sathviktn/personal-copilot/actions/workflows/ci-backend.yml)
 [![Frontend CI](https://github.com/sathviktn/personal-copilot/actions/workflows/ci-frontend.yml/badge.svg)](https://github.com/sathviktn/personal-copilot/actions/workflows/ci-frontend.yml)
 ![Python](https://img.shields.io/badge/python-3.11-3776AB?logo=python&logoColor=white)
@@ -190,6 +190,8 @@ Copy `.env.example` to `.env` at the repo root — it is the canonical reference
 | `LLM_MODEL` | `qwen3:14b` | Any local Ollama model with strong instruction-following |
 | `CHUNK_SIZE` / `CHUNK_OVERLAP` | `400` / `50` | **Characters** (RecursiveCharacterTextSplitter, `len` measure) |
 | `RETRIEVAL_MIN_SCORE` | `0.5` | Cosine-similarity floor for retrieved chunks |
+| `HYBRID_SEARCH_ENABLED` | `true` | Fuse pgvector + Postgres full-text rankings with RRF (k = `RRF_K`, default 60) |
+| `HYDE_ENABLED` | `false` | Embed an LLM-generated hypothetical answer instead of the question (adds one local-LLM round-trip) |
 | `DOCS_FOLDER` | `./workspace` | Ingest-panel default |
 | `GOOGLE_DRIVE_ENABLED` | `false` | Drive routes 404 until you supply your own OAuth app credentials |
 | `LOG_LEVEL` | `INFO` | |
@@ -224,7 +226,7 @@ Deliberately collapsed from six phases to three after an architecture review ([A
 |---|---|---|
 | **1 — Foundation** | TDD ingestion + RAG + FastAPI + React + Docker Compose + CI | ✅ shipped |
 | **2 — Consolidate & Complete** | LLM Wiki layer, watcher with debounced wiki auto-compile, browser upload + experimental Drive connector, conversation persistence, golden-set evaluation, doc/code consolidation | ✅ core shipped |
-| **3 — Retrieval Quality** | Hybrid search (Postgres full-text + pgvector merged with Reciprocal Rank Fusion), optional HyDE flag, eval-gated reranking | 🔨 in progress |
+| **3 — Retrieval Quality** | Hybrid search (Postgres full-text + pgvector merged with Reciprocal Rank Fusion) ✔, optional HyDE flag ✔, eval-gated cross-encoder reranking (only if the golden set proves it's needed) | ✅ core shipped |
 
 Cut on purpose: Terraform, Qdrant/BGE-M3 migration, ElevenLabs TTS (cloud TTS contradicts local-first; any future voice will be local-only). Kubernetes survives only as a possible one-weekend portfolio demo, never a phase.
 

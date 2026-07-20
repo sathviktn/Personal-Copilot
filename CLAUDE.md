@@ -141,6 +141,9 @@ WIKI_COMPILE_CONCURRENCY=2
 
 # Retrieval
 RETRIEVAL_MIN_SCORE=0.5
+HYBRID_SEARCH_ENABLED=true   # pgvector + Postgres full-text, RRF-fused
+RRF_K=60
+HYDE_ENABLED=false           # hypothetical-answer embedding; costs one LLM call
 
 # Embeddings (Ollama local)
 EMBEDDING_MODEL=nomic-embed-text
@@ -259,7 +262,7 @@ development, iteration speed, and retrieval quality — not infrastructure bread
 |---|---|---|
 | 1 — Foundation | TDD ingestion + RAG + FastAPI + React + Docker Compose + CI | LangChain, pgvector, TDD, FastAPI, Docker |
 | 2 — Consolidate & Complete (current) | LLM Wiki layer + watcher with debounced wiki auto-compile + local upload + experimental Google Drive connector + conversation persistence (PostgreSQL) + doc/code consolidation + small DeepEval golden set | Karpathy Wiki pattern, pragmatic descoping, eval-driven development |
-| 3 — Retrieval Quality | Hybrid full-text + vector search with RRF; HyDE behind a flag; golden set as regression gate; reranking only if measured | Hybrid retrieval, evaluation, evidence-driven tuning |
+| 3 — Retrieval Quality (core shipped) | Hybrid full-text + vector search with RRF ✔; HyDE behind a flag ✔; golden set as regression gate; cross-encoder reranking only if the golden set proves it's needed | Hybrid retrieval, evaluation, evidence-driven tuning |
 
 Cut deliberately (ADR-007): Terraform, Qdrant/BGE-M3 swap, ElevenLabs TTS
 (cloud TTS contradicts local-first; any future voice must be local-only).
@@ -306,8 +309,14 @@ Shipped:
 - ADR-006 (wiki layer), ADR-007 (descoping), docs/research.md; empty `infra/k8s/`/`infra/terraform/` removed; AGENTS.md reduced to a pointer at this file
 - 220+ backend tests green (ruff + mypy clean)
 
-In progress (the rest of Phase 2):
-- Frontend consolidation (split `App.tsx` into feature hooks) and wiring the frontend to the new conversation-persistence endpoints
+Also shipped since:
+- Frontend consolidation (`App.tsx` 1,159 → ~155 lines; feature hooks under `src/hooks/`), frontend wiring for conversation persistence (load/hydrate/create-lazily/mirror turns), and a delete-conversation UI
+- **Phase 3 core**: hybrid retrieval (Postgres full-text + pgvector, RRF-fused, `HYBRID_SEARCH_ENABLED` default on, GIN index) and HyDE query expansion (`HYDE_ENABLED`, default off)
+- README rewritten as a visual GitHub landing page (mermaid diagrams, citations)
+
+Remaining (v1 polish, evidence-gated):
+- Grow the golden set and use it as a regression gate; add cross-encoder reranking only if the golden set shows relevant chunks landing below the top-5 cut
+- Manual end-to-end testing pass with Ollama running (including `pytest -m eval`)
 
 <details>
 <summary>Historical Phase 1 checklists (superseded — kept for reference)</summary>

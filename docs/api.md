@@ -12,7 +12,7 @@ Liveness + dependency probe. Always returns `200`; the body's bool fields say wh
 ```json
 {
   "status": "ok",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "ollama": true,
   "db": true
 }
@@ -156,7 +156,7 @@ DELETE /conversations/{id}                 -> 204 (messages cascade)
 
 ## `POST /query`
 
-Embeds the question, retrieves wiki chunks first, and asks the local LLM (`qwen3:14b`) to answer using only retrieved context. If the wiki layer is empty or refuses, the API falls back to raw chunks. If the answer still is not in context, it returns the exact refusal sentence.
+Embeds the question (or, with `HYDE_ENABLED=true`, an LLM-generated hypothetical answer passage), retrieves wiki chunks first, and asks the local LLM (`qwen3:14b`) to answer using only retrieved context. Retrieval is hybrid by default (`HYBRID_SEARCH_ENABLED=true`): the pgvector cosine ranking is fused with a Postgres full-text ranking via Reciprocal Rank Fusion, so exact identifiers match even when embedding similarity is weak. If the wiki layer is empty or refuses, the API falls back to raw chunks. If the answer still is not in context, it returns the exact refusal sentence.
 
 ```json
 {

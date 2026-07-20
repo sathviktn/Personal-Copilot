@@ -17,6 +17,9 @@ How to run the Personal Copilot test suite, lint checks, dev server, and Phase 2
 | `embed_model` | `nomic-embed-text` | Pulled via `ollama pull nomic-embed-text` (768-dim) |
 | `llm_model` | `qwen3:14b` | Pulled via `ollama pull qwen3:14b` — use `/no_think` for fast replies |
 | `postgres_dsn` | `postgresql://copilot:copilot@localhost:5432/copilot` | Docker-compose default |
+| `hybrid_search_enabled` | `true` | Fuse pgvector + Postgres full-text rankings with RRF |
+| `rrf_k` | `60` | RRF constant (Cormack et al., SIGIR 2009) |
+| `hyde_enabled` | `false` | Embed an LLM-written hypothetical answer instead of the question |
 
 Pydantic Settings is **case-insensitive** and uses `AliasChoices` for repo-friendly env names, so `EMBEDDING_MODEL`, `DATABASE_URL`, `CHUNK_SIZE`, and `CHUNK_OVERLAP` from `.env.example` bind to the internal field names.
 

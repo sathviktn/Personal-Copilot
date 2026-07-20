@@ -6,6 +6,19 @@ this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-07-20
+
+Phase 3 core (Retrieval Quality) plus the remaining v1 base-app polish.
+
+### Added
+- **Hybrid retrieval** (`HYBRID_SEARCH_ENABLED`, default on) — a Postgres full-text leg (OR-of-terms tsquery, `ts_rank` ordering, GIN index created idempotently) fused with the pgvector cosine leg via Reciprocal Rank Fusion (`RRF_K`, default 60). Exact identifiers now retrieve even when dense similarity is weak; the full-text leg degrades to vector-only on error.
+- **HyDE query expansion** (`HYDE_ENABLED`, default off) — embed an LLM-generated hypothetical answer passage instead of the raw question; generation failures fall back silently to the plain question.
+- **Delete-conversation UI** — hover trash button per sidebar row; deletes locally and (for persisted chats) on the backend, keeps a fresh placeholder when the last chat is deleted.
+- **README landing page** — badges, mermaid architecture + query-flow diagrams, tech/config tables, roadmap, citations.
+
+### Changed
+- `/health` version now reports `0.3.0`.
+
 ## [0.2.0] - 2026-07-17
 
 Consolidation release following a July 2026 architecture audit. No user-facing

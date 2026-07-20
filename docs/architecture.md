@@ -13,7 +13,8 @@ workspace/
   -> ChunkRecord(namespace="raw") rows in PostgreSQL + pgvector
   -> debounced WikiCompiler (auto after ingest/watcher changes, or manual override)
   -> ChunkRecord(namespace="wiki") rows in PostgreSQL + pgvector
-  -> RagService wiki-first/raw-fallback search
+  -> hybrid retrieval: pgvector cosine + Postgres full-text, RRF-fused
+  -> RagService wiki-first/raw-fallback routing (optional HyDE probe)
   -> ChatOllama(qwen3:14b) with strict grounding prompt
   -> FastAPI QueryResponse
   -> ConversationRecord/MessageRecord persisted in PostgreSQL
