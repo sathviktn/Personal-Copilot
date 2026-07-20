@@ -3,23 +3,26 @@
  *
  * Phase 1 now uses a three-pane assistant layout:
  *
- *   - Left rail (`Sidebar`): new chat button, conversation list, health.
- *   - Center (`ChatView` / `SettingsPage`): transcript + composer, or
- *     settings.
+ *   - Left rail (`Sidebar`): new chat button, conversation list, health,
+ *     and the Sources/Settings view switch.
+ *   - Center (`ChatView` / `SettingsPage` / `SourcesPanel`): transcript +
+ *     composer, settings, or the multi-source dashboard.
  *   - Right rail (`ArtifactPanel`): ingest control and artifacts from
  *     folders selected in the active conversation.
  *
  * The shell is deliberately thin: feature state lives in the hooks under
- * `src/hooks/` (`useChat`, `useHealth`, `useSettings`, `useGoogleDrive`) and
- * the panes are presentational components. App only owns cross-cutting UI
- * glue — the chat/settings view switch, the two upload-menu popovers (which
- * both the chat pane and the Drive flow need to close), and the shared
- * `IngestPanel` imperative handle.
+ * `src/hooks/` (`useChat`, `useHealth`, `useSettings`, `useGoogleDrive`,
+ * `useSources`, `useToasts`) and the panes are presentational components.
+ * App only owns cross-cutting UI glue — the view switch, the two
+ * upload-menu popovers (which both the chat pane and the Drive flow need
+ * to close), and the shared `IngestPanel` imperative handle.
  *
  * Retrieval still searches the shared local pgvector corpus by default,
  * so a new conversation can answer from files ingested in previous
  * conversations. The per-conversation artifact list is a UI memory of
- * what was ingested from that chat, not a hard retrieval boundary.
+ * what was ingested from that chat, not a hard retrieval boundary. The
+ * Sources dashboard is a separate, durable, global concept — connecting a
+ * folder there is independent of which chat (if any) is open.
  */
 import { useRef, useState } from "react";
 import type { IngestStatus } from "./api/client";
@@ -29,17 +32,21 @@ import { GoogleDriveModal } from "./components/GoogleDriveModal";
 import type { IngestPanelHandle } from "./components/IngestPanel";
 import { SettingsPage } from "./components/SettingsPage";
 import { Sidebar } from "./components/Sidebar";
+import { SourcesPanel } from "./components/SourcesPanel";
+import { ToastStack } from "./components/ToastStack";
 import { useChat } from "./hooks/useChat";
 import { GOOGLE_DRIVE_ENABLED, useGoogleDrive } from "./hooks/useGoogleDrive";
 import { useHealth } from "./hooks/useHealth";
 import { useSettings } from "./hooks/useSettings";
+import { useSources } from "./hooks/useSources";
+import { useToasts } from "./hooks/useToasts";
 
 /**
  * Root component. Composes the feature hooks and panes; owns only the
  * view switch, upload-menu popovers, and the shared IngestPanel handle.
  */
 function App() {
-  const [view, setView] = useState<"chat" | "settings">("chat");
+  const [view, setView] = useState<"chat" | "settings" | "sources">("chat");
   const [ingestMenuOpen, setIngestMenuOpen] = useState(false);
   const [emptyUploadMenuOpen, setEmptyUploadMenuOpen] = useState(false);
   const ingestPanelRef = useRef<IngestPanelHandle | null>(null);
@@ -47,6 +54,8 @@ function App() {
   const health = useHealth();
   const { settings, dark, saveSettings, toggleTheme } = useSettings();
   const chat = useChat();
+  const toasts = useToasts();
+  const sources = useSources(toasts.pushToast);
   const drive = useGoogleDrive(ingestPanelRef, () => {
     // A Drive upload starts from the modal; close any menus behind it.
     setIngestMenuOpen(false);
@@ -92,6 +101,7 @@ function App() {
         onSelectConversation={handleSelectConversation}
         onDeleteConversation={(id) => void chat.deleteConversation(id)}
         onToggleSettings={() => setView(view === "settings" ? "chat" : "settings")}
+        onToggleSources={() => setView(view === "sources" ? "chat" : "sources")}
       />
 
       <main className={dark ? "flex min-w-0 flex-1 flex-col bg-neutral-950" : "flex min-w-0 flex-1 flex-col bg-white"}>
@@ -102,7 +112,20 @@ function App() {
             onClose={() => setView("chat")}
           />
         )}
-        {view !== "settings" && (
+        {view === "sources" && (
+          <SourcesPanel
+            sources={sources.sources}
+            loading={sources.loading}
+            error={sources.error}
+            googleDriveEnabled={GOOGLE_DRIVE_ENABLED}
+            theme={settings.theme}
+            onAdd={sources.addSource}
+            onSync={(id) => void sources.syncSource(id)}
+            onDelete={(id) => void sources.deleteSource(id)}
+            onClose={() => setView("chat")}
+          />
+        )}
+        {view === "chat" && (
           <ChatView
             conversation={chat.activeConversation}
             theme={settings.theme}
@@ -149,6 +172,7 @@ function App() {
           theme={settings.theme}
         />
       )}
+      <ToastStack toasts={toasts.toasts} onDismiss={toasts.dismiss} />
     </div>
   );
 }

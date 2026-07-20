@@ -22,6 +22,8 @@ export default defineConfig({
       "/wiki": backendTarget,
       "/watcher": backendTarget,
       "/query": backendTarget,
+      "/conversations": backendTarget,
+      "/sources": backendTarget,
     },
   },
   test: {

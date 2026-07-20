@@ -12,7 +12,7 @@ Liveness + dependency probe. Always returns `200`; the body's bool fields say wh
 ```json
 {
   "status": "ok",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "ollama": true,
   "db": true
 }
@@ -136,6 +136,45 @@ GET  /watcher/status
 ```
 
 Watcher events re-ingest raw documents and then schedule a debounced wiki rebuild automatically — no manual compile call is needed. `POST /wiki/compile` remains available as an immediate manual override.
+
+## Sources Endpoints
+
+A "source" is a durable, named connection to a document location (local
+folder or Google Drive folder) — distinct from `POST /ingest` above,
+which is a one-off action with no persisted identity. Sources survive
+restarts, sync independently in the background, and own the chunks they
+produced, so refreshing or deleting one never touches another's data.
+
+```http
+POST   /sources              {"label", "source": {...}}  -> 201 summary
+GET    /sources              -> {"sources": [...]}
+POST   /sources/{id}/sync    -> 200 summary (409 if already syncing)
+DELETE /sources/{id}         -> 204 (chunks cascade)
+```
+
+```json
+{
+  "id": "…",
+  "type": "local",
+  "label": "Work notes",
+  "detail": "/Users/sat/work",
+  "status": "done",
+  "progress": 100,
+  "documents": 12,
+  "chunks": 143,
+  "error": null,
+  "last_synced_at": "2026-07-20T08:46:53Z",
+  "created_at": "2026-07-20T08:46:53Z"
+}
+```
+
+- `status` is `idle` | `syncing` | `done` | `error`. A sync where some
+  files failed to embed reports `error` (with a count + reason), not
+  `done` — a source is never silently marked healthy when it isn't.
+- v1 scope: sources sync on demand (creation, or the manual `sync`
+  endpoint) — there is no automatic per-source file watcher yet. The
+  existing global watcher (`/watcher/*`) still covers the older
+  single-folder `/ingest` flow.
 
 ## Conversation Endpoints
 

@@ -73,5 +73,6 @@ ollama serve &
 - Frontend: `http://localhost:5175`
 - Backend: `http://localhost:8000`
 
-Vite proxies `/health`, `/ingest`, `/google-drive`, `/wiki`, `/watcher`, and
-`/query` to the backend in local dev, so the browser can stay on one origin.
+Vite proxies `/health`, `/ingest`, `/google-drive`, `/wiki`, `/watcher`,
+`/query`, `/conversations`, and `/sources` to the backend in local dev, so
+the browser can stay on one origin.

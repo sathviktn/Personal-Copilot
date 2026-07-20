@@ -185,6 +185,37 @@ export interface WatcherStatus {
   error: string | null;
 }
 
+/** Request body of `POST /sources`. */
+export interface SourceCreateRequest {
+  label: string;
+  source: LocalSourceConfig | GoogleDriveSourceConfig;
+}
+
+/** Sync lifecycle for one connected source. */
+export type SourceStatus = "idle" | "syncing" | "done" | "error";
+
+/** One row in the Sources dashboard. */
+export interface SourceSummary {
+  id: string;
+  type: "local" | "google_drive" | string;
+  label: string;
+  /** Folder path, or "Google Drive folder: {id}" — for display only. */
+  detail: string;
+  status: SourceStatus;
+  /** 0-100. Only meaningful while status is "syncing". */
+  progress: number;
+  documents: number;
+  chunks: number;
+  error: string | null;
+  last_synced_at: string | null;
+  created_at: string;
+}
+
+/** Response body of `GET /sources`. */
+export interface SourceListResponse {
+  sources: SourceSummary[];
+}
+
 /** Request body of `POST /conversations`. */
 export interface ConversationCreateRequest {
   title?: string;
@@ -422,4 +453,22 @@ export const api = {
   /** Delete a conversation; its messages cascade with it. */
   deleteConversation: (id: string) =>
     request<null>(`/conversations/${id}`, { method: "DELETE" }),
+
+  /** Register a new source and kick off its first background sync. */
+  createSource: (req: SourceCreateRequest) =>
+    request<SourceSummary>("/sources", {
+      method: "POST",
+      body: JSON.stringify(req),
+    }),
+
+  /** List every connected source with live sync status. */
+  listSources: () => request<SourceListResponse>("/sources"),
+
+  /** Manually re-sync one source ("refresh"). */
+  syncSource: (id: string) =>
+    request<SourceSummary>(`/sources/${id}/sync`, { method: "POST" }),
+
+  /** Disconnect a source; its chunks cascade with it. */
+  deleteSource: (id: string) =>
+    request<null>(`/sources/${id}`, { method: "DELETE" }),
 };

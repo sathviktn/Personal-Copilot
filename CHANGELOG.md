@@ -6,6 +6,16 @@ this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-07-20
+
+### Added
+- **Multi-source dashboard** — sources (local folders, Google Drive) are now durable named rows in a new `sources` table instead of one-off `/ingest` calls with no persisted identity. `POST/GET /sources`, `POST /sources/{id}/sync` (refresh), `DELETE /sources/{id}` (cascades its chunks, never touches a sibling source's data). Frontend: a new "Sources" panel (Sidebar toggle) to add/monitor/refresh/disconnect sources, with toast notifications the moment a source finishes syncing or fails — chat stays usable throughout a sync.
+- `ChunkRecord.source_id` traces every chunk back to the source that produced it.
+
+### Fixed
+- A source sync where some files failed to embed was being marked "done" instead of surfacing the failure — now reports `error` with a count and reason. Found during live manual verification against real Ollama.
+- The Vite dev proxy was missing `/conversations` and now `/sources` — local dev (`npm run dev`) needs every backend route path listed there to avoid CORS issues.
+
 ## [0.4.0] - 2026-07-20
 
 ### Added

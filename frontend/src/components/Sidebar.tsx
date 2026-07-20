@@ -6,7 +6,16 @@
  * toggle, and the Phase 2 wiki/watcher controls. All state lives in the
  * shell's hooks; this component only raises callbacks.
  */
-import { Moon, Plus, Settings, Sparkles, Sun, Trash2, UploadCloud } from "lucide-react";
+import {
+  FolderCog,
+  Moon,
+  Plus,
+  Settings,
+  Sparkles,
+  Sun,
+  Trash2,
+  UploadCloud,
+} from "lucide-react";
 import type { HealthResponse } from "../api/client";
 import type { Conversation } from "../conversationState";
 import { isDarkTheme } from "../theme";
@@ -25,7 +34,7 @@ export interface SidebarProps {
   /** Id of the selected conversation. */
   activeId: string;
   /** Which main pane is showing — highlights list items and settings. */
-  view: "chat" | "settings";
+  view: "chat" | "settings" | "sources";
   /** Whether the Google Drive feature is compiled in. */
   googleDriveEnabled: boolean;
   onToggleTheme: () => void;
@@ -35,6 +44,7 @@ export interface SidebarProps {
   /** Delete one conversation (local + persisted). */
   onDeleteConversation: (id: string) => void;
   onToggleSettings: () => void;
+  onToggleSources: () => void;
 }
 
 /** Left rail: branding, health, chat list, settings, Phase 2 controls. */
@@ -51,6 +61,7 @@ export function Sidebar({
   onSelectConversation,
   onDeleteConversation,
   onToggleSettings,
+  onToggleSources,
 }: SidebarProps) {
   const dark = isDarkTheme(theme);
 
@@ -159,6 +170,22 @@ export function Sidebar({
       </nav>
 
       <div className={dark ? "border-t border-neutral-800 p-3" : "border-t border-neutral-200 p-3"}>
+        <button
+          type="button"
+          onClick={onToggleSources}
+          className={
+            view === "sources"
+              ? dark
+                ? "mb-1 flex w-full items-center gap-2 rounded-md bg-neutral-800 px-3 py-2 text-sm font-medium text-neutral-100"
+                : "mb-1 flex w-full items-center gap-2 rounded-md bg-neutral-100 px-3 py-2 text-sm font-medium text-neutral-900"
+              : dark
+                ? "mb-1 flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm text-neutral-400 hover:bg-neutral-800 hover:text-neutral-100"
+                : "mb-1 flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm text-neutral-600 hover:bg-neutral-100 hover:text-neutral-900"
+          }
+        >
+          <FolderCog size={16} />
+          Sources
+        </button>
         <button
           type="button"
           onClick={onToggleSettings}

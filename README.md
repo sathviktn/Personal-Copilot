@@ -6,7 +6,7 @@
 
 No hallucinations. No cloud. No data leaves your machine.
 
-![Status](https://img.shields.io/badge/version-0.4.0-blue)
+![Status](https://img.shields.io/badge/version-0.5.0-blue)
 ![OKF](https://img.shields.io/badge/wiki%20format-OKF-orange)
 ![Phase](https://img.shields.io/badge/phase-3%20retrieval%20quality-brightgreen)
 [![Backend CI](https://github.com/sathviktn/personal-copilot/actions/workflows/ci-backend.yml/badge.svg)](https://github.com/sathviktn/personal-copilot/actions/workflows/ci-backend.yml)
@@ -31,6 +31,7 @@ Point Personal Copilot at a folder of documents — Markdown, plain text, PDFs, 
 - **Answers "big picture" questions too** — an LLM-compiled wiki layer pre-synthesizes your notes into cross-linked pages, so corpus-level questions ("what are the main themes across my notes?") work, not just needle-in-haystack lookups.
 - **Stays current automatically** — a folder watcher re-indexes changed files and schedules a debounced wiki rebuild after edits settle.
 - **Chats persist** — conversations are stored in Postgres and survive a page refresh.
+- **Multiple sources dashboard** — connect several folders (and, when enabled, Google Drive) independently, each syncing in the background with its own progress and a toast when it finishes; disconnect or refresh any of them without touching the others.
 
 ## 🔍 How it works
 
