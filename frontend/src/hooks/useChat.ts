@@ -55,12 +55,23 @@ function createConversation(index: number): Conversation {
   };
 }
 
-/** Return whether a conversation is still the untouched placeholder state. */
+/**
+ * Return whether a conversation is still the untouched placeholder state
+ * — safe for "New chat" to silently reuse instead of stacking a new one.
+ *
+ * An un-hydrated backend chat's `messages` array is always `[]` regardless
+ * of its real history, so `messages.length` alone can't answer this for a
+ * chat that hasn't hydrated yet. `messageCount` (known instantly from the
+ * `GET /conversations` summary, no hydration round-trip needed) is the
+ * source of truth in that case instead.
+ */
 function isEmptyConversation(conversation: Conversation | undefined): boolean {
   if (!conversation) return false;
-  return (
-    conversation.messages.length === 0 && conversation.artifacts.length === 0
-  );
+  const hasMessages =
+    conversation.hydrated === false
+      ? (conversation.messageCount ?? 0) > 0
+      : conversation.messages.length > 0;
+  return !hasMessages && conversation.artifacts.length === 0;
 }
 
 /** Build compact retrieval hints for vague follow-up questions. */
@@ -157,6 +168,7 @@ export function useChat(): UseChatResult {
           messages: [],
           artifacts: [],
           hydrated: false,
+          messageCount: row.message_count,
         }));
         setConversations(loaded);
         const firstId = loaded[0]?.id;
@@ -186,6 +198,7 @@ export function useChat(): UseChatResult {
                 title: detail.title,
                 messages: detail.messages.map(messageFromBackend),
                 hydrated: true,
+                messageCount: detail.messages.length,
               }
             : conversation,
         ),

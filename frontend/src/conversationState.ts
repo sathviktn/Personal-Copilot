@@ -46,6 +46,14 @@ export type Conversation = {
    * `selectConversation` fetches full history on first visit.
    */
   hydrated?: boolean;
+  /**
+   * Message count from the `GET /conversations` summary, known instantly
+   * (no round-trip needed) even before this chat hydrates. Exists so
+   * "is this chat actually empty?" never has to guess from `messages`
+   * alone — an un-hydrated chat's `messages` is always `[]`, which would
+   * otherwise be indistinguishable from a genuinely empty new chat.
+   */
+  messageCount?: number;
 };
 
 /** Apply a conversation update to the active chat or an explicit target chat. */

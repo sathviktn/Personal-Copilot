@@ -83,6 +83,60 @@ describe("useChat conversation persistence", () => {
     );
   });
 
+  it("does not let 'New chat' reuse a persisted chat that hasn't hydrated yet", async () => {
+    // Regression test: GET /conversations resolves fast, but the follow-up
+    // GET /conversations/{id} (hydration) can still be in flight when the
+    // user clicks "New chat". Before the fix, an unhydrated chat's
+    // `messages` array is [] indistinguishably from a genuinely empty
+    // placeholder, so `newChat()` silently reused someone's real chat.
+    vi.spyOn(api, "listConversations").mockResolvedValue({
+      conversations: [summary({ id: "backend-1", message_count: 2 })],
+    });
+    let resolveHydration: (detail: ConversationDetail) => void = () => undefined;
+    vi.spyOn(api, "getConversation").mockImplementation(
+      () =>
+        new Promise<ConversationDetail>((resolve) => {
+          resolveHydration = resolve;
+        }),
+    );
+
+    const { result } = renderHook(() => useChat());
+
+    // The list has loaded (message_count known) but hydration is still
+    // pending — this is exactly the click-immediately-after-load window.
+    await waitFor(() =>
+      expect(result.current.conversations[0]?.backendId).toBe("backend-1"),
+    );
+    expect(result.current.activeConversation?.hydrated).toBe(false);
+
+    let created = false;
+    act(() => {
+      created = result.current.newChat();
+    });
+
+    expect(created).toBe(true);
+    expect(result.current.conversations).toHaveLength(2);
+    expect(result.current.activeConversation?.backendId).toBeUndefined();
+    expect(result.current.activeConversation?.messages).toHaveLength(0);
+
+    // Let hydration resolve afterward — must not retroactively disturb the
+    // now-active fresh chat.
+    resolveHydration({
+      id: "backend-1",
+      title: "Existing chat",
+      created_at: "2026-07-17T00:00:00Z",
+      messages: [
+        messageOut({ id: "m1", content: "Hi there" }),
+        messageOut({ id: "m2", role: "assistant", content: "Hello!" }),
+      ],
+    });
+    await waitFor(() => {
+      const old = result.current.conversations.find((c) => c.id === "backend-1");
+      expect(old?.hydrated).toBe(true);
+    });
+    expect(result.current.activeConversation?.backendId).toBeUndefined();
+  });
+
   it("lazily hydrates a conversation's history on first selection", async () => {
     vi.spyOn(api, "listConversations").mockResolvedValue({
       conversations: [
