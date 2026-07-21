@@ -58,7 +58,7 @@ export function useSources(
         if (justFinished) {
           pushToast(
             row.status === "done"
-              ? `"${row.label}" finished syncing (${row.documents} file${row.documents === 1 ? "" : "s"}, ${row.chunks} chunks).`
+              ? `"${row.label}" finished syncing (${row.documents} file${row.documents === 1 ? "" : "s"}, ${row.chunks} chunk${row.chunks === 1 ? "" : "s"}).`
               : `"${row.label}" failed to sync: ${row.error ?? "unknown error"}`,
             row.status === "done" ? "success" : "error",
           );

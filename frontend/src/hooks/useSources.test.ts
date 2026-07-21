@@ -130,7 +130,25 @@ describe("useSources", () => {
 
     expect(pushToast).toHaveBeenCalledTimes(1);
     expect(pushToast.mock.calls[0]?.[0]).toContain("My Notes");
+    expect(pushToast.mock.calls[0]?.[0]).toContain("3 files, 12 chunks");
     expect(pushToast.mock.calls[0]?.[1]).toBe("success");
+  });
+
+  it("uses singular wording for exactly one file and one chunk", async () => {
+    vi.spyOn(api, "listSources")
+      .mockResolvedValueOnce({ sources: [source({ status: "syncing" })] })
+      .mockResolvedValueOnce({
+        sources: [source({ status: "done", documents: 1, chunks: 1 })],
+      });
+
+    const { result } = renderHook(() => useSources(pushToast));
+    await waitFor(() => expect(result.current.sources).toHaveLength(1));
+
+    await act(async () => {
+      await result.current.refresh();
+    });
+
+    expect(pushToast.mock.calls[0]?.[0]).toContain("1 file, 1 chunk).");
   });
 
   it("toasts an error tone when a source finishes with a failure", async () => {
