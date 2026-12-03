@@ -149,3 +149,23 @@ async def test_get_db_yields_session(monkeypatch) -> None:
         yielded.append(session)
 
     assert yielded == [fake_session]
+
+
+def test_bare_postgresql_dsn_is_pinned_to_asyncpg() -> None:
+    """SQLAlchemy 2.1 made bare ``postgresql://`` mean psycopg 3 (#19).
+
+    Our settings use bare DSNs, so the rewrite is load-bearing: without it
+    2.1 would silently pick a driver this project doesn't install.
+    """
+    from app.core.database import _to_async_dsn
+
+    assert _to_async_dsn("postgresql://u:p@localhost:5432/db") == (
+        "postgresql+asyncpg://u:p@localhost:5432/db"
+    )
+
+
+def test_engine_uses_asyncpg_driver() -> None:
+    """The process-wide engine resolves to the asyncpg dialect driver."""
+    from app.core import database
+
+    assert database.engine.dialect.driver == "asyncpg"
