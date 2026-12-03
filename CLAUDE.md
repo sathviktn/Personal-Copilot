@@ -121,7 +121,7 @@ personal-copilot/
 │       │                               Phase2Controls, SettingsPage, GoogleDriveModal, ToastStack, …
 │       ├── *.test.ts(x)             ← Vitest + Testing Library, colocated with source
 │       └── api/client.ts            ← typed fetch wrapper
-├── infra/docker/                    ← docker-compose.yml only (Dockerfiles live in backend/ and frontend/)
+├── infra/docker/                    ← docker-compose.yml (+ docker-compose.dev.yml: Postgres on 127.0.0.1 for host dev); Dockerfiles live in backend/ and frontend/
 ├── docs/
 │   ├── architecture.md, api.md, connectors.md, development-guide.md,
 │   ├── ingestion-pipeline.md, wiki-compiler.md, research.md
@@ -302,13 +302,14 @@ cd frontend && npm ci
 
 # Services
 ollama serve                                                    # or: make dev-ollama
-docker compose -f infra/docker/docker-compose.yml up postgres -d   # or: make dev-postgres
+docker compose -f infra/docker/docker-compose.yml -f infra/docker/docker-compose.dev.yml up postgres -d   # or: make dev-postgres
+# (base Compose publishes no Postgres port; the dev override binds it to 127.0.0.1:5432 — #23)
 
 # Dev servers (separate terminals; `make dev-be` / `make dev-fe` also lint + test before starting)
 cd backend && uv run uvicorn app.main:app --reload   # http://localhost:8000  (or: make dev-be)
 cd frontend && npm run dev                           # http://localhost:5175  (or: make dev-fe)
 
-# Full stack in Docker (frontend on http://localhost:3000, backend :8000)
+# Full stack in Docker (frontend on http://localhost:3000, backend :8000 — both 127.0.0.1-only)
 docker compose -f infra/docker/docker-compose.yml up --build    # or: make compose-up
 
 # Backend checks (same as CI)

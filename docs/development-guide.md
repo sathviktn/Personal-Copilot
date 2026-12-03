@@ -49,14 +49,25 @@ cd backend && uv run pytest tests/test_parser.py -v
 # Lint
 cd backend && uv run ruff check .
 
+# Frontend checks (same as CI). `npm run test` runs Vitest with v8
+# coverage and prints a per-file table + summary (report-only, no
+# threshold yet). Tests are colocated as src/**/*.test.ts(x); they stub
+# `api.*` with vi.spyOn, so no backend is needed.
+cd frontend && npm run lint && npm run typecheck && npm run test && npm run build
+
+# Single frontend test file, or watch mode while iterating
+cd frontend && npx vitest run src/components/Sidebar.test.tsx
+cd frontend && npx vitest
+
 # Backend API
 cd backend && uv run uvicorn app.main:app --reload
 
 # Frontend dev server (http://localhost:5175)
 cd frontend && npm install && npm run dev
 
-# Start Postgres + pgvector
-docker compose -f infra/docker/docker-compose.yml up postgres -d
+# Start Postgres + pgvector, published on 127.0.0.1:5432 for host-run
+# backend/tests (the base Compose file publishes no Postgres port, #23)
+docker compose -f infra/docker/docker-compose.yml -f infra/docker/docker-compose.dev.yml up postgres -d   # or: make dev-postgres
 
 # Schema changes apply automatically: startup runs `alembic upgrade head`
 # (ADR-008). After changing a model, add a migration and review it:

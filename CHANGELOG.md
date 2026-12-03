@@ -15,6 +15,9 @@ this project adheres to [Semantic Versioning](https://semver.org/).
 ### Changed
 - **Wiki auto-compile is now opt-in** (`WIKI_AUTO_COMPILE_ENABLED`, default `false`). Recompiling after every ingest/watcher change ran one local LLM call per source file and queued chat behind it. Refresh the wiki with `POST /wiki/compile` or the sidebar button, or set the flag to restore the old behaviour. Note: with the flag off, the wiki can lag behind raw documents until you recompile (#7).
 
+### Security
+- Docker Compose now publishes the UI (`:3000`) and API (`:8000`) on `127.0.0.1` only, and no longer publishes Postgres at all; `make dev-postgres` uses the new `infra/docker/docker-compose.dev.yml` override to expose it on `127.0.0.1:5432` for host-run development (#23).
+
 ## [0.5.0] - 2026-07-20
 
 ### Added

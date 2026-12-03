@@ -1,0 +1,13 @@
+# Dev override: publish Postgres to the host for a host-run backend and tests.
+#
+#   docker compose -f infra/docker/docker-compose.yml \
+#                  -f infra/docker/docker-compose.dev.yml up postgres -d
+#   (or: make dev-postgres)
+#
+# The base file deliberately publishes no Postgres port (#23). This override
+# binds it to 127.0.0.1 only, so the default copilot/copilot credentials are
+# never reachable from other devices on the network.
+services:
+  postgres:
+    ports:
+      - "127.0.0.1:5432:5432"
