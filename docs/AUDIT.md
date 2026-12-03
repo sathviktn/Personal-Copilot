@@ -80,7 +80,7 @@ No build, lint, typecheck or test failures. Every gate that CI runs is green loc
 - Backend has no dependency-vulnerability scan (no `pip-audit` / Dependabot / Renovate).
 
 **Correctness / maintainability**
-- **No migration tool**: schema = `create_all` + hand-written idempotent `ALTER … IF NOT EXISTS` in `init_db` (`core/database.py:116-176`). Fine for adding columns, but it can't express renames, type changes or drops; `make reset-db` is the escape hatch, and it wipes data.
+- ~~**No migration tool**~~ — fixed in #29 (Alembic, ADR-008). Was: schema = `create_all` + hand-written idempotent `ALTER … IF NOT EXISTS` in `init_db` (`core/database.py:116-176`). Fine for adding columns, but it can't express renames, type changes or drops; `make reset-db` is the escape hatch, and it wipes data.
 - **Background errors are swallowed into status strings** (`ingest.py:189`, `sources.py:171`, `watcher.py:85`, `ingestion.py:190`). There is no retry, and the hybrid FTS leg silently degrades to vector-only (`retrieval.py:269-279`) without surfacing in `/health`.
 - Module-global mutable state without locks (`sources.py:50` `_source_progress`, `watcher.py:37-38`). This is safe only because everything runs on one event loop.
 - Watcher debounce spawns one sleeping task per changed path (`services/watcher.py:66-76`), so a bulk move means N re-ingests.

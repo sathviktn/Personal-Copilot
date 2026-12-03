@@ -1,0 +1,209 @@
+"""Integration tests for the Alembic migration stack (#29, ADR-008).
+
+Each test runs against its own throwaway database (``<test_db>_mig_<n>``)
+so it can start from a precise schema shape — empty, a Phase-1 dev DB, or a
+DB built by the pre-Alembic ``init_db`` — without disturbing the shared
+``copilot_test`` database every other test uses.
+
+What is proven here:
+
+* The baseline migration produces exactly the schema the ORM models
+  declare (``compare_metadata`` finds no drift), so models and migrations
+  cannot silently diverge.
+* A dev database created by the old ``create_all`` + ``ALTER`` bootstrap,
+  or an even older Phase-1 one, upgrades in place with its rows intact.
+* Re-running the upgrade is a no-op, and ``alembic_version`` ends at head.
+"""
+
+import itertools
+from collections.abc import AsyncIterator
+from urllib.parse import urlparse
+
+import pytest
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
+from sqlalchemy.pool import NullPool
+
+from tests.conftest import TEST_DATABASE_URL, _maintenance_database_dsn
+
+_counter = itertools.count()
+
+# A real 768-dim vector literal for pgvector inserts.
+_VEC = "[" + ",".join(["0.1"] * 768) + "]"
+
+
+def _admin(sql: str) -> None:
+    """Run one autocommit statement against the maintenance database."""
+    import psycopg2
+
+    conn = psycopg2.connect(_maintenance_database_dsn(TEST_DATABASE_URL))
+    conn.autocommit = True
+    try:
+        with conn.cursor() as cur:
+            cur.execute(sql)
+    finally:
+        conn.close()
+
+
+@pytest.fixture
+async def scratch_engine(require_db) -> AsyncIterator[AsyncEngine]:
+    """Yield an async engine bound to a brand-new, empty database."""
+    from app.core.database import _to_async_dsn
+
+    base = urlparse(TEST_DATABASE_URL)
+    name = f"{base.path.lstrip('/')}_mig_{next(_counter)}"
+    _admin(f'DROP DATABASE IF EXISTS "{name}"')
+    _admin(f'CREATE DATABASE "{name}"')
+    dsn = base._replace(path=f"/{name}").geturl()
+    eng = create_async_engine(_to_async_dsn(dsn), poolclass=NullPool)
+    try:
+        yield eng
+    finally:
+        await eng.dispose()
+        _admin(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
+
+
+async def _scalar(eng: AsyncEngine, sql: str):
+    """Return the first column of the first row of ``sql``."""
+    async with eng.connect() as conn:
+        return (await conn.execute(text(sql))).scalar()
+
+
+async def _columns(eng: AsyncEngine, table: str) -> set[str]:
+    """Return the column names of ``table``."""
+    async with eng.connect() as conn:
+        rows = await conn.execute(
+            text(
+                "SELECT column_name FROM information_schema.columns "
+                "WHERE table_name = :t"
+            ),
+            {"t": table},
+        )
+        return {r[0] for r in rows}
+
+
+def _head_revision() -> str:
+    """Return the head revision id of the app's migration scripts."""
+    from alembic.script import ScriptDirectory
+
+    from app.core.database import alembic_config
+
+    head = ScriptDirectory.from_config(alembic_config()).get_current_head()
+    assert head is not None
+    return head
+
+
+async def _schema_drift(eng: AsyncEngine) -> list:
+    """Diff the live schema against the ORM metadata (empty list = match)."""
+    from alembic.autogenerate import compare_metadata
+    from alembic.migration import MigrationContext
+
+    from app import models  # noqa: F401  (register models on Base)
+    from app.core.database import Base
+
+    def _diff(sync_conn):
+        ctx = MigrationContext.configure(sync_conn, opts={"compare_type": True})
+        return compare_metadata(ctx, Base.metadata)
+
+    async with eng.connect() as conn:
+        return await conn.run_sync(_diff)
+
+
+async def test_fresh_database_upgrades_to_model_schema(scratch_engine) -> None:
+    """An empty DB upgraded to head matches the ORM models exactly."""
+    from app.core.database import run_migrations
+
+    await run_migrations(scratch_engine)
+
+    assert await _schema_drift(scratch_engine) == []
+    assert await _scalar(
+        scratch_engine, "SELECT version_num FROM alembic_version"
+    ) == _head_revision()
+    # The FTS GIN index is an expression index; check it by name too.
+    assert await _scalar(
+        scratch_engine,
+        "SELECT indexdef FROM pg_indexes WHERE indexname = 'ix_chunks_content_fts'",
+    ) is not None
+
+
+async def test_upgrade_is_idempotent(scratch_engine) -> None:
+    """Running the upgrade twice leaves one version row and no errors."""
+    from app.core.database import run_migrations
+
+    await run_migrations(scratch_engine)
+    await run_migrations(scratch_engine)
+
+    assert await _scalar(scratch_engine, "SELECT count(*) FROM alembic_version") == 1
+
+
+async def test_pre_alembic_dev_database_upgrades_without_data_loss(
+    scratch_engine,
+) -> None:
+    """A DB built by the old create_all+ALTER bootstrap is adopted in place."""
+    from app import models  # noqa: F401
+    from app.core.database import Base, run_migrations
+
+    # Reproduce the pre-#29 init_db: extension + create_all + FTS index,
+    # with no alembic_version table, then put user data in it.
+    async with scratch_engine.begin() as conn:
+        await conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
+        await conn.run_sync(Base.metadata.create_all)
+        await conn.execute(
+            text(
+                "INSERT INTO chunks (id, file_path, page_number, chunk_index, "
+                "source_type, namespace, file_hash, indexed_at, content, "
+                "embedding) VALUES (gen_random_uuid(), 'notes/a.md', 1, 0, "
+                f"'local', 'raw', 'h', now(), 'keep me', '{_VEC}')"
+            )
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO conversations (id, title, created_at, updated_at) "
+                "VALUES (gen_random_uuid(), 'old chat', now(), now())"
+            )
+        )
+
+    await run_migrations(scratch_engine)
+
+    assert await _scalar(scratch_engine, "SELECT content FROM chunks") == "keep me"
+    assert await _scalar(scratch_engine, "SELECT title FROM conversations") == (
+        "old chat"
+    )
+    assert await _scalar(
+        scratch_engine, "SELECT version_num FROM alembic_version"
+    ) == _head_revision()
+    assert await _schema_drift(scratch_engine) == []
+
+
+async def test_phase1_database_gains_new_columns_and_tables(scratch_engine) -> None:
+    """A Phase-1 DB (chunks only, no namespace/file_hash/source_id) upgrades."""
+    from app.core.database import run_migrations
+
+    async with scratch_engine.begin() as conn:
+        await conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
+        await conn.execute(
+            text(
+                "CREATE TABLE chunks (id UUID PRIMARY KEY, "
+                "file_path VARCHAR(1024) NOT NULL, page_number INTEGER NOT NULL, "
+                "chunk_index INTEGER NOT NULL, source_type VARCHAR(32) NOT NULL, "
+                "indexed_at TIMESTAMPTZ NOT NULL, content TEXT NOT NULL, "
+                "embedding vector(768) NOT NULL)"
+            )
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO chunks VALUES (gen_random_uuid(), 'p1.md', 1, 0, "
+                f"'local', now(), 'phase one', '{_VEC}')"
+            )
+        )
+
+    await run_migrations(scratch_engine)
+
+    assert {"namespace", "file_hash", "source_id"} <= await _columns(
+        scratch_engine, "chunks"
+    )
+    # Legacy rows get the same backfill the old ALTERs gave them.
+    assert await _scalar(scratch_engine, "SELECT namespace FROM chunks") == "raw"
+    assert await _scalar(scratch_engine, "SELECT content FROM chunks") == "phase one"
+    for table in ("conversations", "messages", "sources"):
+        assert await _columns(scratch_engine, table), table

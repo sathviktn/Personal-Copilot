@@ -6,6 +6,12 @@ this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- **Alembic migrations** (#29, ADR-008). Startup (`init_db`) now runs `alembic upgrade head` under a Postgres advisory lock instead of `create_all` + hand-written `ALTER ... IF NOT EXISTS` statements. The idempotent `0001_baseline` revision adopts existing dev databases in place — no reset, no data loss. A drift test fails CI if models and migrations diverge.
+
+### Fixed
+- `make reset-db` run on its own did not import the ORM models, so `drop_all` silently dropped nothing. It now also drops `alembic_version` so the re-migration recreates every table.
+
 ### Changed
 - **Wiki auto-compile is now opt-in** (`WIKI_AUTO_COMPILE_ENABLED`, default `false`). Recompiling after every ingest/watcher change ran one local LLM call per source file and queued chat behind it. Refresh the wiki with `POST /wiki/compile` or the sidebar button, or set the flag to restore the old behaviour. Note: with the flag off, the wiki can lag behind raw documents until you recompile (#7).
 

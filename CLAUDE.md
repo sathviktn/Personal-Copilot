@@ -36,6 +36,7 @@ Inspired by two approaches combined:
 | Orchestration | LangChain 1.x, used narrowly: `langchain-core` (Document, messages), `langchain-ollama` (ChatOllama, OllamaEmbeddings), `langchain-text-splitters`. PDF/text/docx/pptx loaders are hand-rolled in `connectors/local_folder.py` (`langchain-community` removed in #18) | Splitters + Ollama clients only; retrieval is hand-written SQL, never LangChain's `PGVector` (ADR-003) |
 | Embeddings | `nomic-embed-text` (v1.5, 768-dim) via Ollama | Free, local, private; `vector(768)` column is tied to this model |
 | Vector DB | PostgreSQL 16 + pgvector (`pgvector/pgvector:pg16`) | One DB for chunks, conversations, sources; full-text + vector in one place |
+| Migrations | Alembic (`app/migrations`, `upgrade head` on startup) | Versioned, reversible schema changes without wiping data (ADR-008) |
 | LLM | qwen3:14b via Ollama (local, free) | Instruction-following + reasoning at 24GB; $0 cost |
 | Testing | Pytest (+ pytest-asyncio, 90% coverage gate) + a small DeepEval golden set; Vitest + Testing Library on the frontend | TDD + lightweight LLM-as-judge eval |
 | Frontend | React 19 + TypeScript + Vite + Tailwind 4 | Production-grade; industry standard in AU |
@@ -79,6 +80,7 @@ personal-copilot/
 │   └── dev-frontend.sh              ← npm install, lint, typecheck, build, then vite
 ├── backend/
 │   ├── pyproject.toml               ← uv managed; ruff/mypy/pytest config lives here
+│   ├── alembic.ini                  ← Alembic CLI config (runtime builds its own; ADR-008)
 │   ├── Dockerfile                   ← python:3.11-slim, ARM64
 │   ├── app/
 │   │   ├── main.py                  ← app factory, lifespan, CORS, router wiring
@@ -89,7 +91,8 @@ personal-copilot/
 │   │   │   ├── config.py            ← Pydantic Settings (loads .env)
 │   │   │   ├── database.py          ← async SQLAlchemy + pgvector bootstrap
 │   │   │   ├── jobs.py              ← shared background-task state pattern
-│   │   │   └── reset_db.py          ← `make reset-db` helper
+│   │   │   └── reset_db.py          ← `make reset-db` helper (drop all + re-migrate)
+│   │   ├── migrations/              ← Alembic env + versions (inside app/ so Docker ships it; ADR-008)
 │   │   ├── services/
 │   │   │   ├── ingestion.py         ← chunk → embed → transactional store
 │   │   │   ├── retrieval.py         ← namespace-aware pgvector cosine search
@@ -122,7 +125,7 @@ personal-copilot/
 ├── docs/
 │   ├── architecture.md, api.md, connectors.md, development-guide.md,
 │   ├── ingestion-pipeline.md, wiki-compiler.md, research.md
-│   └── adr/adr-001-pgvector.md … adr-007-descoping.md
+│   └── adr/adr-001-pgvector.md … adr-008-alembic.md
 └── workspace/                       ← GITIGNORED — personal docs go here
 ```
 
@@ -318,7 +321,11 @@ cd backend && uv run pytest -m eval -v       # golden-set eval — slow (20–45
 # Frontend checks (same as CI)
 cd frontend && npm run lint && npm run typecheck && npm run test && npm run build
 
-# Reset the local dev DB after schema changes (there is no migration tool)
+# Schema: Alembic migrations in backend/app/migrations run on startup (ADR-008).
+# After a model change: add a revision, review it, and keep tests/test_migrations.py green
+cd backend && uv run alembic revision --autogenerate -m "describe change"
+cd backend && uv run alembic check           # no model/migration drift
+# Wipe the local dev DB and re-migrate from scratch (destroys data)
 make reset-db
 ```
 

@@ -1,21 +1,30 @@
-"""Local development database reset helper.
+"""Local development database reset helper (``make reset-db``).
 
-Phase 2 changes the chunk schema while the project is still local-first
-and pre-production. Instead of introducing Alembic before the schema
-settles, this module provides an explicit reset command for local dev:
+Schema evolution goes through Alembic migrations (ADR-008), so this is
+no longer needed after a schema change — ``init_db`` upgrades in place.
+It remains the explicit "start over" button: wipe every app table and
+re-run the migrations from scratch.
 
     uv run python -m app.core.reset_db
 """
 
 import asyncio
 
+from sqlalchemy import text
+
+from app import models  # noqa: F401  (side-effect: register models for drop_all)
 from app.core.database import Base, engine, init_db
 
 
 async def reset_db() -> None:
-    """Drop all app tables and recreate the current schema."""
+    """Drop all app tables plus Alembic's version row, then re-migrate.
+
+    ``alembic_version`` must go too: if it survived, Alembic would believe
+    the now-empty database is already at head and recreate nothing.
+    """
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.drop_all)
+        await conn.execute(text("DROP TABLE IF EXISTS alembic_version"))
     await init_db()
 
 

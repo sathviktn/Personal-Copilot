@@ -58,7 +58,10 @@ cd frontend && npm install && npm run dev
 # Start Postgres + pgvector
 docker compose -f infra/docker/docker-compose.yml up postgres -d
 
-# Reset local DB after schema changes
+# Schema changes apply automatically: startup runs `alembic upgrade head`
+# (ADR-008). After changing a model, add a migration and review it:
+cd backend && uv run alembic revision --autogenerate -m "describe change"
+# Wipe everything and re-migrate from scratch (destroys data):
 make reset-db
 
 # Start Ollama (if not running)
