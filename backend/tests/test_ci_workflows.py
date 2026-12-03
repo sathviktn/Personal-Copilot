@@ -9,6 +9,7 @@ import re
 from pathlib import Path
 
 import pytest
+import yaml
 
 WORKFLOWS = Path(__file__).resolve().parents[2] / ".github" / "workflows"
 BACKEND_CI = WORKFLOWS / "ci-backend.yml"
@@ -21,14 +22,27 @@ MINIMUM_MAJOR = {
 }
 
 
-def _uses() -> list[tuple[str, str, int]]:
-    """Every ``uses: owner/repo@vN`` across workflows as (file, action, major)."""
+def _steps() -> list[tuple[str, dict]]:
+    """(workflow file, step) for every step in every workflow, parsed as YAML
+    so quoting and comments can't hide or fake a ``uses:`` value."""
     found = []
-    for workflow in sorted(WORKFLOWS.glob("*.yml")):
-        for action, major in re.findall(
-            r"uses:\s*([\w.-]+/[\w.-]+)@v(\d+)", workflow.read_text()
-        ):
-            found.append((workflow.name, action, int(major)))
+    for workflow in sorted([*WORKFLOWS.glob("*.yml"), *WORKFLOWS.glob("*.yaml")]):
+        jobs = (yaml.safe_load(workflow.read_text()) or {}).get("jobs", {})
+        for job in jobs.values():
+            for step in job.get("steps", []):
+                found.append((workflow.name, step))
+    return found
+
+
+def _uses() -> list[tuple[str, str, int]]:
+    """Every ``uses: owner/repo@vN`` as (file, action, major)."""
+    found = []
+    for name, step in _steps():
+        match = re.fullmatch(
+            r"([\w.-]+/[\w.-]+)@v(\d+)(?:\.\S*)?", str(step.get("uses", ""))
+        )
+        if match:
+            found.append((name, match[1], int(match[2])))
     return found
 
 
@@ -43,6 +57,13 @@ def test_actions_are_on_supported_majors(action: str) -> None:
 
 def test_backend_ci_caches_uv_downloads() -> None:
     """setup-uv caching keyed on the lockfile so unchanged deps aren't refetched."""
-    ci = BACKEND_CI.read_text()
-    assert "enable-cache: true" in ci
-    assert "cache-dependency-glob: backend/uv.lock" in ci
+    setup_uv = [
+        step.get("with", {})
+        for name, step in _steps()
+        if name == BACKEND_CI.name
+        and str(step.get("uses", "")).startswith("astral-sh/setup-uv@")
+    ]
+    assert setup_uv, "backend CI has no setup-uv step"
+    for with_block in setup_uv:
+        assert with_block.get("enable-cache") is True
+        assert with_block.get("cache-dependency-glob") == "backend/uv.lock"
