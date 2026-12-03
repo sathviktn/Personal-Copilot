@@ -253,7 +253,8 @@ def test_frontend_settings_keep_overlap_below_chunk_size() -> None:
     """
     settings_page = FRONTEND_SETTINGS_PAGE.read_text()
 
-    assert "Math.min(CHUNK_OVERLAP_MAX, effectiveSize - CHUNK_OVERLAP_GAP)" in settings_page
+    clamp = "Math.min(CHUNK_OVERLAP_MAX, effectiveSize - CHUNK_OVERLAP_GAP)"
+    assert clamp in settings_page
 
 
 def test_frontend_markdown_typography_plugin_is_configured() -> None:
