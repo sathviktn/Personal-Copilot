@@ -19,6 +19,10 @@ Acceptance criteria covered (issue #73):
 * no body text reaches the state store (only ids / cursor / status);
 * ``GmailReauthRequired`` pauses the loop (status ``reauth_required``)
   and the loop resumes after the user reconnects.
+
+Issue #141 adds: while no account is linked (no token file) a sync is a
+no-op — no state write, no connector call — so a never-connected install
+shows no failure and ``gmail_sync_state`` stays empty after a purge.
 """
 
 import asyncio
@@ -36,6 +40,7 @@ from app.connectors.gmail import (
 )
 from app.services.gmail_auth import GmailReauthRequired
 from app.services.gmail_sync import (
+    NOT_CONNECTED,
     REAUTH_REQUIRED,
     CountingProcessor,
     GmailSyncBusy,
@@ -131,6 +136,7 @@ def _service(
     max_gets_per_minute: int = 90,
     lookback_days: int = 60,
     poll_interval_seconds: float = 900.0,
+    account_linked=None,
 ) -> GmailSyncService:
     clock = clock or FakeClock()
     connector.clock = connector.clock or clock
@@ -138,6 +144,7 @@ def _service(
         connector=connector,
         state_store=store,
         processor=processor,
+        account_linked=account_linked,
         lookback_days=lookback_days,
         max_gets_per_minute=max_gets_per_minute,
         poll_interval_seconds=poll_interval_seconds,
@@ -549,6 +556,162 @@ async def test_loop_resumes_after_real_token_reconnect(tmp_path):
     assert second.error is None
     assert store.state.history_id == "123"
     assert http.requests[0]["headers"]["Authorization"] == "Bearer fresh"
+
+
+# --- not connected: a sync is a no-op (#141) ------------------------------
+
+
+async def test_sync_without_an_account_writes_no_state_and_calls_nothing():
+    """Never connected: no "syncing"/"error" row, no Gmail call, no raise."""
+    connector = FakeConnector(list_ids=["m1"], messages={"m1": _message("m1")})
+    store = MemoryStore()
+    service = _service(connector, store, account_linked=lambda: False)
+
+    result = await service.run_sync()
+
+    assert result.error == NOT_CONNECTED
+    assert result.fetched == 0
+    assert store.saved == []  # the state row is never touched
+    assert connector.list_queries == []
+    assert connector.history_starts == []
+    assert connector.gets == []
+    assert service.is_syncing is False
+
+
+async def test_poll_loop_skips_until_an_account_is_linked():
+    """Two idle ticks write nothing; the tick after connecting syncs normally."""
+    clock = FakeClock()
+    connector = FakeConnector(
+        list_ids=["m1"], messages={"m1": _message("m1", "900")}, clock=clock
+    )
+    store = MemoryStore()
+    linked = False
+    service = _service(connector, store, clock=clock, account_linked=lambda: linked)
+    saved_per_tick: list[int] = []
+
+    async def sleep(seconds: float) -> None:
+        nonlocal linked
+        saved_per_tick.append(len(store.saved))
+        if len(saved_per_tick) == 2:
+            linked = True  # the user finishes OAuth between polls
+        if len(saved_per_tick) == 3:
+            raise asyncio.CancelledError
+        await asyncio.sleep(0)
+
+    service._sleep = sleep  # type: ignore[attr-defined]
+    with pytest.raises(asyncio.CancelledError):
+        await service.run_forever()
+
+    assert saved_per_tick[:2] == [0, 0]  # nothing written while not connected
+    assert connector.list_queries == ["newer_than:60d"]  # exactly one real sync
+    assert store.state.history_id == "900"
+    assert store.state.status == "idle"
+    assert store.state.last_error is None
+
+
+def _real_auth_service(tmp_path, http, store):
+    """Real auth service + REST connector over fake HTTP, wired like the app."""
+    from app.connectors.gmail import GmailRestConnector
+    from app.services.gmail_auth import GmailAuthService
+
+    auth = GmailAuthService(
+        client_id="cid", client_secret="sec", token_path=tmp_path / "t.json"
+    )
+    service = GmailSyncService(
+        connector=GmailRestConnector(credentials=auth, http_client=http),
+        state_store=store,
+        account_linked=auth.has_token,
+    )
+    return auth, service
+
+
+async def test_no_token_file_means_no_network_call_and_no_state(tmp_path):
+    """Through the real auth service: the missing token file is the gate."""
+    from tests.test_gmail_connector import FakeHttpClient, FakeResponse
+
+    http = FakeHttpClient()
+    http.add("/messages", FakeResponse(200, {"messages": []}))
+    store = MemoryStore()
+    auth, service = _real_auth_service(tmp_path, http, store)
+
+    result = await service.run_sync()
+
+    assert result.error == NOT_CONNECTED
+    assert http.requests == []
+    assert store.saved == []
+
+    # Once a token exists, behaviour is exactly what it was before #141.
+    auth.save_token({"access_token": "access-abc", "refresh_token": "refresh-abc"})
+    connected = await service.run_sync()
+
+    assert connected.error is None
+    assert connected.kind == "full"
+    assert len(http.requests) == 1
+    assert store.state.status == "idle"
+    assert store.state.last_full_sync_at is not None
+
+
+async def test_reauth_required_still_records_a_row_when_account_is_linked(tmp_path):
+    """A dead token is a real state the card needs: the row is still written."""
+    from tests.test_gmail_connector import FakeHttpClient
+
+    http = FakeHttpClient()
+    store = MemoryStore(SyncState(history_id="100"))
+    auth, service = _real_auth_service(tmp_path, http, store)
+    auth.save_token({"access_token": "access-abc", "refresh_token": "refresh-abc"})
+    auth.mark_reauth_required()
+
+    result = await service.run_sync()
+
+    assert result.error == REAUTH_REQUIRED
+    assert store.state.status == "error"
+    assert store.state.last_error == REAUTH_REQUIRED
+    assert http.requests == []
+
+
+async def test_purged_table_stays_empty_across_a_fresh_start_until_connected(
+    require_db, tmp_path
+):
+    """ADR-009: after the purge a restarted poll loop re-creates no row (#141)."""
+    from app.core.database import AsyncSessionLocal
+    from app.models.gmail_sync_state import GmailSyncStateRecord
+    from app.services.gmail_data import purge_gmail_data
+    from app.services.gmail_sync import PostgresSyncStateStore
+    from tests.test_gmail_connector import FakeHttpClient, FakeResponse
+    from tests.test_gmail_data import count
+
+    store = PostgresSyncStateStore(AsyncSessionLocal)
+    await store.save(SyncState(history_id="42", status="idle"))  # pre-purge row
+    await purge_gmail_data(AsyncSessionLocal)
+    try:
+        # "Restart": a brand-new service over the same database, no token file.
+        http = FakeHttpClient()
+        http.add("/messages", FakeResponse(200, {"messages": []}))
+        auth, service = _real_auth_service(tmp_path, http, store)
+        ticks = 0
+
+        async def sleep(seconds: float) -> None:
+            nonlocal ticks
+            ticks += 1
+            if ticks == 2:
+                raise asyncio.CancelledError
+
+        service._sleep = sleep  # type: ignore[attr-defined]
+        with pytest.raises(asyncio.CancelledError):
+            await service.run_forever()
+
+        assert ticks == 2  # two polls ran
+        assert await count(AsyncSessionLocal, GmailSyncStateRecord) == 0
+        assert http.requests == []
+
+        # Reconnect: the next sync creates the singleton row again.
+        auth.save_token({"access_token": "access-abc", "refresh_token": "refresh-abc"})
+        result = await service.run_sync()
+
+        assert result.error is None
+        assert await count(AsyncSessionLocal, GmailSyncStateRecord) == 1
+    finally:
+        await purge_gmail_data(AsyncSessionLocal)
 
 
 # --- default processor + Postgres store ----------------------------------
