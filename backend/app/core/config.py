@@ -214,8 +214,9 @@ class Settings(BaseSettings):
     )
 
     # CORS origins allowed to call the local API. The default covers
-    # Vite's common dev ports on localhost and loopback; deployments can
-    # override this with a JSON list in ``CORS_ORIGINS``.
+    # Vite's common dev ports and the Docker Compose nginx frontend (:3000,
+    # see infra/docker/docker-compose.yml) on localhost and loopback;
+    # deployments can override this with a JSON list in ``CORS_ORIGINS``.
     cors_origins: list[str] = Field(
         default=[
             "http://localhost:5175",
@@ -224,6 +225,8 @@ class Settings(BaseSettings):
             "http://localhost:5174",
             "http://127.0.0.1:5173",
             "http://127.0.0.1:5174",
+            "http://localhost:3000",
+            "http://127.0.0.1:3000",
         ],
         validation_alias=AliasChoices("CORS_ORIGINS", "cors_origins"),
     )
