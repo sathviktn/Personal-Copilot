@@ -360,6 +360,63 @@ class RagService:
             logger.exception("HyDE generation failed; embedding raw question")
             return _build_retrieval_query(question)
 
+    async def _try_answer(
+        self,
+        question: str,
+        docs: list[Document],
+        mode: str,
+        conversation_context: str | None,
+    ) -> QueryResponse | None:
+        """Answer from ``docs``; return ``None`` if the model refused.
+
+        ``None`` means "fall through to the next routing tier", which is how
+        the artifact and wiki tiers hand over to raw retrieval.
+        """
+        answer = await self.answerer.answer(
+            question, docs, mode=mode, conversation_context=conversation_context
+        )
+        if _is_refusal(answer, self.refusal):
+            return None
+        return QueryResponse(answer=answer, sources=_sources_from_documents(docs))
+
+    async def _artifact_docs(
+        self, retrieval_query: str, top_k: int, artifact_files: list[str]
+    ) -> list[Document]:
+        """Chunks from this chat's uploaded files, topped up with global hits."""
+        current_docs = await self.retriever.retrieve(
+            retrieval_query,
+            top_k=top_k,
+            namespace="raw",
+            file_paths=artifact_files,
+        )
+        global_docs = await self.retriever.retrieve(
+            retrieval_query,
+            top_k=_candidate_top_k(top_k, artifact_files),
+            namespace="raw",
+        )
+        return _merge_current_artifact_results(current_docs, global_docs, limit=top_k)
+
+    async def _answer_from_raw(
+        self,
+        question: str,
+        retrieval_query: str,
+        top_k: int,
+        mode: str,
+        conversation_context: str | None,
+    ) -> QueryResponse:
+        """Last tier: raw chunks, or the refusal (never with citations)."""
+        raw_docs = await self.retriever.retrieve(
+            retrieval_query, top_k=top_k, namespace="raw"
+        )
+        if not raw_docs:
+            return QueryResponse(answer=self.refusal, sources=[])
+        response = await self._try_answer(
+            question, raw_docs, mode, conversation_context
+        )
+        # A refusal must not cite the chunks that failed to answer it; otherwise
+        # the UI shows a SourceCard under "I don't have that information" (#13).
+        return response or QueryResponse(answer=self.refusal, sources=[])
+
     async def query(
         self,
         question: str,
@@ -374,64 +431,29 @@ class RagService:
 
         retrieval_query = await self._retrieval_query(question)
         cleaned_artifacts = _clean_artifact_files(artifact_files or [])
-        candidate_top_k = _candidate_top_k(top_k, cleaned_artifacts)
-
         if cleaned_artifacts:
-            current_docs = await self.retriever.retrieve(
-                retrieval_query,
-                top_k=top_k,
-                namespace="raw",
-                file_paths=cleaned_artifacts,
+            artifact_docs = await self._artifact_docs(
+                retrieval_query, top_k, cleaned_artifacts
             )
-            global_docs = await self.retriever.retrieve(
-                retrieval_query,
-                top_k=candidate_top_k,
-                namespace="raw",
-            )
-            raw_docs = _merge_current_artifact_results(
-                current_docs, global_docs, limit=top_k
-            )
-            if raw_docs:
-                raw_answer = await self.answerer.answer(
-                    question, raw_docs, mode=mode,
-                    conversation_context=conversation_context,
+            if artifact_docs and (
+                response := await self._try_answer(
+                    question, artifact_docs, mode, conversation_context
                 )
-                if not _is_refusal(raw_answer, self.refusal):
-                    return QueryResponse(
-                        answer=raw_answer,
-                        sources=_sources_from_documents(raw_docs),
-                    )
+            ):
+                return response
 
         wiki_docs = await self.retriever.retrieve(
             retrieval_query, top_k=top_k, namespace="wiki"
         )
-        if wiki_docs:
-            wiki_answer = await self.answerer.answer(
-                question, wiki_docs, mode=mode,
-                conversation_context=conversation_context,
+        if wiki_docs and (
+            response := await self._try_answer(
+                question, wiki_docs, mode, conversation_context
             )
-            if not _is_refusal(wiki_answer, self.refusal):
-                return QueryResponse(
-                    answer=wiki_answer,
-                    sources=_sources_from_documents(wiki_docs),
-                )
+        ):
+            return response
 
-        raw_docs = await self.retriever.retrieve(
-            retrieval_query, top_k=top_k, namespace="raw"
-        )
-        if not raw_docs:
-            return QueryResponse(answer=self.refusal, sources=[])
-
-        raw_answer = await self.answerer.answer(
-            question, raw_docs, mode=mode, conversation_context=conversation_context
-        )
-        # A refusal must not cite the chunks that failed to answer it; otherwise
-        # the UI shows a SourceCard under "I don't have that information" (#13).
-        if _is_refusal(raw_answer, self.refusal):
-            return QueryResponse(answer=self.refusal, sources=[])
-        return QueryResponse(
-            answer=raw_answer,
-            sources=_sources_from_documents(raw_docs),
+        return await self._answer_from_raw(
+            question, retrieval_query, top_k, mode, conversation_context
         )
 
 
