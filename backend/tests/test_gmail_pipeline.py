@@ -39,9 +39,9 @@ FIXTURES = Path(__file__).parent / "eval" / "fixtures" / "emails"
 PREFIX = "msg-pipe-"
 NOW = datetime(2026, 12, 3, 3, 0, tzinfo=UTC)
 
-SECRET = "SECRET-BODY-MARKER-9f3a"
-BILL_BODY = f"Total amount due: $184.20\nDue date: 18 December 2026\n{SECRET}"
-NEWSLETTER_BODY = f"Five tips for a calmer inbox this week.\n{SECRET}"
+MARKER = "BODY-MARKER-NEVER-LOGGED"
+BILL_BODY = f"Total amount due: $184.20\nDue date: 18 December 2026\n{MARKER}"
+NEWSLETTER_BODY = f"Five tips for a calmer inbox this week.\n{MARKER}"
 
 
 def _message(
@@ -182,8 +182,8 @@ def test_extraction_input_and_prefilter_input_map_fields_verbatim() -> None:
 
 def _assert_body_not_logged(caplog: pytest.LogCaptureFixture) -> None:
     for record in caplog.records:
-        assert SECRET not in record.getMessage()
-        assert SECRET not in str(record.args)
+        assert MARKER not in record.getMessage()
+        assert MARKER not in str(record.args)
 
 
 async def test_skip_and_none_paths_never_log_body(caplog) -> None:
@@ -197,7 +197,7 @@ async def test_skip_and_none_paths_never_log_body(caplog) -> None:
 
 async def test_error_path_never_logs_body(caplog) -> None:
     with caplog.at_level(logging.DEBUG):
-        processor = _processor(SpyLLM(error=ConnectionError(f"down {SECRET}")))
+        processor = _processor(SpyLLM(error=ConnectionError(f"down {MARKER}")))
         with pytest.raises(ConnectionError):
             await processor(_message("err"))
     _assert_body_not_logged(caplog)
