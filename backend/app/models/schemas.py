@@ -11,6 +11,7 @@ When adding a field, also update:
 * ``frontend/src/api/client.ts`` — the TypeScript mirror
 """
 
+from datetime import datetime
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
@@ -239,13 +240,23 @@ class WikiCompileResponse(BaseModel):
 
 
 class WikiStatusResponse(BaseModel):
-    """Snapshot of the current wiki compiler lifecycle state."""
+    """Snapshot of the current wiki compiler lifecycle state.
+
+    Staleness (#52) is derived from the chunks table, so it survives a
+    restart: ``raw_updated_at`` / ``wiki_updated_at`` are the newest
+    ``indexed_at`` per namespace, and ``stale`` is true when raw documents
+    exist and changed after the last compile (or the wiki was never built).
+    ``stale`` is ``None`` when the database could not be read.
+    """
 
     state: str
     pages: int
     chunks: int
     last_compiled_at: str | None = None
     error: str | None = None
+    stale: bool | None = None
+    raw_updated_at: datetime | None = None
+    wiki_updated_at: datetime | None = None
 
 
 class WatcherStatusResponse(BaseModel):

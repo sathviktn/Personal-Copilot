@@ -109,7 +109,7 @@ Queues an immediate LLM Wiki compile over currently indexed raw chunks. The comp
 
 ## `GET /wiki/status`
 
-Returns the wiki compiler lifecycle state.
+Returns the wiki compiler lifecycle state, plus whether the wiki is behind the raw documents (#52).
 
 ```json
 {
@@ -117,9 +117,14 @@ Returns the wiki compiler lifecycle state.
   "pages": 4,
   "chunks": 12,
   "last_compiled_at": "2026-06-09T12:00:00+00:00",
-  "error": null
+  "error": null,
+  "stale": true,
+  "raw_updated_at": "2026-06-10T08:30:00Z",
+  "wiki_updated_at": "2026-06-09T12:00:00Z"
 }
 ```
+
+`raw_updated_at` / `wiki_updated_at` are the newest `indexed_at` of `raw` / `wiki` chunks, read from Postgres, so they survive restarts (unlike `last_compiled_at`, which is in-memory). `stale` is `true` when raw documents exist and either changed after the last compile or no wiki was ever built; `null` if the database could not be read. With auto-compile off (the default), the sidebar shows a hint under **Compile wiki** while `stale` is true. Known gap: deleting a raw file alone does not mark the wiki stale.
 
 ## Watcher Endpoints
 

@@ -177,6 +177,16 @@ export interface WikiStatus {
   chunks: number;
   last_compiled_at: string | null;
   error: string | null;
+  /**
+   * #52: `true` when raw documents changed after the last compile (or the
+   * wiki was never built), so wiki-first answers may be out of date. `null`
+   * when the backend couldn't read it; optional for older backends.
+   */
+  stale?: boolean | null;
+  /** Newest raw-chunk `indexed_at` (ISO-8601), or null with no documents. */
+  raw_updated_at?: string | null;
+  /** Newest wiki-chunk `indexed_at` (= last successful compile), or null. */
+  wiki_updated_at?: string | null;
 }
 
 /** Response body of `GET /watcher/status` and watcher mutations. */
