@@ -1,7 +1,7 @@
 /**
- * Upcoming panel: bill reminders planned from Gmail, in three groups —
- * *Due*, *Upcoming (next 30 days)* and *Needs your check* (#80, design §7 of
- * `docs/proactive-assistant.md`).
+ * Upcoming panel: bill reminders planned from Gmail, in four groups —
+ * *Due*, *Upcoming (next 30 days)*, *Needs your check* (#80, design §7 of
+ * `docs/proactive-assistant.md`) and a collapsed *Later* (#146).
  *
  * Presentational, like `SourcesPanel`: the groups come from `useReminders`
  * and every button raises one `ReminderUpdateRequest` through `onAct`.
@@ -18,9 +18,22 @@
  *   - **The edit form sends only changed fields** (`buildEditRequest`) and
  *     stays open with the typed values when the save is rejected, so a 422
  *     doesn't throw away what the user typed.
+ *   - **Later is a collapsed disclosure, not a fourth always-open list**
+ *     (#146). Confirmed reminders due beyond 30 days must stay reachable and
+ *     actionable, but an annual renewal eleven months away should not push
+ *     this month's bills down the page. Its rows are the same `ReminderItem`
+ *     with the same buttons as Upcoming; an empty Later renders nothing.
  */
-import { Check, Clock, ExternalLink, Pencil, X } from "lucide-react";
-import { useState } from "react";
+import {
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Clock,
+  ExternalLink,
+  Pencil,
+  X,
+} from "lucide-react";
+import { useId, useState } from "react";
 import type { Reminder, ReminderUpdateRequest } from "../api/client";
 import type { ReminderGroups } from "../hooks/useReminders";
 import {
@@ -41,7 +54,7 @@ type ActHandler = (id: string, req: ReminderUpdateRequest) => Promise<boolean>;
 
 /** Props for {@link UpcomingPanel}. */
 export interface UpcomingPanelProps {
-  /** The three sorted lists from `useReminders`. */
+  /** The four sorted lists from `useReminders`. */
   groups: ReminderGroups;
   /** True until the first load settles. */
   loading: boolean;
@@ -90,7 +103,7 @@ function paletteFor(dark: boolean): Palette {
       };
 }
 
-/** Full-pane view of due, upcoming and needs-review bill reminders. */
+/** Full-pane view of due, upcoming, needs-review and later bill reminders. */
 export function UpcomingPanel({
   groups,
   loading,
@@ -101,8 +114,13 @@ export function UpcomingPanel({
 }: UpcomingPanelProps) {
   const dark = isDarkTheme(theme);
   const palette = paletteFor(dark);
+  // Later counts too (#146): a panel whose only reminders are far off is not
+  // empty, so it must not claim "No upcoming bills".
   const total =
-    groups.due.length + groups.upcoming.length + groups.needsReview.length;
+    groups.due.length +
+    groups.upcoming.length +
+    groups.needsReview.length +
+    groups.later.length;
 
   return (
     <div
@@ -170,6 +188,11 @@ export function UpcomingPanel({
             palette={palette}
             onAct={onAct}
           />
+          <LaterGroup
+            reminders={groups.later}
+            palette={palette}
+            onAct={onAct}
+          />
         </div>
       )}
     </div>
@@ -211,6 +234,65 @@ function ReminderGroup({
               key={reminder.id}
               reminder={reminder}
               kind={kind}
+              palette={palette}
+              onAct={onAct}
+            />
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+/** Props for {@link LaterGroup}. */
+interface LaterGroupProps {
+  /** Confirmed reminders due beyond the 30-day horizon, by due date. */
+  reminders: Reminder[];
+  palette: Palette;
+  onAct: ActHandler;
+}
+
+/**
+ * Collapsed "Later (n)" section for confirmed reminders due beyond 30 days
+ * (#146). Renders nothing when there are none — unlike the three main groups
+ * it has no empty hint, because "nothing later" is not worth a line.
+ *
+ * The heading wraps the toggle button (the WAI-ARIA disclosure pattern), so
+ * the count is announced as a heading like the other groups and the button
+ * carries `aria-expanded` / `aria-controls`.
+ */
+function LaterGroup({ reminders, palette, onAct }: LaterGroupProps) {
+  // Local, not lifted: it resets to collapsed whenever the panel is reopened,
+  // which is the default the issue asks for.
+  const [open, setOpen] = useState(false);
+  const listId = useId();
+  if (reminders.length === 0) return null;
+
+  const Chevron = open ? ChevronDown : ChevronRight;
+  return (
+    <section>
+      <h2 className="mb-2 text-sm font-semibold">
+        <button
+          type="button"
+          aria-expanded={open}
+          // Only while expanded: the list is unmounted when collapsed, and
+          // aria-controls must not point at an id that is not in the page.
+          aria-controls={open ? listId : undefined}
+          onClick={() => setOpen((prev) => !prev)}
+          className="flex items-center gap-1 text-sm font-semibold hover:underline"
+        >
+          <Chevron size={14} aria-hidden="true" />
+          Later ({reminders.length})
+        </button>
+      </h2>
+      {open && (
+        <ul id={listId} aria-label="Later" className="space-y-2">
+          {reminders.map((reminder) => (
+            <ReminderItem
+              key={reminder.id}
+              reminder={reminder}
+              // Same buttons as Upcoming: these are confirmed reminders.
+              kind="confirmed"
               palette={palette}
               onAct={onAct}
             />
