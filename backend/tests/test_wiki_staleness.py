@@ -62,9 +62,7 @@ async def test_stale_when_raw_changed_after_last_compile(client) -> None:
     body = client.get("/wiki/status").json()
 
     assert body["stale"] is True
-    assert datetime.fromisoformat(body["raw_updated_at"]) == T0 + timedelta(
-        minutes=5
-    )
+    assert datetime.fromisoformat(body["raw_updated_at"]) == T0 + timedelta(minutes=5)
     assert datetime.fromisoformat(body["wiki_updated_at"]) == T0
 
 

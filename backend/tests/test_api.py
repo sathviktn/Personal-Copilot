@@ -1201,10 +1201,7 @@ async def test_ingest_initializes_status_for_google_drive_background_task(
 
     assert resp == {"status": "started"}
     assert ingest_api._ingest_status.snapshot()["state"] == "running"
-    assert (
-        ingest_api._ingest_status.snapshot()["folder_label"]
-        == "Google Drive: root"
-    )
+    assert ingest_api._ingest_status.snapshot()["folder_label"] == "Google Drive: root"
     assert len(background.tasks) == 1
 
 
@@ -1919,9 +1916,7 @@ def test_merge_current_artifacts_yields_to_much_stronger_global_match() -> None:
     ]
 
 
-def test_query_grounded_answer(
-    require_ollama, seeded_db, client: TestClient
-) -> None:
+def test_query_grounded_answer(require_ollama, seeded_db, client: TestClient) -> None:
     """A question the seeded vault answers gets a real answer plus citations.
 
     Asks about skills (stated verbatim in ``sat-profile.md``). An earlier

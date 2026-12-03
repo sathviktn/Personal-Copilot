@@ -50,8 +50,12 @@ cd backend && uv run pytest -m eval -v
 # Single file
 cd backend && uv run pytest tests/test_parser.py -v
 
-# Lint
+# Lint + format (CI runs both; the format check fails on drift)
 cd backend && uv run ruff check .
+cd backend && uv run ruff format --check .
+
+# Optional: run the same checks (plus eslint) automatically on every commit
+uvx pre-commit install
 
 # Frontend checks (same as CI). `npm run test` runs Vitest with v8
 # coverage and prints a per-file table + summary (report-only, no

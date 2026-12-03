@@ -35,10 +35,10 @@ GOOGLE_DRIVE_FOLDER_MIME_TYPE = "application/vnd.google-apps.folder"
 GOOGLE_DRIVE_DOC_MIME_TYPE = "application/vnd.google-apps.document"
 GOOGLE_DRIVE_MARKDOWN_MIME_TYPES = {"text/markdown", "text/plain"}
 GOOGLE_DRIVE_PDF_MIME_TYPE = "application/pdf"
-SUPPORTED_GOOGLE_DRIVE_MIME_TYPES = (
-    GOOGLE_DRIVE_MARKDOWN_MIME_TYPES
-    | {GOOGLE_DRIVE_DOC_MIME_TYPE, GOOGLE_DRIVE_PDF_MIME_TYPE}
-)
+SUPPORTED_GOOGLE_DRIVE_MIME_TYPES = GOOGLE_DRIVE_MARKDOWN_MIME_TYPES | {
+    GOOGLE_DRIVE_DOC_MIME_TYPE,
+    GOOGLE_DRIVE_PDF_MIME_TYPE,
+}
 
 
 class GoogleDriveConnector:
@@ -178,9 +178,7 @@ class GoogleDriveConnector:
             response.raise_for_status()
             return [
                 Document(
-                    page_content=response.content.decode(
-                        "utf-8", errors="replace"
-                    ),
+                    page_content=response.content.decode("utf-8", errors="replace"),
                     metadata={"source": file_path},
                 )
             ]
@@ -194,9 +192,7 @@ class GoogleDriveConnector:
             response.raise_for_status()
             return [
                 Document(
-                    page_content=response.content.decode(
-                        "utf-8", errors="replace"
-                    ),
+                    page_content=response.content.decode("utf-8", errors="replace"),
                     metadata={"source": file_path},
                 )
             ]
@@ -214,6 +210,7 @@ class GoogleDriveConnector:
 
     async def _load_pdf_bytes(self, pdf_bytes: bytes, file_path: str) -> list[Document]:
         """Parse a Drive PDF through the same loader path used for local files."""
+
         def write_temp() -> Path:
             """Write Drive PDF bytes to a temp file off the event loop."""
             path: Path | None = None
