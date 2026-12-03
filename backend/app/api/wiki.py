@@ -4,7 +4,8 @@ Owns the wiki compiler's process-local state: a :class:`StatusStore`
 for the ``/wiki/status`` contract, a queued-follow-up flag so a compile
 requested mid-run happens exactly once afterwards, and a
 :class:`SingletonTask` implementing the debounce that the watcher and
-ingest flows use to auto-refresh the wiki after changes settle.
+ingest flows use to auto-refresh the wiki after changes settle — only
+when ``WIKI_AUTO_COMPILE_ENABLED`` is set (default off, #7).
 """
 
 import asyncio
@@ -15,6 +16,7 @@ from fastapi import APIRouter, BackgroundTasks, HTTPException
 from langchain_core.documents import Document
 from sqlalchemy import select
 
+from app.core.config import settings
 from app.core.database import AsyncSessionLocal
 from app.core.jobs import SingletonTask, StatusStore
 from app.models.chunk import ChunkRecord
@@ -104,7 +106,16 @@ async def _run_wiki_compile(*, status_reserved: bool = False) -> None:
 def _schedule_wiki_compile(
     debounce_seconds: float = WIKI_AUTO_COMPILE_DEBOUNCE_SECONDS,
 ) -> None:
-    """Debounce automatic wiki compiles so rapid edits settle first."""
+    """Debounce automatic wiki compiles so rapid edits settle first.
+
+    No-op unless ``settings.wiki_auto_compile_enabled`` is set: auto-compile
+    otherwise queues chat prompts (via ``rag_service``'s wiki-first lookup)
+    behind a local LLM job every time a file is ingested or changes. Raw
+    ingestion itself is untouched by this flag. Use ``POST /wiki/compile``
+    for an explicit, on-demand refresh.
+    """
+    if not settings.wiki_auto_compile_enabled:
+        return
 
     async def run_after_delay() -> None:
         if debounce_seconds > 0:

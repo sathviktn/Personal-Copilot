@@ -6,6 +6,9 @@ this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+- **Wiki auto-compile is now opt-in** (`WIKI_AUTO_COMPILE_ENABLED`, default `false`). Recompiling after every ingest/watcher change ran one local LLM call per source file and queued chat behind it. Refresh the wiki with `POST /wiki/compile` or the sidebar button, or set the flag to restore the old behaviour. Note: with the flag off, the wiki can lag behind raw documents until you recompile (#7).
+
 ## [0.5.0] - 2026-07-20
 
 ### Added

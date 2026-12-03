@@ -5,7 +5,7 @@ state that family needs (built on :mod:`app.core.jobs` primitives):
 
 * ``health`` — liveness + dependency probes
 * ``ingest`` — folder/upload ingestion and its progress store
-* ``wiki`` — LLM Wiki compile endpoints + debounced auto-compile
+* ``wiki`` — LLM Wiki compile endpoints + opt-in debounced auto-compile
 * ``watcher`` — folder watcher lifecycle + poll loop
 * ``google_drive`` — OAuth endpoints (experimental, disabled by default)
 * ``query`` — the grounded RAG query endpoint

@@ -150,6 +150,7 @@ CHUNK_OVERLAP=50
 MAX_UPLOAD_FILE_MB=10
 INGEST_CONCURRENCY=4
 WIKI_COMPILE_CONCURRENCY=2
+WIKI_AUTO_COMPILE_ENABLED=false  # off by default: auto-recompile would queue chat behind a local LLM job
 
 # Retrieval
 RETRIEVAL_MIN_SCORE=0.5
@@ -277,7 +278,7 @@ development, iteration speed, and retrieval quality — not infrastructure bread
 | Phase | What gets built | Key skills demonstrated |
 |---|---|---|
 | 1 — Foundation | TDD ingestion + RAG + FastAPI + React + Docker Compose + CI | LangChain, pgvector, TDD, FastAPI, Docker |
-| 2 — Consolidate & Complete (current) | LLM Wiki layer + watcher with debounced wiki auto-compile + local upload + experimental Google Drive connector + conversation persistence (PostgreSQL) + doc/code consolidation + small DeepEval golden set | Karpathy Wiki pattern, pragmatic descoping, eval-driven development |
+| 2 — Consolidate & Complete (current) | LLM Wiki layer + watcher with opt-in debounced wiki auto-compile + local upload + experimental Google Drive connector + conversation persistence (PostgreSQL) + doc/code consolidation + small DeepEval golden set | Karpathy Wiki pattern, pragmatic descoping, eval-driven development |
 | 3 — Retrieval Quality (core shipped) | Hybrid full-text + vector search with RRF ✔; HyDE behind a flag ✔; golden set as regression gate; cross-encoder reranking only if the golden set proves it's needed | Hybrid retrieval, evaluation, evidence-driven tuning |
 
 Cut deliberately (ADR-007): Terraform, Qdrant/BGE-M3 swap, ElevenLabs TTS
@@ -346,7 +347,7 @@ the `copilot_test` database is created automatically on first run.
 
 Shipped:
 - LLM Wiki layer (`WikiCompiler`, `namespace="wiki"` storage, wiki-first query routing with raw fallback)
-- Polling folder watcher with debounced wiki auto-compile after changes settle (real, not just documented)
+- Polling folder watcher with debounced wiki auto-compile after changes settle — opt-in via `WIKI_AUTO_COMPILE_ENABLED` (default off since #7, so chat isn't queued behind local LLM compile jobs)
 - Browser folder upload ingestion with per-file progress + `/ingest/status` polling
 - Google Drive OAuth + readonly BFS connector — **real, but experimental and disabled by default** (`GOOGLE_DRIVE_ENABLED=false`); not a stub
 - ARM64 Docker stack; `make reset-db`

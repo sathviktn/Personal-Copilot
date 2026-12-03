@@ -118,7 +118,7 @@ Returns the wiki compiler lifecycle state.
 
 ## Watcher Endpoints
 
-The folder watcher can still be controlled manually, but successful local-folder ingests now auto-start it for that folder. The watcher only reprocesses changed or deleted supported files, then schedules a debounced wiki rebuild. It accepts external document folders and this repo's gitignored `workspace/` folder; it rejects application source folders so README/docs changes do not get treated as personal knowledge.
+The folder watcher can still be controlled manually, but successful local-folder ingests now auto-start it for that folder. The watcher only reprocesses changed or deleted supported files; a debounced wiki rebuild follows only when `WIKI_AUTO_COMPILE_ENABLED=true`. It accepts external document folders and this repo's gitignored `workspace/` folder; it rejects application source folders so README/docs changes do not get treated as personal knowledge.
 
 ```http
 POST /watcher/start
@@ -135,7 +135,7 @@ GET  /watcher/status
 }
 ```
 
-Watcher events re-ingest raw documents and then schedule a debounced wiki rebuild automatically — no manual compile call is needed. `POST /wiki/compile` remains available as an immediate manual override.
+Watcher events re-ingest raw documents. A debounced wiki rebuild is scheduled afterwards only when `WIKI_AUTO_COMPILE_ENABLED=true` (default `false`); otherwise refresh the wiki with `POST /wiki/compile`.
 
 ## Sources Endpoints
 

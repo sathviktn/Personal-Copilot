@@ -6,8 +6,9 @@ safety rule that keeps watching focused on user documents: external
 folders and this repo's gitignored ``workspace/`` are allowed, the
 application source tree is not.
 
-Watcher-detected changes re-ingest a single file and then schedule the
-debounced wiki auto-compile via :mod:`app.api.wiki`.
+Watcher-detected changes re-ingest a single file and then request the
+debounced wiki auto-compile via :mod:`app.api.wiki` (opt-in through
+``WIKI_AUTO_COMPILE_ENABLED``).
 """
 
 import asyncio
