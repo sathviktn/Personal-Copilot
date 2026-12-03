@@ -87,7 +87,8 @@ personal-copilot/
 │   │   ├── main.py                  ← app factory, lifespan, CORS, router wiring
 │   │   ├── api/                     ← one route module per feature area
 │   │   │   ├── health.py, query.py, ingest.py, wiki.py, sources.py,
-│   │   │   ├── watcher.py, google_drive.py, conversations.py
+│   │   │   ├── watcher.py, google_drive.py, conversations.py,
+│   │   │   ├── reminders.py         ← GET list + PATCH confirm/edit/done/dismiss/snooze (#79)
 │   │   ├── core/
 │   │   │   ├── config.py            ← Pydantic Settings (loads .env)
 │   │   │   ├── database.py          ← async SQLAlchemy + pgvector bootstrap

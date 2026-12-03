@@ -92,6 +92,26 @@ def compute_remind_at(
 
 
 @dataclass(frozen=True)
+class Timing:
+    """When a dated, confirmed bill should surface, and how it looks now.
+
+    Shared by the planner and the Reminders API (#79) so "confirm" and
+    "edit" apply exactly the timing rules the planner uses.
+
+    Attributes:
+        remind_at: UTC instant of ``REMINDER_TIME_OF_DAY`` local time,
+            ``REMINDER_LEAD_DAYS`` before the due date.
+        state: ``"due"`` if ``remind_at`` has passed or the bill is overdue,
+            else ``"scheduled"``.
+        overdue: The due date is before *today in* ``REMINDER_TIMEZONE``.
+    """
+
+    remind_at: datetime
+    state: str
+    overdue: bool
+
+
+@dataclass(frozen=True)
 class _Plan:
     """The column values the planner decided for one fact."""
 
@@ -144,28 +164,46 @@ class ReminderPlanner:
 
     def _decide(self, fact: EmailFactRecord) -> _Plan:
         """Pick key, dates and state for a (non-receipt) fact."""
-        now = self.clock()
-        today = now.astimezone(self.tz).date()
         if fact.due_date is None:
+            now = self.clock()
             # Placeholder values keep NOT NULL columns and the Upcoming sort
             # meaningful: the local day the email arrived, surfaced now.
             arrived = fact.received_at.astimezone(self.tz).date()
             return _Plan(
-                _key_for(fact), _title(fact), arrived, now, "needs_review", False
+                fact_dedupe_key(fact),
+                fact_title(fact),
+                arrived,
+                now,
+                "needs_review",
+                False,
             )
-        remind_at = compute_remind_at(
-            fact.due_date, self.lead_days, self.time_of_day, self.tz
-        )
-        overdue = fact.due_date < today
-        if fact.confidence != "high":
-            state = "needs_review"
-        elif overdue or remind_at <= now:
-            state = "due"
-        else:
-            state = "scheduled"
+        timing = self.timing_for(fact.due_date)
+        # Low-confidence facts wait for the user; timing is still computed so
+        # the row sorts by its real reminder time in the Upcoming panel.
+        state = timing.state if fact.confidence == "high" else "needs_review"
         return _Plan(
-            _key_for(fact), _title(fact), fact.due_date, remind_at, state, overdue
+            fact_dedupe_key(fact),
+            fact_title(fact),
+            fact.due_date,
+            timing.remind_at,
+            state,
+            timing.overdue,
         )
+
+    def timing_for(self, due_date: date) -> Timing:
+        """Apply the global timing rule (decision 4) to ``due_date`` at "now".
+
+        Returns:
+            The UTC ``remind_at``, whether the bill is overdue (by the *local*
+            date), and the state a confirmed reminder should be in right now.
+        """
+        now = self.clock()
+        remind_at = compute_remind_at(
+            due_date, self.lead_days, self.time_of_day, self.tz
+        )
+        overdue = due_date < now.astimezone(self.tz).date()
+        state = "due" if overdue or remind_at <= now else "scheduled"
+        return Timing(remind_at, state, overdue)
 
     async def _drop_stale(
         self, session: AsyncSession, fact_id: UUID, keep_key: str | None
@@ -210,15 +248,21 @@ class ReminderPlanner:
         return (await session.execute(upsert)).scalar_one()
 
 
-def _key_for(fact: EmailFactRecord) -> str:
-    """Content key when all four fields exist, else a per-fact key."""
+def fact_dedupe_key(fact: EmailFactRecord) -> str:
+    """Content key when all four fields exist, else a per-fact ``fact:<uuid>`` key.
+
+    Public because the Reminders API (#79) recomputes it after a user edit.
+    """
     if fact.payee and fact.amount is not None and fact.currency and fact.due_date:
         return dedupe_key(fact.payee, fact.amount, fact.currency, fact.due_date)
     return f"fact:{fact.id}"
 
 
-def _title(fact: EmailFactRecord) -> str:
-    """Human title, e.g. ``Southbank Energy: AUD 184.20 due 18 Dec 2026 (autopay)``."""
+def fact_title(fact: EmailFactRecord) -> str:
+    """Human title, e.g. ``Southbank Energy: AUD 184.20 due 18 Dec 2026 (autopay)``.
+
+    Public because the Reminders API (#79) re-titles a reminder after an edit.
+    """
     payee = fact.payee or "Unknown payee"
     money = (
         f"{fact.currency or ''} {fact.amount:.2f}".strip()
