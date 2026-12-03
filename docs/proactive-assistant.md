@@ -114,6 +114,15 @@ Follows Google's "Synchronize clients with Gmail" guide. [2]
   stored and the next poll repeats the (cheap, empty) full sync until
   mail appears. A message deleted between `history.list` and
   `messages.get` (404) is skipped, not fatal.
+- **Processor seam, wired in #132** (`services/gmail_pipeline.py`):
+  `GmailPipelineProcessor` is the `MessageProcessor` that
+  `api/gmail.py::_get_sync_service()` passes to the sync, chaining §3 →
+  §4 → §5 per message: `prefilter` (skip non-candidates; `low_priority`
+  still extracted) → `FactExtractor.extract` → `save_fact` +
+  `ReminderPlanner.plan` in one short transaction. An extractor
+  transport error propagates so the sync keeps its cursor; `none` and
+  rejected results return normally. The body is never logged or
+  persisted. `CountingProcessor` remains only as the in-code test default.
 - Bodies: prefer `text/plain` part; fall back to `text/html` stripped to
   text. Decoded text lives only in memory for the duration of
   pre-filter + extraction.
