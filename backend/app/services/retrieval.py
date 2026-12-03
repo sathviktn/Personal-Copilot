@@ -42,6 +42,7 @@ from langchain_core.documents import Document
 from sqlalchemy import func, select
 from sqlalchemy.sql.elements import ColumnElement
 
+from app.core import health_state
 from app.core.config import settings
 from app.core.database import AsyncSessionLocal
 from app.models.chunk import ChunkRecord
@@ -269,14 +270,17 @@ class RetrievalService:
         try:
             async with AsyncSessionLocal() as session:
                 result = await session.execute(stmt)
-                return list(result.all())
-        except Exception:
+                rows = list(result.all())
+        except Exception as exc:
             # An all-stop-word question can yield an empty tsquery, which
             # some Postgres versions reject. The keyword leg is an
             # enhancement — degrade to vector-only rather than failing
-            # the whole query.
+            # the whole query, but surface it in /health (#32).
             logger.exception("full-text retrieval leg failed; using vector only")
+            health_state.record_hybrid_search(health_state.describe_exception(exc))
             return []
+        health_state.record_hybrid_search(None)
+        return rows
 
     def _fuse(
         self,
