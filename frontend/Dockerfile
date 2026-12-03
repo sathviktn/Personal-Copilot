@@ -1,4 +1,5 @@
-FROM --platform=linux/arm64 node:20-alpine AS build
+# Keep the major in sync with frontend/.nvmrc (enforced by backend/tests/test_node_version.py).
+FROM --platform=linux/arm64 node:26-alpine AS build
 
 WORKDIR /app
 
