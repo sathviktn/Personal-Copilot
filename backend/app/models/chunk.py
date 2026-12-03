@@ -23,7 +23,7 @@ from datetime import datetime
 from uuid import UUID, uuid4
 
 from pgvector.sqlalchemy import Vector
-from sqlalchemy import DateTime, Integer, String, Text
+from sqlalchemy import DateTime, Index, Integer, String, Text, text
 from sqlalchemy.dialects.postgresql import UUID as PGUUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -42,6 +42,18 @@ class ChunkRecord(Base):
 
     __tablename__ = "chunks"
 
+    # GIN index for the hybrid-search full-text leg. Declared on the model
+    # (not only in the baseline migration) so Alembic autogenerate and the
+    # drift test in tests/test_migrations.py see it. The expression must
+    # match services/retrieval.py's ``to_tsvector('english', content)``.
+    __table_args__ = (
+        Index(
+            "ix_chunks_content_fts",
+            text("to_tsvector('english', content)"),
+            postgresql_using="gin",
+        ),
+    )
+
     # Surrogate primary key. UUIDs avoid the "what file/chunk did row 42
     # come from?" ambiguity that integer PKs invite, and let new rows be
     # generated client-side without a round-trip to the DB.
@@ -54,7 +66,7 @@ class ChunkRecord(Base):
     file_path: Mapped[str] = mapped_column(String(1024), nullable=False, index=True)
 
     # 1-indexed page number. Always 1 for non-paginated formats (Markdown,
-    # plain text). PyPDFLoader emits 0-indexed pages, which the ingestion
+    # plain text). PdfLoader emits 0-indexed pages, which the ingestion
     # service converts to 1-indexed for human-friendly citations.
     page_number: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
 
@@ -82,7 +94,7 @@ class ChunkRecord(Base):
     # multi-source dashboard. Nullable: rows from the older single-shot
     # `/ingest` endpoint and wiki-namespace rows (synthesized from ALL raw
     # chunks, not owned by one source) have no single source. No DB-level
-    # FK constraint — see core/database.py's idempotent-ALTER philosophy;
+    # FK constraint: chunks outlive a missing source row harmlessly, and
     # deletion is an explicit application-level statement instead.
     source_id: Mapped[UUID | None] = mapped_column(
         PGUUID(as_uuid=True), nullable=True, index=True

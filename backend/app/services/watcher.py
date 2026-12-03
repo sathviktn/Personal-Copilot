@@ -4,10 +4,17 @@ Phase 2 starts watching after a successful local-folder ingest rather
 than at app boot. This service stores a simple mtime snapshot and
 exposes ``poll_once`` so FastAPI can run a small background polling loop
 without adding a platform-specific filesystem observer dependency.
+
+Debounce is *coalescing* (#36): changed paths accumulate in a pending set
+across polls and are handed to ``on_batch`` as ONE list once the folder
+has been quiet for ``debounce_seconds``. A bulk copy/move of 50 files is
+therefore one batch job, not 50 sleeping tasks and 50 re-ingests. The
+clock is injectable so tests can drive time without sleeping.
 """
 
 import asyncio
 import os
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -28,19 +35,34 @@ class WatcherStatus:
 
 
 class WatcherService:
-    """Small watcher state machine with debounced per-file change handling."""
+    """Small watcher state machine that dispatches debounced change batches."""
 
     def __init__(
         self,
         folder_path: Path,
-        on_change: Callable[[Path], object],
+        on_batch: Callable[[list[Path]], object],
         debounce_seconds: float = 1.0,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
+        """Create an idle watcher.
+
+        Args:
+            folder_path: Folder to scan recursively.
+            on_batch: Called with every changed/deleted supported path once
+                changes settle; may be sync or async.
+            debounce_seconds: Quiet period required before a batch flushes.
+                ``0`` flushes on the same poll that saw the changes.
+            clock: Monotonic time source (injectable for tests).
+        """
         self.folder_path = Path(folder_path)
-        self.on_change = on_change
+        self.on_batch = on_batch
         self.debounce_seconds = debounce_seconds
+        self._clock = clock
         self._status = WatcherStatus(folder_path=str(self.folder_path))
         self._seen: dict[Path, float] = {}
+        # Insertion-ordered set of paths waiting for the folder to settle.
+        self._pending: dict[Path, None] = {}
+        self._last_change_at: float | None = None
 
     def start(self) -> WatcherStatus:
         """Mark the watcher running and snapshot the current files."""
@@ -63,39 +85,43 @@ class WatcherService:
             error=self._status.error,
         )
 
-    async def handle_path_changed(self, path: Path) -> None:
-        """Debounce and process one changed path if it is supported."""
-        path = Path(path)
-        if path.suffix.lower() not in SUPPORTED_SUFFIXES:
-            return
-        if self.debounce_seconds > 0:
-            await asyncio.sleep(self.debounce_seconds)
-        self._status.last_event_path = str(path)
-        result = self.on_change(path)
-        if asyncio.iscoroutine(result):
-            await result
-
     def snapshot(self) -> None:
         """Record current supported files and mtimes without dispatching."""
         self._seen = self._scan_files()
 
     async def poll_once(self) -> None:
-        """Scan once and dispatch files whose mtimes changed since snapshot."""
+        """Scan once, queue changed/deleted paths, flush the batch if settled."""
         if self._status.state != "running":
             return
         try:
             current = await asyncio.to_thread(self._scan_files)
-            changed = [
-                path
-                for path, mtime in current.items()
-                if self._seen.get(path) != mtime
-            ]
-            deleted = [path for path in self._seen if path not in current]
-            self._seen = current
-            for path in changed + deleted:
-                await self.handle_path_changed(path)
         except OSError as exc:
             self.mark_error(str(exc))
+            return
+        changed = [p for p, mtime in current.items() if self._seen.get(p) != mtime]
+        deleted = [p for p in self._seen if p not in current]
+        self._seen = current
+        if changed or deleted:
+            self._pending.update(dict.fromkeys(changed + deleted))
+            # Any new change restarts the quiet-period timer.
+            self._last_change_at = self._clock()
+        await self._flush_if_settled()
+
+    async def _flush_if_settled(self) -> None:
+        """Hand every pending path to ``on_batch`` once the folder is quiet."""
+        if not self._pending or self._last_change_at is None:
+            return
+        if self._clock() - self._last_change_at < self.debounce_seconds:
+            return
+        batch = sorted(self._pending)
+        # Clear before dispatch: a failing batch is logged by the callback,
+        # not retried forever on every poll.
+        self._pending.clear()
+        self._last_change_at = None
+        self._status.last_event_path = str(batch[-1])
+        result = self.on_batch(batch)
+        if asyncio.iscoroutine(result):
+            await result
 
     def mark_error(self, error: str) -> None:
         """Mark the watcher failed so status callers can surface the issue."""

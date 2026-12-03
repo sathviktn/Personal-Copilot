@@ -15,12 +15,53 @@ import os
 from collections.abc import Iterable
 from pathlib import Path
 
-from langchain_community.document_loaders import PyPDFLoader, TextLoader
 from langchain_core.documents import Document
 
 # The single source of truth for ingestable file types. The watcher and
 # the browser-upload endpoint import THIS set — never redefine it there.
 SUPPORTED_SUFFIXES = frozenset({".md", ".txt", ".pdf", ".docx", ".pptx"})
+
+
+class TextLoader:
+    """Markdown / plain-text loader: the whole file as one UTF-8 Document.
+
+    Replaces ``langchain_community``'s TextLoader (#18: that package is
+    sunset upstream); reading a file needs no dependency.
+    """
+
+    def __init__(self, path: str) -> None:
+        self.path = path
+
+    def load(self) -> list[Document]:
+        """Return one Document with the file's decoded text."""
+        text = Path(self.path).read_text(encoding="utf-8")
+        return [Document(page_content=text, metadata={"source": self.path})]
+
+
+class PdfLoader:
+    """PDF loader on ``pypdf``: one Document per page.
+
+    Keeps the contract ``langchain_community``'s PyPDFLoader established and
+    ingestion relies on: ``metadata["page"]`` is the 0-indexed page number
+    (converted to 1-indexed ``page_number`` for citations), ``source`` is
+    the path. Empty pages are kept so page numbering never shifts.
+    """
+
+    def __init__(self, path: str) -> None:
+        self.path = path
+
+    def load(self) -> list[Document]:
+        """Return one Document per page with its extracted text."""
+        from pypdf import PdfReader
+
+        reader = PdfReader(self.path)
+        return [
+            Document(
+                page_content=page.extract_text() or "",
+                metadata={"source": self.path, "page": index},
+            )
+            for index, page in enumerate(reader.pages)
+        ]
 
 
 class DocxLoader:
@@ -46,16 +87,14 @@ class DocxLoader:
                 if cells:
                     # Tab-join keeps table rows readable as one line each.
                     parts.append("\t".join(cells))
-        return [
-            Document(page_content="\n".join(parts), metadata={"source": self.path})
-        ]
+        return [Document(page_content="\n".join(parts), metadata={"source": self.path})]
 
 
 class PptxLoader:
     """PowerPoint (.pptx) loader: one Document per slide.
 
-    Slides map onto the ``page`` metadata convention PyPDFLoader
-    established (0-indexed; ingestion converts to 1-indexed), so slide
+    Slides map onto the ``page`` metadata convention :class:`PdfLoader`
+    uses (0-indexed; ingestion converts to 1-indexed), so slide
     numbers show up in citations exactly like PDF pages do.
     """
 
@@ -173,7 +212,7 @@ class LocalFolderConnector:
     @staticmethod
     def _loader_for(
         path: Path,
-    ) -> TextLoader | PyPDFLoader | DocxLoader | PptxLoader | None:
+    ) -> TextLoader | PdfLoader | DocxLoader | PptxLoader | None:
         """Return a loader instance for the given file, or None.
 
         Returning ``None`` is how ``list_documents`` discovers and
@@ -186,10 +225,10 @@ class LocalFolderConnector:
             # Explicit UTF-8 encoding because LangChain's default
             # behaviour on Windows is locale-dependent and silently
             # mangles non-ASCII text.
-            return TextLoader(str(path), encoding="utf-8")
+            return TextLoader(str(path))
         if suffix == ".pdf":
-            # PyPDFLoader handles per-page splitting and encrypted PDFs.
-            return PyPDFLoader(str(path))
+            # PdfLoader splits per page (pypdf).
+            return PdfLoader(str(path))
         if suffix == ".docx":
             return DocxLoader(str(path))
         if suffix == ".pptx":

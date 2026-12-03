@@ -1,0 +1,37 @@
+# nginx site for the built frontend (#28). Rendered at container start by the
+# nginx image's envsubst entrypoint: ${API_ORIGIN} is replaced with the
+# VITE_API_URL the bundle was built with (see ../Dockerfile); nginx's own
+# $variables are left alone because only *defined* env vars are substituted.
+#
+# Security headers live at server level ONLY: nginx discards every inherited
+# add_header in a block that declares its own, so a location-level add_header
+# would silently strip the CSP (guarded by backend/tests/test_frontend_nginx.py).
+server {
+    listen 80;
+    server_name _;
+    root /usr/share/nginx/html;
+    index index.html;
+
+    # Don't advertise the nginx version in headers or error pages.
+    server_tokens off;
+
+    # CSP: the Vite bundle is same-origin JS/CSS with no inline scripts, no
+    # eval and no third-party assets, so everything is 'self'.
+    # - style-src: React's style={...} sets CSSOM properties, which CSP does
+    #   not restrict, so no 'unsafe-inline' is needed.
+    # - img-src data:: small inline icons/SVGs some components may emit.
+    # - connect-src: the backend API origin baked into the bundle.
+    # - frame-ancestors 'none': nothing may frame the app (clickjacking).
+    add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self' ${API_ORIGIN}; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'" always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header Referrer-Policy "no-referrer" always;
+    # Legacy twin of frame-ancestors for browsers that predate CSP level 2.
+    add_header X-Frame-Options "DENY" always;
+    add_header Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()" always;
+    add_header Cross-Origin-Opener-Policy "same-origin" always;
+
+    location / {
+        # SPA fallback: unknown paths serve index.html so client routing works.
+        try_files $uri $uri/ /index.html;
+    }
+}

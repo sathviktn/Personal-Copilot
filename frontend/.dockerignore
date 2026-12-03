@@ -1,0 +1,4 @@
+# Keep host artifacts out of the image: `COPY . .` would overwrite the
+# Linux `npm ci` install with host (e.g. macOS) node_modules (#20).
+node_modules
+dist

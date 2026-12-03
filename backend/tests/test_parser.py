@@ -1,16 +1,16 @@
 """Tests for document parsing via LocalFolderConnector.
 
 Covers Markdown + PDF extraction, hidden-folder skipping, and metadata
-preservation. The connector is built on LangChain's TextLoader and
-PyPDFLoader under the hood.
+preservation. Text and PDF loading are hand-rolled on the stdlib and
+``pypdf`` (#18: ``langchain-community`` is sunset upstream).
 """
 
 import inspect
+import re
 from pathlib import Path
 from typing import get_type_hints
 
 import pytest
-from langchain_community.document_loaders import PyPDFLoader, TextLoader
 
 
 def _build_minimal_pdf(text: str) -> bytes:
@@ -202,9 +202,14 @@ def test_loader_for_return_type_is_documented() -> None:
 
     hints = get_type_hints(LocalFolderConnector._loader_for)
 
-    from app.connectors.local_folder import DocxLoader, PptxLoader
+    from app.connectors.local_folder import (
+        DocxLoader,
+        PdfLoader,
+        PptxLoader,
+        TextLoader,
+    )
 
-    assert hints["return"] == TextLoader | PyPDFLoader | DocxLoader | PptxLoader | None
+    assert hints["return"] == TextLoader | PdfLoader | DocxLoader | PptxLoader | None
 
 
 def test_txt_files_load_with_relative_source(tmp_path: Path) -> None:
@@ -255,9 +260,7 @@ def test_pptx_files_load_one_document_per_slide(tmp_path: Path) -> None:
     prs = Presentation()
     for slide_text in ("Roadmap overview", "Phase three retrieval quality"):
         slide = prs.slides.add_slide(prs.slide_layouts[6])  # blank layout
-        box = slide.shapes.add_textbox(
-            Inches(1), Inches(1), Inches(8), Inches(1)
-        )
+        box = slide.shapes.add_textbox(Inches(1), Inches(1), Inches(8), Inches(1))
         box.text_frame.text = slide_text
     prs.save(str(tmp_path / "deck.pptx"))
 
@@ -281,3 +284,46 @@ def test_supported_suffixes_is_the_single_source_of_truth() -> None:
     assert {".md", ".pdf", ".txt", ".docx", ".pptx"} <= SUPPORTED_SUFFIXES
     assert watcher_service.SUPPORTED_SUFFIXES is SUPPORTED_SUFFIXES
     assert ingest_api.SUPPORTED_UPLOAD_SUFFIXES is SUPPORTED_SUFFIXES
+
+
+def test_pdf_loader_emits_zero_indexed_page_per_page(tmp_path: Path) -> None:
+    """PdfLoader keeps PyPDFLoader's contract: one Document per page, ``page``
+    0-indexed (ingestion adds 1 for citations), ``source`` = the file path."""
+    from app.connectors.local_folder import PdfLoader
+
+    pdf = tmp_path / "report.pdf"
+    pdf.write_bytes(_build_minimal_pdf("Quarterly numbers"))
+
+    docs = PdfLoader(str(pdf)).load()
+
+    assert len(docs) == 1
+    assert docs[0].metadata == {"source": str(pdf), "page": 0}
+    assert "Quarterly numbers" in docs[0].page_content
+
+
+def test_text_loader_reads_utf8(tmp_path: Path) -> None:
+    """TextLoader decodes UTF-8 (non-ASCII notes must survive ingestion)."""
+    from app.connectors.local_folder import TextLoader
+
+    note = tmp_path / "café.md"
+    note.write_text("Résumé — naïve façade ✓", encoding="utf-8")
+
+    (doc,) = TextLoader(str(note)).load()
+
+    assert doc.page_content == "Résumé — naïve façade ✓"
+    assert doc.metadata == {"source": str(note)}
+
+
+def test_app_no_longer_imports_langchain_community() -> None:
+    """``langchain-community`` is sunset upstream (repo archived Jun 2026)."""
+    app_dir = Path(__file__).resolve().parents[1] / "app"
+    offenders = [
+        str(path.relative_to(app_dir))
+        for path in app_dir.rglob("*.py")
+        if re.search(
+            r"^\s*(?:from|import)\s+langchain_community\b",
+            path.read_text(),
+            re.MULTILINE,
+        )
+    ]
+    assert offenders == []

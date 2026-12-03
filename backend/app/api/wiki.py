@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException
 from langchain_core.documents import Document
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from app.core.config import settings
 from app.core.database import AsyncSessionLocal
@@ -50,12 +50,16 @@ async def _raw_documents_from_db() -> list[Document]:
     """Load raw chunk rows as documents for wiki compilation."""
     async with AsyncSessionLocal() as session:
         rows = (
-            await session.execute(
-                select(ChunkRecord)
-                .where(ChunkRecord.namespace == "raw")
-                .order_by(ChunkRecord.file_path, ChunkRecord.chunk_index)
+            (
+                await session.execute(
+                    select(ChunkRecord)
+                    .where(ChunkRecord.namespace == "raw")
+                    .order_by(ChunkRecord.file_path, ChunkRecord.chunk_index)
+                )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
     return [
         Document(
             page_content=row.content,
@@ -138,7 +142,40 @@ async def compile_wiki(background: BackgroundTasks) -> WikiCompileResponse:
     return WikiCompileResponse(status="started")
 
 
+async def _namespace_freshness() -> dict[str, datetime]:
+    """Return the newest ``indexed_at`` per chunk namespace (``raw``/``wiki``).
+
+    Every successful compile rewrites the wiki rows (the index page carries
+    a fresh ``updated:`` stamp), so the wiki maximum is the last compile
+    time. Known gap: deleting a raw file removes rows without bumping the
+    raw maximum, so a deletion alone does not mark the wiki stale.
+    """
+    async with AsyncSessionLocal() as session:
+        rows = await session.execute(
+            select(ChunkRecord.namespace, func.max(ChunkRecord.indexed_at))
+            .where(ChunkRecord.namespace.in_(("raw", "wiki")))
+            .group_by(ChunkRecord.namespace)
+        )
+        return {namespace: newest for namespace, newest in rows.all()}
+
+
+async def _staleness() -> dict:
+    """Build the #52 staleness fields; unknown (``None``) if the DB fails."""
+    try:
+        newest = await _namespace_freshness()
+    except Exception:
+        # Status is polled every few seconds; a DB hiccup must not break it.
+        logger.warning("could not read wiki staleness", exc_info=True)
+        return {"stale": None}
+    raw, wiki_at = newest.get("raw"), newest.get("wiki")
+    return {
+        "stale": raw is not None and (wiki_at is None or raw > wiki_at),
+        "raw_updated_at": raw,
+        "wiki_updated_at": wiki_at,
+    }
+
+
 @router.get("/wiki/status", response_model=WikiStatusResponse)
 async def wiki_status() -> WikiStatusResponse:
-    """Return current wiki compiler state."""
-    return WikiStatusResponse(**_wiki_status.snapshot())
+    """Return current wiki compiler state plus raw-vs-wiki staleness."""
+    return WikiStatusResponse(**_wiki_status.snapshot(), **await _staleness())

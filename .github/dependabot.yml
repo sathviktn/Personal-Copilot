@@ -1,0 +1,81 @@
+# Weekly dependency updates for every manifest in the repo (#21).
+#
+# Version-update PRs target the current phase branch (see CLAUDE.md
+# "Git Workflow"); bump `target-branch` when a new phase starts — a test in
+# backend/tests/test_dependabot.py keeps it honest. Security updates always
+# go to the default branch (`main`), per GitHub's rules. Minor + patch bumps
+# are grouped into one PR per ecosystem; majors arrive individually so each
+# breaking change gets its own review. This file only takes effect once it
+# is on the default branch.
+version: 2
+
+updates:
+  - package-ecosystem: uv
+    directory: /backend
+    target-branch: phase-2
+    schedule:
+      interval: weekly
+      day: monday
+      timezone: Australia/Melbourne
+    groups:
+      python-minor-and-patch:
+        patterns: ["*"]
+        update-types: [minor, patch]
+    commit-message:
+      prefix: chore
+
+  - package-ecosystem: npm
+    directory: /frontend
+    target-branch: phase-2
+    schedule:
+      interval: weekly
+      day: monday
+      timezone: Australia/Melbourne
+    groups:
+      npm-minor-and-patch:
+        patterns: ["*"]
+        update-types: [minor, patch]
+    commit-message:
+      prefix: chore
+
+  - package-ecosystem: github-actions
+    directory: /
+    target-branch: phase-2
+    schedule:
+      interval: weekly
+      day: monday
+      timezone: Australia/Melbourne
+    groups:
+      actions-minor-and-patch:
+        patterns: ["*"]
+        update-types: [minor, patch]
+    commit-message:
+      prefix: ci
+
+  - package-ecosystem: docker
+    directories: [/backend, /frontend]
+    target-branch: phase-2
+    schedule:
+      interval: weekly
+      day: monday
+      timezone: Australia/Melbourne
+    groups:
+      docker-minor-and-patch:
+        patterns: ["*"]
+        update-types: [minor, patch]
+    commit-message:
+      prefix: build
+
+  - package-ecosystem: docker-compose
+    directory: /infra/docker
+    target-branch: phase-2
+    schedule:
+      interval: weekly
+      day: monday
+      timezone: Australia/Melbourne
+    groups:
+      compose-minor-and-patch:
+        patterns: ["*"]
+        update-types: [minor, patch]
+    commit-message:
+      prefix: build

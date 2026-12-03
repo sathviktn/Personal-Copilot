@@ -24,7 +24,7 @@ dev-fe:
 	./scripts/dev-frontend.sh
 
 dev-postgres:
-	docker compose -f infra/docker/docker-compose.yml up postgres -d
+	docker compose -f infra/docker/docker-compose.yml -f infra/docker/docker-compose.dev.yml up postgres -d
 
 dev-ollama:
 	ollama serve &

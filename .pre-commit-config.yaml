@@ -1,0 +1,26 @@
+# Local pre-commit hooks mirroring CI's lint/format gates (#30).
+#
+#   uv tool install pre-commit && pre-commit install
+#
+# Pinned to the exact tool versions in backend/uv.lock (ruff) and
+# frontend/package-lock.json (eslint) so a hook never disagrees with CI.
+# Dependabot does not bump this file; update the `rev` lines when those do.
+repos:
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.17.6
+    hooks:
+      - id: ruff
+        args: [--fix]
+        files: ^backend/
+      - id: ruff-format
+        files: ^backend/
+
+  - repo: https://github.com/pre-commit/mirrors-eslint
+    rev: v10.16.0
+    hooks:
+      - id: eslint
+        files: ^frontend/src/.*\.(ts|tsx)$
+        types: [file]
+        # Run the project's own eslint (flat config + plugins) from frontend/.
+        entry: bash -c 'cd frontend && npx eslint --max-warnings=0 "${@#frontend/}"' --
+        additional_dependencies: []
