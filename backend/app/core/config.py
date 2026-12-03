@@ -107,6 +107,18 @@ class Settings(BaseSettings):
         validation_alias=AliasChoices("RETRIEVAL_MIN_SCORE", "retrieval_min_score"),
     )
 
+    # Citation display rule (#157), applied per file after deduplication:
+    # a cited file is dropped when its best cosine score is below
+    # RETRIEVAL_MIN_SCORE or more than this margin under the best cited
+    # file's score. The first-ranked file is always kept. Only what the UI shows as a
+    # citation is filtered; the model's context is unchanged.
+    citation_score_margin: float = Field(
+        default=0.15,
+        ge=0.0,
+        le=2.0,
+        validation_alias=AliasChoices("CITATION_SCORE_MARGIN", "citation_score_margin"),
+    )
+
     # Phase 3 hybrid search: run a Postgres full-text ranking beside the
     # pgvector ranking and merge with Reciprocal Rank Fusion. On by
     # default — exact identifiers (project names, acronyms) are common in

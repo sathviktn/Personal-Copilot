@@ -106,6 +106,7 @@ personal-copilot/
 │   │   ├── services/
 │   │   │   ├── ingestion.py         ← chunk → embed → transactional store
 │   │   │   ├── retrieval.py         ← namespace-aware pgvector cosine search
+│   │   │   ├── citations.py         ← chunks → one citation per file, weak files dropped, wiki → original path (#157)
 │   │   │   ├── rag_service.py       ← wiki-first routing + refusal contract
 │   │   │   ├── wiki_compiler.py     ← LLM Wiki compile/store
 │   │   │   ├── watcher.py           ← polling watcher (mtime snapshots)
@@ -193,6 +194,7 @@ WIKI_AUTO_COMPILE_ENABLED=false  # off by default: auto-recompile would queue ch
 
 # Retrieval
 RETRIEVAL_MIN_SCORE=0.5
+CITATION_SCORE_MARGIN=0.15   # citations only (#157): drop files scoring > margin under the best cited file
 HYBRID_SEARCH_ENABLED=true   # pgvector + Postgres full-text, RRF-fused
 RRF_K=60
 HYDE_ENABLED=false           # hypothetical-answer embedding; costs one LLM call

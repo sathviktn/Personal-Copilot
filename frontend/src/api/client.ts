@@ -188,12 +188,23 @@ export interface QueryRequest {
  * emitting them.
  */
 export interface QuerySource {
+  /**
+   * The user's document. One source per file since #157; a wiki-routed
+   * answer names the original file the wiki page was compiled from.
+   */
   file_path: string;
+  /** Retrieval namespace of the file's best passage. */
   namespace?: "raw" | "wiki" | string;
+  /** Location of the best passage; null when it came from a wiki page. */
   page_number?: number | null;
   chunk_index?: number | null;
-  /** Cosine similarity in [-1, 1]; 1 = identical. */
+  /** Cosine similarity of the best passage in [-1, 1]; 1 = identical. */
   score?: number | null;
+  /**
+   * How many retrieved passages came from this file (#157). Absent on
+   * sources saved before #157, which were one per chunk.
+   */
+  passages?: number;
 }
 
 /** Response body of `POST /query`. */

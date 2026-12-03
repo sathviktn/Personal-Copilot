@@ -1,0 +1,60 @@
+/**
+ * Tests for the assistant message's citation grid (#157).
+ *
+ * The backend returns one source per file. Conversations saved before
+ * #157 stored one source per *chunk*, so the grid also merges repeats by
+ * path when it renders a reloaded message: one card per file, best score
+ * kept, passages summed.
+ */
+import "@testing-library/jest-dom/vitest";
+
+import { cleanup, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it } from "vitest";
+
+import { ChatMessage } from "./ChatMessage";
+
+afterEach(cleanup);
+
+describe("ChatMessage sources", () => {
+  it("renders one card per cited file, as returned", () => {
+    render(
+      <ChatMessage
+        role="assistant"
+        content="The approved budget is AUD 48,500."
+        sources={[
+          { file_path: "projects/atlas-migration.md", score: 0.64, passages: 3 },
+          { file_path: "projects/atlas-retro.md", score: 0.52, passages: 2 },
+        ]}
+      />,
+    );
+
+    expect(screen.getAllByText(/% match/)).toHaveLength(2);
+    expect(screen.getByText("3 passages")).toBeInTheDocument();
+    expect(screen.getByText("2 passages")).toBeInTheDocument();
+  });
+
+  it("merges per-chunk sources from conversations saved before #157", () => {
+    render(
+      <ChatMessage
+        role="assistant"
+        content="Answer"
+        sources={[
+          { file_path: "projects/atlas-migration.md", score: 0.55 },
+          { file_path: "projects/atlas-migration.md", score: 0.64 },
+          { file_path: "projects/atlas-retro.md", score: 0.5 },
+          { file_path: "projects/atlas-migration.md", score: 0.54 },
+        ]}
+      />,
+    );
+
+    const cards = screen.getAllByText(/% match/);
+    expect(cards.map((c) => c.textContent)).toEqual(["64% match", "50% match"]);
+    expect(screen.getByText("3 passages")).toBeInTheDocument();
+  });
+
+  it("renders no grid when there are no sources", () => {
+    render(<ChatMessage role="assistant" content="Hi" sources={[]} />);
+
+    expect(screen.queryByText(/% match/)).not.toBeInTheDocument();
+  });
+});
