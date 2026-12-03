@@ -27,6 +27,7 @@ const BACKEND_PREFIXES = [
   "/query",
   "/conversations",
   "/sources",
+  "/reminders",
 ];
 
 /** Canned answer + citation the fake returns for every `/query`. */
@@ -103,6 +104,9 @@ export async function installFakeBackend(
           return json(route, { state: "idle", folder_path: null, last_event_path: null, error: null });
         case "GET /sources":
           return json(route, { sources: [] });
+        // The shell polls reminders for the sidebar badge (#80); none here.
+        case "GET /reminders":
+          return json(route, { reminders: [] });
         case "GET /google-drive/status":
           return json(route, { connected: false, token_path: "" });
         case "GET /conversations":

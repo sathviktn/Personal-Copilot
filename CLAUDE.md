@@ -127,9 +127,12 @@ personal-copilot/
 │   ├── vite.config.ts               ← dev server :5175 (strictPort) + proxy list for every backend route prefix
 │   └── src/
 │       ├── App.tsx                  ← thin shell
-│       ├── hooks/                   ← useChat, useSources, useGoogleDrive, useHealth, useSettings, useToasts
+│       ├── hooks/                   ← useChat, useSources, useGoogleDrive, useHealth, useSettings, useToasts,
+│       │                               useReminders (60 s poll + pure groupReminders; #80)
 │       ├── components/              ← ChatView, ChatMessage, Sidebar, SourcesPanel, IngestPanel,
-│       │                               Phase2Controls, SettingsPage, GoogleDriveModal, ToastStack, …
+│       │                               Phase2Controls, SettingsPage, GoogleDriveModal, ToastStack,
+│       │                               UpcomingPanel (due / upcoming / needs your check; #80), …
+│       ├── reminderDisplay.ts       ← pure helpers for UpcomingPanel (due-date format, Gmail link, edit diff)
 │       ├── *.test.ts(x)             ← Vitest + Testing Library, colocated with source
 │       └── api/client.ts            ← typed fetch wrapper
 ├── infra/docker/                    ← docker-compose.yml (+ docker-compose.dev.yml: Postgres on 127.0.0.1 for host dev); Dockerfiles live in backend/ and frontend/
