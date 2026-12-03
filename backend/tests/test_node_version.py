@@ -9,6 +9,8 @@ pinned it independently; this test makes that drift impossible.
 import re
 from pathlib import Path
 
+import yaml
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 NVMRC = REPO_ROOT / "frontend" / ".nvmrc"
 FRONTEND_DOCKERFILE = REPO_ROOT / "frontend" / "Dockerfile"
@@ -32,15 +34,33 @@ def test_nvmrc_pins_a_supported_lts_major() -> None:
     assert major >= MINIMUM_SUPPORTED_MAJOR, f"Node {major} is end-of-life"
 
 
+def _setup_node_inputs() -> list[dict]:
+    """``with:`` blocks of every ``actions/setup-node`` step (parsed YAML,
+    so commented-out lines can't satisfy or break the check)."""
+    workflow = yaml.safe_load(FRONTEND_CI.read_text())
+    return [
+        step.get("with", {})
+        for job in workflow["jobs"].values()
+        for step in job.get("steps", [])
+        if str(step.get("uses", "")).startswith("actions/setup-node@")
+    ]
+
+
 def test_ci_reads_node_version_from_nvmrc() -> None:
     """CI must not hard-code a Node version that can drift from ``.nvmrc``."""
-    ci = FRONTEND_CI.read_text()
-    assert "node-version-file: frontend/.nvmrc" in ci
-    assert not re.search(r"^\s*node-version:\s", ci, re.MULTILINE)
+    inputs = _setup_node_inputs()
+    assert inputs, "no actions/setup-node step in frontend CI"
+    for with_block in inputs:
+        assert with_block.get("node-version-file") == "frontend/.nvmrc"
+        assert "node-version" not in with_block
 
 
 def test_docker_build_image_matches_nvmrc_major() -> None:
     """The frontend build stage uses the same Node major as ``.nvmrc``."""
-    match = re.search(r"FROM\s+\S*\s*node:(\d+)", FRONTEND_DOCKERFILE.read_text())
+    match = re.search(
+        r"^\s*FROM\s+(?:--platform=\S+\s+)?node:(\d+)",
+        FRONTEND_DOCKERFILE.read_text(),
+        re.MULTILINE,  # anchored: a commented-out FROM line can't match
+    )
     assert match, "frontend Dockerfile has no node: base image"
     assert int(match[1]) == _nvmrc_major()
