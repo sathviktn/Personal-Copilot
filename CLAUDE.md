@@ -183,6 +183,11 @@ GOOGLE_DRIVE_TOKEN_PATH=./workspace/.google-drive-token.json   # config.py defau
 GMAIL_ENABLED=false
 GMAIL_REDIRECT_URI=http://localhost:8000/gmail/auth/callback
 GMAIL_TOKEN_PATH=.local/gmail-token.json
+# Gmail sync (#73): first full sync window, poll cadence, messages.get throttle
+# (format=full costs 60 quota units of 6,000/user/min; 90/min = 5,400).
+GMAIL_INITIAL_LOOKBACK_DAYS=60
+GMAIL_POLL_INTERVAL_MINUTES=15
+GMAIL_MAX_GETS_PER_MINUTE=90
 
 # App (config.py default also allows :5173/:5174 and the compose frontend on :3000)
 CORS_ORIGINS=["http://localhost:5175","http://127.0.0.1:5175"]

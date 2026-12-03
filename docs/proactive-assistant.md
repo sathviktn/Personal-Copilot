@@ -91,6 +91,29 @@ Follows Google's "Synchronize clients with Gmail" guide. [2]
   Standard/Scaled tiers with Scaled-tier billing from 2027-04-01; a
   single-user local app should stay inside the no-cost Standard tier,
   but **re-check this page before the sync issue starts**. [5]
+- **Gate re-checked 2026-12-03 (#73), before implementation.** Quota
+  numbers above unchanged. Google's tier page [7] scopes the
+  2027-02-01 rule as: external AI agents that call Workspace REST APIs
+  directly instead of MCP "are limited to Standard Tier quotas,
+  regardless of the tier selected" — a quota cap, not a prohibition —
+  and "Internal agentic use cases aren't required to use MCP" [5].
+  Neither page defines "external"/"internal" in general; the internal
+  exception is scoped to projects used within one Workspace
+  organisation and not shared with third parties. Either way a
+  single-user, self-run, local app that never shares its API access
+  stays inside Standard-tier quotas, so direct read-only REST access
+  remains allowed for this project (decision 2 stands). Milestones from
+  [7]: 2026-05-01 baseline quotas, 2026-11-24 Standard/Scaled tiers,
+  2027-02-01 MCP requirement (external agents), 2027-04-01 billing +
+  quota enforcement. Re-check again at #83 (docs/demo) and if the
+  connector is ever exposed beyond this machine.
+- Shipped in #73 as `connectors/gmail.py` (`GmailConnector` Protocol +
+  `GmailRestConnector`) and `services/gmail_sync.py`
+  (`GmailSyncService`, `MessageProcessor` seam, `PostgresSyncStateStore`).
+  If the first full sync finds no mail in the window, no cursor is
+  stored and the next poll repeats the (cheap, empty) full sync until
+  mail appears. A message deleted between `history.list` and
+  `messages.get` (404) is skipped, not fatal.
 - Bodies: prefer `text/plain` part; fall back to `text/html` stripped to
   text. Decoded text lives only in memory for the duration of
   pre-filter + extraction.
@@ -395,5 +418,7 @@ the fixtures define "correct" so extraction is built test-first.
 4. Google, *Configure push notifications with the Gmail API* — https://developers.google.com/gmail/api/guides/push
 5. Google, *Gmail API usage limits* — https://developers.google.com/workspace/gmail/api/reference/quota
 6. Google, *Using OAuth 2.0 to Access Google APIs* (refresh token expiration) — https://developers.google.com/identity/protocols/oauth2
+7. Google, *Google Workspace API quota usage tiers* (Standard/Scaled tiers, MCP milestone dates) — https://developers.google.com/workspace/guides/quota-usage-tiers
 
-All Google facts above were checked against these pages on 2026-12-03.
+All Google facts above were checked against these pages on 2026-12-03
+(the #73 gate re-checked [2], [5] and [7] the same day).

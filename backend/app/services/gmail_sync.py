@@ -228,9 +228,8 @@ class GmailSyncService:
             connector: Mailbox source (REST today; MCP-backed later).
             state_store: Where the cursor/status row lives.
             processor: Receives every new message; ``None`` → counting no-op.
-            lookback_days: Full-sync window (``GMAIL_INITIAL_LOOKBACK_DAYS``).
-            max_gets_per_minute: Throttle for ``messages.get``.
-            poll_interval_seconds: Sleep between ``run_forever`` ticks.
+            lookback_days / max_gets_per_minute / poll_interval_seconds:
+                Override the ``GMAIL_*`` settings (tests).
             clock / sleep / now / jitter: Injectable time sources for tests.
         """
         self._connector = connector
