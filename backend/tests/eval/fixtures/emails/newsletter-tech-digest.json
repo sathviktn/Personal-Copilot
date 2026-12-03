@@ -1,0 +1,11 @@
+{
+  "id": "newsletter-tech-digest",
+  "category": "newsletter",
+  "from": "digest@bytewire.example",
+  "subject": "Bytewire Weekly: local LLMs, pgvector tips, and more",
+  "received_at": "2026-12-01T06:00:00+00:00",
+  "body_text": "This week in Bytewire:\n\n- Running 14B models on a laptop\n- Hybrid search with pgvector\n- Why your RAG app refuses too much\n\nRead online · Unsubscribe",
+  "expected": {
+    "kind": "none"
+  }
+}

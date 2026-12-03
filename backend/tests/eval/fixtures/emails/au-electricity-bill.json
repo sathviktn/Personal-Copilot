@@ -1,0 +1,20 @@
+{
+  "id": "au-electricity-bill",
+  "category": "au_utility",
+  "from": "billing@southbankenergy.example.com.au",
+  "subject": "Your Southbank Energy bill is ready — $184.20 due 18 Dec 2026",
+  "received_at": "2026-12-02T08:14:00+11:00",
+  "body_text": "Hi Jordan,\n\nYour electricity bill for 12 Harbourline Lane, Docklands VIC 3008 is ready.\n\nBilling period: 1 Sep 2026 – 30 Nov 2026\nAccount number: 4471-220-918\n\nTotal amount due: $184.20\nDue date: 18 December 2026\n\nPay online at southbankenergy.example.com.au/pay or via BPAY (Biller code 99001, Ref 4471220918).\n\nThanks,\nSouthbank Energy",
+  "expected": {
+    "kind": "bill",
+    "payee": "Southbank Energy",
+    "amount": "184.20",
+    "currency": "AUD",
+    "due_date": "2026-12-18",
+    "is_autopay": false,
+    "is_paid_receipt": false,
+    "evidence": "Total amount due: $184.20\nDue date: 18 December 2026",
+    "confidence": "high",
+    "dedupe_group": "southbank-energy-2026-12"
+  }
+}
