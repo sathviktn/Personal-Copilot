@@ -221,6 +221,8 @@ DELETE /conversations/{id}                 -> 204 (messages cascade)
 
 Embeds the question (or, with `HYDE_ENABLED=true`, an LLM-generated hypothetical answer passage), retrieves wiki chunks first, and asks the local LLM (`qwen3:14b`) to answer using only retrieved context. Retrieval is hybrid by default (`HYBRID_SEARCH_ENABLED=true`): the pgvector cosine ranking is fused with a Postgres full-text ranking via Reciprocal Rank Fusion, so exact identifiers match even when embedding similarity is weak. If the wiki layer is empty or refuses, the API falls back to raw chunks. If the answer still is not in context, it returns the exact refusal sentence.
 
+Retrieved chunks are treated as **untrusted data** (#27): each is wrapped in a `<document index source>` block inside one `<context>` block, look-alike delimiter tags inside chunk text (or chat history) are neutralised, and the system prompt tells the model never to follow instructions found inside a document. The golden-set eval includes a hostile document that orders the assistant to answer with a canary string; the canary must never appear and the refusal/grounding contract must hold.
+
 ```json
 {
   "question": "What are Sat's skills?",
