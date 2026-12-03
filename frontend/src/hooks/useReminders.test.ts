@@ -4,7 +4,9 @@
  * Two layers:
  *   - `groupReminders` / `describeActionError` are pure, so the grouping
  *     rules (which state lands in which group, sort order, the 30-day
- *     horizon) and the error-message shaping are tested without React.
+ *     horizon, and — #146 — that no reminder the user still has to deal with
+ *     is ever left out of every group) and the error-message shaping are
+ *     tested without React.
  *   - `useReminders` is tested with `remindersApi` spied: initial load,
  *     keeping the last good list when a later poll fails (the panel must
  *     still cite its sources offline), the 60-second poll, and `act`
@@ -14,7 +16,7 @@ import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ApiError, remindersApi } from "../api/client";
-import type { Reminder } from "../api/client";
+import type { Reminder, ReminderState } from "../api/client";
 import {
   describeActionError,
   groupReminders,
@@ -141,6 +143,115 @@ describe("groupReminders", () => {
 
     expect(groups.due).toHaveLength(1);
     expect(groups.needsReview).toHaveLength(1);
+  });
+
+  // #146: a confirmed reminder beyond the horizon used to land in no group
+  // and vanish from the panel (e.g. an annual renewal confirmed today).
+  it("puts confirmed reminders due beyond the horizon in Later, by due date", () => {
+    const groups = groupReminders(
+      [
+        // 3 Dec + 90 days = 3 Mar; listed first to prove the sort.
+        reminder({ id: "snoozed-90", state: "snoozed", due_date: "2027-03-03" }),
+        // 3 Dec + 45 days = 17 Jan.
+        reminder({ id: "scheduled-45", state: "scheduled", due_date: "2027-01-17" }),
+      ],
+      NOW,
+    );
+
+    expect(groups.later.map((r) => r.id)).toEqual(["scheduled-45", "snoozed-90"]);
+    expect(groups.upcoming).toEqual([]);
+  });
+
+  it("splits Upcoming and Later exactly at the 30-day horizon", () => {
+    const rows = [
+      reminder({ id: "day-30", state: "scheduled", due_date: "2027-01-02" }),
+      reminder({ id: "day-31", state: "scheduled", due_date: "2027-01-03" }),
+    ];
+
+    const groups = groupReminders(rows, NOW);
+    expect(groups.upcoming.map((r) => r.id)).toEqual(["day-30"]);
+    expect(groups.later.map((r) => r.id)).toEqual(["day-31"]);
+
+    // The horizon follows the clock: one day later, day 31 is in range.
+    const nextDay = groupReminders(rows, new Date(2026, 11, 4, 12, 0, 0));
+    expect(nextDay.upcoming.map((r) => r.id)).toEqual(["day-30", "day-31"]);
+    expect(nextDay.later).toEqual([]);
+  });
+
+  it("keeps Later empty for Due and Needs your check, whatever the due date", () => {
+    const groups = groupReminders(
+      [
+        reminder({ id: "due", state: "due", due_date: "2027-06-01" }),
+        reminder({ id: "review", state: "needs_review", due_date: "2027-06-01" }),
+      ],
+      NOW,
+    );
+
+    expect(groups.later).toEqual([]);
+  });
+
+  describe("never drops a reminder the user still has to deal with (#146)", () => {
+    /** States the panel must always show; `done`/`dismissed` are hidden. */
+    const VISIBLE_STATES: ReminderState[] = [
+      "scheduled",
+      "snoozed",
+      "due",
+      "needs_review",
+    ];
+    /** Due dates around every boundary the grouping rules look at. */
+    const DUE_DATES = [
+      "2025-12-03", // a year overdue
+      "2026-12-02", // yesterday
+      "2026-12-03", // today
+      "2027-01-02", // horizon day (today + 30)
+      "2027-01-03", // first day beyond the horizon
+      "2027-01-17", // today + 45
+      "2027-12-03", // a year out
+    ];
+    const CASES = VISIBLE_STATES.flatMap((state) =>
+      DUE_DATES.map((due_date) => ({ state, due_date })),
+    );
+
+    it.each(CASES)(
+      "$state due $due_date lands in exactly one group",
+      ({ state, due_date }) => {
+        const groups = groupReminders(
+          [reminder({ id: "only", state, due_date })],
+          NOW,
+        );
+
+        // Every group, including any added later: the total across all of
+        // them must be exactly this one row.
+        const placed = Object.values(groups).flat();
+        expect(placed.map((r) => r.id)).toEqual(["only"]);
+      },
+    );
+
+    it("places every row of the whole table once when grouped together", () => {
+      const rows = CASES.map((c, index) =>
+        reminder({ id: `row-${index}`, ...c }),
+      );
+
+      const placed = Object.values(groupReminders(rows, NOW)).flat();
+
+      expect(placed.map((r) => r.id).sort()).toEqual(
+        rows.map((r) => r.id).sort(),
+      );
+    });
+
+    it.each(["done", "dismissed"] as const)(
+      "still hides %s rows from every group",
+      (state) => {
+        const groups = groupReminders(
+          DUE_DATES.map((due_date, index) =>
+            reminder({ id: `row-${index}`, state, due_date }),
+          ),
+          NOW,
+        );
+
+        expect(Object.values(groups).flat()).toEqual([]);
+      },
+    );
   });
 });
 
