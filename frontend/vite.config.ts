@@ -28,5 +28,14 @@ export default defineConfig({
   },
   test: {
     environment: "jsdom",
+    // `npm run test` passes --coverage so CI logs a per-file table (#34).
+    // Report-only for now: no thresholds until the untested modules
+    // (SettingsPage, GoogleDriveModal, ArtifactPanel, …) have tests.
+    coverage: {
+      provider: "v8",
+      include: ["src/**/*.{ts,tsx}"],
+      exclude: ["src/**/*.test.{ts,tsx}", "src/main.tsx"],
+      reporter: ["text", "text-summary"],
+    },
   },
 })
