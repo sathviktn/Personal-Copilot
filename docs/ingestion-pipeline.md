@@ -64,13 +64,13 @@ Returns a `langchain_ollama.OllamaEmbeddings` instance wired to `settings.embed_
 
 ## Resetting local schema
 
-Phase 2 uses a local reset helper instead of Alembic:
+Schema changes are Alembic migrations applied on startup (`init_db()` runs `alembic upgrade head`; see [ADR-008](adr/adr-008-alembic.md)), so existing databases upgrade in place. To start over from an empty schema:
 
 ```bash
 make reset-db
 ```
 
-This drops and recreates app tables, then you should re-ingest documents and recompile the wiki.
+This drops every app table plus `alembic_version` and re-runs the migrations; re-ingest documents and recompile the wiki afterwards.
 
 ## Related
 - [Architecture](architecture.md)
