@@ -112,7 +112,8 @@ personal-copilot/
 │   │       ├── source.py            ← durable `sources` rows (local folder / Drive) for the Sources panel
 │   │       └── schemas.py           ← Pydantic request/response models
 │   └── tests/                       ← 248 tests + 9 eval cases; require_db / require_ollama skip-gates;
-│                                       tests/eval/ = golden set (`-m eval`)
+│                                       tests/eval/ = golden set: fast gate (default, no Ollama)
+│                                       + slow DeepEval judge (`-m eval`)
 ├── frontend/
 │   ├── Dockerfile                   ← node build → nginx (ARM64); served on :3000 by compose
 │   ├── nginx/default.conf.template  ← SPA fallback + security headers (strict CSP, nosniff, no-referrer, frame-ancestors 'none')
@@ -380,7 +381,7 @@ Shipped:
 - ARM64 Docker stack; `make reset-db`
 - Backend consolidation: `main.py` split into `app/api/{health,ingest,wiki,watcher,google_drive,query,conversations}.py`; one shared background-task pattern (`app/core/jobs.py`); compat shims and the dead `IngestResponse` schema deleted
 - Conversation persistence in PostgreSQL (`conversations`/`messages` tables, full CRUD) — chats survive refresh
-- Golden-set RAG evaluation under `tests/eval/` (`pytest -m eval`): deterministic refusal-contract cases + DeepEval faithfulness judged by the local Ollama model
+- Golden-set RAG evaluation under `tests/eval/`: a fast deterministic gate (expected source ranks first; refusal routing uncited) runs on every `pytest`/CI without Ollama (#35), and the slow DeepEval faithfulness judge runs via `pytest -m eval`
 - ADR-006 (wiki layer), ADR-007 (descoping), docs/research.md; empty `infra/k8s/`/`infra/terraform/` removed; AGENTS.md reduced to a pointer at this file
 - 248 backend tests green, 93% coverage (ruff + mypy clean) — re-verified 2026-12-02; see `docs/AUDIT.md` for the full takeover audit and known runtime issues
 
@@ -390,7 +391,7 @@ Also shipped since:
 - README rewritten as a visual GitHub landing page (mermaid diagrams, citations)
 
 Remaining (v1 polish, evidence-gated):
-- Grow the golden set and use it as a regression gate; add cross-encoder reranking only if the golden set shows relevant chunks landing below the top-5 cut
+- Grow the golden set (both tiers share `GOLDEN_CASES`); add cross-encoder reranking only if the golden set shows relevant chunks landing below the top-5 cut
 - Manual end-to-end testing pass with Ollama running (including `pytest -m eval`)
 
 <details>
