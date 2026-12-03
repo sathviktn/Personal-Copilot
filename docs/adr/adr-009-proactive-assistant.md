@@ -2,6 +2,8 @@
 
 Status: Accepted | Date: 2026-12-03 (proposed and accepted the same day; implemented on `phase-3`) | Epic: [#40](https://github.com/sathviktn/personal-copilot/issues/40) · Milestone M5
 
+Live end-to-end verification against a real Gmail account is pending ([#153](https://github.com/sathviktn/personal-copilot/issues/153)); until then the Gmail integration ships labelled experimental.
+
 ## Context
 
 Personal Copilot today is purely *reactive*: it answers questions grounded

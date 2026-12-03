@@ -32,7 +32,7 @@ Point Personal Copilot at a folder of documents — Markdown, plain text, PDFs, 
 - **Answers "big picture" questions too** — an LLM-compiled wiki layer pre-synthesizes your notes into cross-linked pages, so corpus-level questions ("what are the main themes across my notes?") work, not just needle-in-haystack lookups.
 - **Stays current automatically** — a folder watcher re-indexes changed files; the wiki can rebuild after edits settle (opt-in via `WIKI_AUTO_COMPILE_ENABLED`) or on demand.
 - **Chats persist** — conversations are stored in Postgres and survive a page refresh.
-- **Reminds you before bills are due (opt-in)** — connect Gmail read-only and the local model spots bills in your inbox, then surfaces each one the day before it is due, with the quoted line from the email as its citation. Off by default; see [Proactive bill reminders](#-proactive-bill-reminders).
+- **Reminds you before bills are due (experimental, opt-in)** — connect Gmail read-only and the local model spots bills in your inbox, then surfaces each one the day before it is due, with the quoted line from the email as its citation. Off by default; see [Proactive bill reminders](#-proactive-bill-reminders).
 - **Multiple sources dashboard** — connect several folders (and, when enabled, Google Drive) independently, each syncing in the background with its own progress and a toast when it finishes; disconnect or refresh any of them without touching the others.
 
 ## 🔍 How it works
@@ -132,6 +132,8 @@ sequenceDiagram
 | Evaluation | pytest + DeepEval golden set, judged by the **local** model | Refusal-contract + faithfulness scoring, zero cloud calls |
 
 ## 🔔 Proactive bill reminders
+
+> **Experimental, disabled by default.** Built and covered by automated tests (with a fake Gmail connector and stubbed model) plus the real-model extraction eval, but **not yet run end to end against a live Gmail account** (tracked in [#153](https://github.com/sathviktn/personal-copilot/issues/153)).
 
 Everything above is *reactive*: it answers when you ask. The proactive layer (Phase 3, [ADR-009](docs/adr/adr-009-proactive-assistant.md)) works before you ask. It reads your Gmail, notices bills, and shows each one in an **Upcoming** panel the day before it is due (09:00 Melbourne time by default), with the sentence it read the amount and date from and a link back to the email.
 
@@ -233,7 +235,7 @@ Copy `.env.example` to `.env` at the repo root — it is the canonical reference
 | `DOCS_FOLDER` | `./workspace` | Ingest-panel default |
 | `ALLOWED_INGEST_ROOTS` | *(empty → `DOCS_FOLDER` + your home dir)* | JSON list of folders `/ingest` and `/sources` may read; anything else (incl. symlink escapes) is `403`. Set it to ingest from e.g. an external drive |
 | `GOOGLE_DRIVE_ENABLED` | `false` | Drive routes 404 until you supply your own OAuth app credentials |
-| `GMAIL_ENABLED` | `false` | Gmail bill reminders; routes 404 until enabled. Reuses the Google OAuth client; see [Proactive bill reminders](#-proactive-bill-reminders) |
+| `GMAIL_ENABLED` | `false` | Gmail bill reminders (experimental); routes 404 until enabled. Reuses the Google OAuth client; see [Proactive bill reminders](#-proactive-bill-reminders) |
 | `REMINDER_LEAD_DAYS` / `REMINDER_TIME_OF_DAY` / `REMINDER_TIMEZONE` | `1` / `09:00` / `Australia/Melbourne` | When a bill reminder surfaces relative to its due date |
 | `LOG_LEVEL` | `INFO` | |
 
@@ -274,7 +276,7 @@ Deliberately collapsed from six phases to three after an architecture review ([A
 | **1 — Foundation** | TDD ingestion + RAG + FastAPI + React + Docker Compose + CI | ✅ shipped |
 | **2 — Consolidate & Complete** | LLM Wiki layer, watcher with opt-in debounced wiki auto-compile, browser upload + experimental Drive connector, conversation persistence, golden-set evaluation, doc/code consolidation | ✅ core shipped |
 | **3 — Retrieval Quality** | Hybrid search (Postgres full-text + pgvector merged with Reciprocal Rank Fusion) ✔, optional HyDE flag ✔, eval-gated cross-encoder reranking (only if the golden set proves it's needed) | ✅ core shipped |
-| **3 — Proactive assistant (M5)** | Read-only Gmail sync → local bill extraction with deterministic validators → deduplicated reminders → Upcoming panel; disconnect & delete ([ADR-009](docs/adr/adr-009-proactive-assistant.md) extends ADR-007 by one external source) | ✅ feature-complete, pending release |
+| **3 — Proactive assistant (M5)** | Read-only Gmail sync → local bill extraction with deterministic validators → deduplicated reminders → Upcoming panel; disconnect & delete ([ADR-009](docs/adr/adr-009-proactive-assistant.md) extends ADR-007 by one external source) | 🧪 experimental: built and tested; live Gmail verification pending ([#153](https://github.com/sathviktn/personal-copilot/issues/153)) |
 
 Cut on purpose: Terraform, Qdrant/BGE-M3 migration, ElevenLabs TTS (cloud TTS contradicts local-first; any future voice will be local-only). Kubernetes survives only as a possible one-weekend portfolio demo, never a phase.
 

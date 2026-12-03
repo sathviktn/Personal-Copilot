@@ -55,6 +55,8 @@ Unsupported Drive MIME types are skipped rather than failing the whole ingest jo
 
 ## Gmail connector (Phase 3 / M5 — read-only, disabled by default)
 
+> **Experimental.** Built and covered by automated tests (fake Gmail connector, stubbed model, injected clock) plus the real-model extraction eval, but **not yet run end to end against a live Gmail account** (tracked in [#153](https://github.com/sathviktn/personal-copilot/issues/153)). Same status as the Google Drive connector: real code, off by default, use at your own discretion.
+
 Gmail is not a document source: nothing from it is chunked, embedded or added to the RAG store. It feeds the **proactive layer**, which turns bill emails into reminders ([architecture](architecture.md#proactive-layer-phase-3--m5), [design](proactive-assistant.md), [ADR-009](adr/adr-009-proactive-assistant.md)). That is why it has its own protocol (`GmailConnector` in `backend/app/connectors/gmail.py`) instead of implementing `SourceConnector`.
 
 **The four promises** (each is enforced in code and by a test, see [security.md](security.md#7-proactive-layer-gmail--m5)):

@@ -45,6 +45,11 @@ failure modes in [proactive-assistant.md](proactive-assistant.md)). It adds no
 infrastructure: same process, same Postgres, same Ollama. It is off unless
 `GMAIL_ENABLED=true`.
 
+**Experimental.** Every component below is built and covered by automated
+tests (with a fake Gmail connector and a stubbed model) plus the real-model
+extraction eval, but the layer has **not yet been run end to end against a
+live Gmail account** (tracked in [#153](https://github.com/sathviktn/personal-copilot/issues/153)).
+
 ```mermaid
 flowchart TD
     G[Gmail API<br/>gmail.readonly] -->|messages.list / history.list / messages.get| S[GmailSyncService<br/>poll every 15 min + Sync now]

@@ -9,6 +9,8 @@ this project adheres to [Semantic Versioning](https://semver.org/).
 Milestone M5, the **proactive assistant**: the app reads Gmail (read-only), finds bills with
 the local model, and reminds you the day before each is due. Off by default
 (`GMAIL_ENABLED=false`). Design: `docs/proactive-assistant.md`; decision record: ADR-009.
+**Experimental, off by default:** covered by automated tests with fakes and the real-model
+extraction eval, but not yet run end to end against a live Gmail account (#153).
 
 ### Added
 - **Gmail card + Disconnect & delete Gmail data** (#82, ADR-009): `DELETE /gmail` stops any running sync (awaiting it, so nothing commits after the purge), best-effort revokes the grant with Google, deletes the token file, and deletes the sync-state row and every Gmail fact (reminders cascade) in one transaction (`app/services/gmail_data.py`); a failed revoke still deletes local data and is reported as `revoke_error`. `GET /gmail/status` adds a live `sync.is_syncing`, and a successful OAuth callback restarts the poll loop. The Settings page gains an *Integrations* section with a Gmail card: connect, last sync, sync now, a **Reconnect Gmail** alert for `reauth_required`, and the delete action behind a confirm dialog.

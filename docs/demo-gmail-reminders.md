@@ -1,6 +1,6 @@
 # Demo: Gmail bill reminders, end to end
 > Last Updated: 2026-12-03
-> Status: Manual walkthrough for milestone M5 (issue #83). Run by the repository owner before `phase-3` is promoted.
+> Status: Not yet run; tracked in [#153](https://github.com/sathviktn/personal-copilot/issues/153). Run before the Gmail integration loses its experimental label.
 
 ## What this proves
 

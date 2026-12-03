@@ -1,6 +1,6 @@
 # Proactive Assistant (M5) — Design
 > Last Updated: 2026-12-03
-> Status: Implemented on `phase-3` (2026-12-03); every sub-issue of epic [#40](https://github.com/sathviktn/personal-copilot/issues/40) except the stretch #84 has landed
+> Status: Implemented; live verification pending ([#153](https://github.com/sathviktn/personal-copilot/issues/153)). **Experimental**, disabled by default: every sub-issue of epic [#40](https://github.com/sathviktn/personal-copilot/issues/40) except the stretch #84 has landed on `phase-3` and is covered by automated tests with fakes plus the real-model extraction eval, but the layer has not yet been run end to end against a live Gmail account
 > Decision record: [ADR-009](adr/adr-009-proactive-assistant.md) (Accepted)
 >
 > This is the design document, kept current as each piece shipped. For a shorter tour see [architecture.md](architecture.md#proactive-layer-phase-3--m5); to try it, follow [demo-gmail-reminders.md](demo-gmail-reminders.md); the measured numbers are under [Evaluation results](#evaluation-results).
@@ -565,7 +565,8 @@ reminder for something that is not a bill.
 Limits of this evidence: 30 hand-written emails are a regression gate, not a
 measure of accuracy on real inboxes. The manual demo
 ([demo-gmail-reminders.md](demo-gmail-reminders.md)) is the complementary
-check that the whole path works against the real Gmail API.
+check that the whole path works against the real Gmail API; it has not been run
+yet ([#153](https://github.com/sathviktn/personal-copilot/issues/153)), which is why the layer is labelled experimental.
 
 ## Out of scope for M5
 
@@ -632,8 +633,9 @@ plan as filed, with what happened to each row.
 | 6 | [#79](https://github.com/sathviktn/personal-copilot/issues/79) | Reminders API | #78 | ✅ [PR #137](https://github.com/sathviktn/personal-copilot/pull/137) |
 | 6 | [#82](https://github.com/sathviktn/personal-copilot/issues/82) | Connect card + disconnect & delete data | #71, #73 | ✅ [PR #138](https://github.com/sathviktn/personal-copilot/pull/138) |
 | 7 | [#80](https://github.com/sathviktn/personal-copilot/issues/80) | Upcoming panel UI | #79 | ✅ [PR #139](https://github.com/sathviktn/personal-copilot/pull/139) |
-| 8 | [#83](https://github.com/sathviktn/personal-copilot/issues/83) | Docs + end-to-end demo; ADR-009 → Accepted | #80, #82 | ✅ docs; the live demo is run by the owner before merge |
+| 8 | [#83](https://github.com/sathviktn/personal-copilot/issues/83) | Docs + end-to-end demo; ADR-009 → Accepted | #80, #82 | ✅ docs + demo walkthrough; the live run is deferred to [#153](https://github.com/sathviktn/personal-copilot/issues/153) |
 | — | [#84](https://github.com/sathviktn/personal-copilot/issues/84) | Stretch (P3): PDF-attachment bills | #76 | open, not started |
+| — | [#153](https://github.com/sathviktn/personal-copilot/issues/153) | Run the live Gmail end-to-end demo; removes the experimental label | #83 | open |
 | — | [#131](https://github.com/sathviktn/personal-copilot/issues/131) | Follow-up: extraction recall (credit-card evidence span, paid receipts) | #76 | open |
 | — | [#141](https://github.com/sathviktn/personal-copilot/issues/141) | Audit fix: sync is a no-op until an account is connected | #73 | ✅ [PR #150](https://github.com/sathviktn/personal-copilot/pull/150) |
 | — | [#143](https://github.com/sathviktn/personal-copilot/issues/143) | Audit fix: a 401 forces one refresh; dead grant → `reauth_required` | #72, #73 | ✅ [PR #152](https://github.com/sathviktn/personal-copilot/pull/152) |
