@@ -113,6 +113,42 @@ The code default for the token path is `./workspace/.google-drive-token.json`; t
 }
 ```
 
+## Gmail Endpoints (Phase 3 proactive layer — disabled by default)
+
+Read-only Gmail access for the proactive layer ([ADR-009](adr/adr-009-proactive-assistant.md), [design](proactive-assistant.md)). Every `/gmail/*` route returns `404` until `GMAIL_ENABLED=true`. The OAuth scope is only `gmail.readonly`; the client ID/secret are shared with Drive, the token file is separate:
+
+```env
+GMAIL_ENABLED=false
+GMAIL_REDIRECT_URI=http://localhost:8000/gmail/auth/callback
+GMAIL_TOKEN_PATH=.local/gmail-token.json
+GMAIL_INITIAL_LOOKBACK_DAYS=60
+GMAIL_POLL_INTERVAL_MINUTES=15
+GMAIL_MAX_GETS_PER_MINUTE=90
+```
+
+`GET /gmail/auth/url` and `GET /gmail/auth/callback?code=...&state=...` work exactly like their Drive counterparts (CSRF `state` cookie, token JSON written locally, no tokens in the response).
+
+`GET /gmail/status` reports the connection (`reason` is `null`, `"not_connected"`, or `"reauth_required"` — Google's "Testing" OAuth status expires refresh tokens weekly, so the UI offers **Reconnect Gmail**) and the sync cursor row (#73). The `historyId` itself is never exposed, only whether one exists.
+
+```json
+{
+  "connected": true,
+  "reason": null,
+  "token_path": ".local/gmail-token.json",
+  "sync": {
+    "status": "idle",
+    "history_id_present": true,
+    "last_full_sync_at": "2026-12-03T09:00:00Z",
+    "last_partial_sync_at": "2026-12-03T09:15:00Z",
+    "last_error": null
+  }
+}
+```
+
+`sync.status` is `idle` / `syncing` / `error`; `sync.last_error` is `"reauth_required"` while the poll loop is paused for a reconnect, otherwise an exception type plus a message id (never email text).
+
+`POST /gmail/sync` runs one sync immediately in the background and returns `202 {"status": "started"}`; `409` if a sync (manual or scheduled) is already running. The first run is a bounded full sync (`newer_than:<GMAIL_INITIAL_LOOKBACK_DAYS>d`, throttled to `GMAIL_MAX_GETS_PER_MINUTE` `messages.get` calls); later runs are `history.list` partial syncs, and a stale cursor (Gmail 404) falls back to the full sync. When `GMAIL_ENABLED=true` the app also polls every `GMAIL_POLL_INTERVAL_MINUTES` for the lifetime of the process. Message bodies are decoded in memory and handed to the processor seam; nothing but the cursor, timestamps and status is written.
+
 ## `POST /wiki/compile`
 
 Queues an immediate LLM Wiki compile over currently indexed raw chunks. The compiler stores generated pages as `namespace="wiki"` chunks in pgvector.

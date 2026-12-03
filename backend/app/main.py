@@ -48,9 +48,14 @@ async def lifespan(app: FastAPI):
     except Exception as exc:
         logger.error("Database initialization failed on startup: %s", exc)
     app.state.http_client = httpx.AsyncClient(timeout=2)
+    # Gmail poll loop (#73): only when the user opted in; every /gmail/*
+    # route 404s otherwise, and no Google call is ever made.
+    if settings.gmail_enabled:
+        gmail.start_sync_loop()
     try:
         yield
     finally:
+        await gmail.stop_sync_loop()
         await app.state.http_client.aclose()
         await engine.dispose()
 
