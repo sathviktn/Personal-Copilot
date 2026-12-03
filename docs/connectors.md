@@ -63,11 +63,14 @@ Auth only for now: the sync (#73), bill extraction (#76) and reminders (#77+) bu
 | Auth URL | `GET /gmail/auth/url` |
 | Callback | `GET /gmail/auth/callback?code=...&state=...` exchanges the code and writes the token JSON locally (`0600`); tokens are never returned to the browser |
 | Token file | `GMAIL_TOKEN_PATH`, default `.local/gmail-token.json` (gitignored) — separate from the Drive token |
-| Status | `GET /gmail/status` → `{connected, reason, token_path}`; `reason` is `null`, `"not_connected"` or `"reauth_required"` |
+| Status | `GET /gmail/status` → `{connected, reason, token_path, sync}`; `reason` is `null`, `"not_connected"` or `"reauth_required"` |
+| Disconnect | `DELETE /gmail` (#82) revokes the grant with Google, deletes the token file and every Gmail-derived row (sync state, facts, reminders); local data is deleted even if the revoke fails |
 
 **Google Cloud setup (one-time, by you):** in the same Google Cloud project as Drive, keep the OAuth consent screen in **Testing** status, add only your own Google account as a test user, and request only the `gmail.readonly` scope. Google expires refresh tokens for Testing-status apps after **7 days**, so expect to reconnect weekly (Phase 3 decision 1). Publishing the consent screen "In production" removes the 7-day limit but triggers Google's verification for this restricted scope; that is a later, optional step.
 
 **Weekly re-auth, handled:** when a refresh fails with Google's `invalid_grant`, nothing crashes. The token file is flagged `reauth_required` (survives restarts), `/gmail/status` reports `connected=false, reason="reauth_required"`, and any Gmail call raises the typed `GmailReauthRequired` until you reconnect through `/gmail/auth/url` again. The sync loop (#73) catches that exception and pauses.
+
+**Settings card (#82):** the Settings page's *Integrations* section has a Gmail card — **Connect Gmail**, connection + last sync, **Sync now**, a prominent **Reconnect Gmail** alert when `reason="reauth_required"` (reminders already found stay visible), and **Disconnect & delete Gmail data** behind a confirm dialog that lists exactly what is removed.
 
 **Seam for #73:** the sync layer depends on the `GmailCredentialsProvider` protocol (`get_access_token`) in `services/gmail_auth.py`, not on the REST service class, so an MCP-backed provider could replace it later (Google's 2027-02-01 note for external agents accessing Workspace data) without touching extraction, reminders or the UI.
 

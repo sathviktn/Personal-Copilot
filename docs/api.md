@@ -140,14 +140,29 @@ GMAIL_MAX_GETS_PER_MINUTE=90
     "history_id_present": true,
     "last_full_sync_at": "2026-12-03T09:00:00Z",
     "last_partial_sync_at": "2026-12-03T09:15:00Z",
-    "last_error": null
+    "last_error": null,
+    "is_syncing": false
   }
 }
 ```
 
-`sync.status` is `idle` / `syncing` / `error`; `sync.last_error` is `"reauth_required"` while the poll loop is paused for a reconnect, otherwise an exception type plus a message id (never email text).
+`sync.status` is `idle` / `syncing` / `error`; `sync.last_error` is `"reauth_required"` while the poll loop is paused for a reconnect, otherwise an exception type plus a message id (never email text). `sync.is_syncing` (#82) is live — true while a scheduled or manual sync runs in this process — whereas `sync.status` is the stored row and can read `syncing` after a crash.
 
 `POST /gmail/sync` runs one sync immediately in the background and returns `202 {"status": "started"}`; `409` if a sync (manual or scheduled) is already running. The first run is a bounded full sync (`newer_than:<GMAIL_INITIAL_LOOKBACK_DAYS>d`, throttled to `GMAIL_MAX_GETS_PER_MINUTE` `messages.get` calls); later runs are `history.list` partial syncs, and a stale cursor (Gmail 404) falls back to the full sync. When `GMAIL_ENABLED=true` the app also polls every `GMAIL_POLL_INTERVAL_MINUTES` for the lifetime of the process. Message bodies are decoded in memory and handed to the processor seam; nothing but the cursor, timestamps and status is written.
+
+`DELETE /gmail` (#82) is **Disconnect & delete Gmail data**. In order, it stops the poll loop and any manual sync (waiting for them to unwind), revokes the grant with Google (`POST https://oauth2.googleapis.com/revoke` with the refresh token, falling back to the access token), deletes the token file, and deletes every Gmail-derived row in one transaction: the `gmail_sync_state` row and all `email_facts` with `source = 'gmail'` (their reminders cascade). It always returns `200`:
+
+```json
+{
+  "revoked": true,
+  "revoke_error": null,
+  "facts_deleted": 3,
+  "reminders_deleted": 2,
+  "token_deleted": true
+}
+```
+
+Revocation is best-effort. When Google is unreachable or rejects the token, local data is still deleted, `revoked` is `false`, and `revoke_error` says why without echoing the token (e.g. `"ConnectError: could not reach Google to revoke"`, `"Google revoke endpoint returned HTTP 400"`); the user can remove access at myaccount.google.com/permissions. With no token file, nothing is revoked and `revoke_error` is `null`. The poll loop stays stopped until a successful `/gmail/auth/callback` restarts it.
 
 ## `POST /wiki/compile`
 
