@@ -21,6 +21,10 @@ MINIMUM_MAJOR = {
     "astral-sh/setup-uv": 10,
 }
 
+# Actions that publish ONLY full version tags (no moving `vN` tag). A bare
+# `@v10` for these fails at "Set up job" before any step runs (#67).
+FULL_VERSION_ONLY = {"astral-sh/setup-uv"}
+
 
 def _steps() -> list[tuple[str, dict]]:
     """(workflow file, step) for every step in every workflow, parsed as YAML
@@ -67,3 +71,14 @@ def test_backend_ci_caches_uv_downloads() -> None:
     for with_block in setup_uv:
         assert with_block.get("enable-cache") is True
         assert with_block.get("cache-dependency-glob") == "backend/uv.lock"
+
+
+def test_actions_without_major_tags_are_pinned_to_full_versions() -> None:
+    """``astral-sh/setup-uv@v10`` doesn't resolve; ``@v10.4.1`` does (#67)."""
+    for name, step in _steps():
+        uses = str(step.get("uses", ""))
+        action = uses.split("@", 1)[0]
+        if action in FULL_VERSION_ONLY:
+            assert re.fullmatch(r"[\w.-]+/[\w.-]+@v\d+\.\d+\.\d+", uses), (
+                f"{name}: {uses} must pin an exact version (no `vN` tag exists)"
+            )
