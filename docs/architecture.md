@@ -32,19 +32,79 @@ hand-rolled state machines with one pattern used three ways: the ingest
 progress store, the wiki compiler's running/pending state, and the
 watcher's poll loop.
 
-The proactive layer (Phase 3, M5) adds `app/api/gmail.py` on the same
-pattern: `SingletonTask`s own the Gmail poll loop and the manual sync.
-The service chain behind it is `services/gmail_sync.py` (cursor-based
-sync) → `services/gmail_pipeline.py` (**#132**, the per-message
-processor: `bill_prefilter` → `fact_extractor` → `reminder_planner` in one
-transaction) → `services/reminder_scheduler.py` (flips reminders to
-`due`). See `docs/proactive-assistant.md` and ADR-009.
+The proactive layer (Phase 3, M5) reuses the same primitives: three
+`SingletonTask`s own the Gmail poll loop, the manual sync and the reminder
+scheduler. It is described in its own section below.
+
+## Proactive Layer (Phase 3 / M5)
+
+The RAG and wiki layers are *reactive*: they answer when asked. The proactive
+layer notices bills in the user's Gmail and reminds them the day before each
+one is due ([ADR-009](adr/adr-009-proactive-assistant.md); full design and
+failure modes in [proactive-assistant.md](proactive-assistant.md)). It adds no
+infrastructure: same process, same Postgres, same Ollama. It is off unless
+`GMAIL_ENABLED=true`.
+
+```mermaid
+flowchart TD
+    G[Gmail API<br/>gmail.readonly] -->|messages.list / history.list / messages.get| S[GmailSyncService<br/>poll every 15 min + Sync now]
+    S <-->|historyId cursor, status| ST[(gmail_sync_state)]
+    S -->|GmailMessage, body in memory only| PF{bill_prefilter<br/>amount AND due cue or hint}
+    PF -->|not a candidate| X[dropped, nothing stored]
+    PF -->|candidate| EX[FactExtractor<br/>qwen3:14b, JSON schema, temp 0]
+    EX --> V{fact_validators<br/>evidence, amount, date, window}
+    V -->|none / rejected| X
+    V -->|high or low confidence| F[(email_facts<br/>fields + evidence quote)]
+    F --> PL[ReminderPlanner<br/>dedupe key, remind_at in Melbourne time]
+    PL --> R[(reminders<br/>needs_review / scheduled / due / snoozed / done / dismissed)]
+    SC[ReminderScheduler<br/>60 s tick + startup catch-up] -->|scheduled or snoozed becomes due| R
+    R --> API[GET /reminders<br/>PATCH /reminders/id]
+    API --> UI[Upcoming panel<br/>Due / Upcoming / Needs your check]
+    UI -->|confirm, edit, done, snooze, dismiss| API
+```
+
+| Component | Module | Role | Key property |
+|---|---|---|---|
+| Gmail auth | `services/gmail_auth.py` | OAuth URL, code exchange, token file, refresh, revoke | Only `gmail.readonly`; `invalid_grant` becomes a persistent `reauth_required` state |
+| Gmail connector | `connectors/gmail.py` | The only code that knows Gmail's wire format | Protocol-first (`GmailConnector`), typed errors for expired history and rate limits |
+| Sync | `services/gmail_sync.py` | Bounded full sync, history-based partial sync, poll loop | Cursor advances only after every message was processed; writes nothing but `gmail_sync_state` |
+| Pipeline processor | `services/gmail_pipeline.py` | Per message: pre-filter → extract → `save_fact` + plan | LLM call runs outside any transaction; fact and reminder commit together |
+| Pre-filter | `services/bill_prefilter.py` | Pure regex gate that decides which emails deserve an LLM call | Tuned for recall (100 % on golden-set bills is asserted) |
+| Extractor | `services/fact_extractor.py` | One schema-constrained local LLM call per candidate | Email fenced as untrusted data; transport errors propagate to hold the cursor |
+| Validators | `services/fact_validators.py` | Pure checks that compute the *stored* confidence | The model never decides alone whether a reminder is trusted |
+| Planner | `services/reminder_planner.py` | One deduplicated reminder per bill, timed in `REMINDER_TIMEZONE` | Never resets a state the user set (`done`, `dismissed`, `snoozed`) |
+| Scheduler | `services/reminder_scheduler.py` | Flips `scheduled`/`snoozed` to `due` | One transition function, `fire_due_reminders`, which is the hook for M7 notifications |
+| Delete path | `services/gmail_data.py` | Purges every Gmail-derived row in one transaction | Reminders go by `ON DELETE CASCADE` from their fact |
+| API | `api/gmail.py`, `api/reminders.py` | OAuth, status, sync, disconnect; list and act on reminders | Transition table is data (`ALLOWED_FROM`); forbidden moves are `409` |
+| UI | `hooks/useGmail.ts` + `GmailCard`, `hooks/useReminders.ts` + `UpcomingPanel` | Settings card and the Upcoming view | Every item shows its evidence quote and source email |
+
+Four decisions carry the design:
+
+- **The email body is transient.** It exists in memory between
+  `messages.get` and the end of extraction. What is stored is the extracted
+  fields, the sender/subject/received headers, Gmail ids and a short evidence
+  quote.
+- **Confidence is computed, not self-reported.** A fact is `high` (and so
+  becomes a scheduled reminder) only when every deterministic validator passes
+  and the model's own number clears `EXTRACTOR_MIN_MODEL_CONFIDENCE`. Anything
+  less lands in *Needs your check* and waits for the user.
+- **A failure never loses mail.** An unreachable Ollama raises out of the
+  processor, the sync keeps its cursor, and the next poll retries the same
+  window. Reprocessing is idempotent by construction (unique keys on both
+  tables).
+- **Time is local, storage is UTC.** `remind_at` is computed with `zoneinfo`
+  as wall-clock time in `REMINDER_TIMEZONE` (default 09:00 Australia/Melbourne,
+  one day before the due date) and stored as `timestamptz`.
+
+Measured extraction quality lives in
+[proactive-assistant.md](proactive-assistant.md#evaluation-results); the
+manual end-to-end walkthrough is [demo-gmail-reminders.md](demo-gmail-reminders.md).
 
 ## Load-Bearing Decisions
 
 - **Privacy first:** documents, embeddings, vector search, and generation all run locally by default.
 - **Typed storage:** pgvector rows use explicit metadata columns instead of an opaque JSON blob so ingestion, retrieval, and future source summaries remain easy to query.
-- **Small ingestion surface:** browser-uploaded local folders, plus an experimental, disabled-by-default Google Drive connector. There is still no app auth, no multi-user mode, and no hosted live demo.
+- **Small ingestion surface:** browser-uploaded local folders, plus an experimental, disabled-by-default Google Drive connector. Gmail (also disabled by default) is read for bill reminders only and is never indexed into the chunk store. There is still no app auth, no multi-user mode, and no hosted live demo.
 - **Grounding over fluency:** the assistant refuses unsupported questions instead of filling gaps with model knowledge.
 - **Namespace separation:** raw and wiki chunks share one table but are separated by `namespace`, which keeps retrieval reusable and migration to a future vector store simple.
 - **Chats persist, memory doesn't get clever:** conversations are plain CRUD rows in Postgres, not LLM-managed memory — see docs/research.md's MemGPT entry for why that restraint matters on a local 14B model.

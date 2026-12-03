@@ -1,7 +1,9 @@
 # Proactive Assistant (M5) — Design
 > Last Updated: 2026-12-03
-> Status: Proposed (decisions recorded 2026-12-03) — implementation tracked by epic [#40](https://github.com/sathviktn/personal-copilot/issues/40)
-> Decision record: [ADR-009](adr/adr-009-proactive-assistant.md)
+> Status: Implemented on `phase-3` (2026-12-03); every sub-issue of epic [#40](https://github.com/sathviktn/personal-copilot/issues/40) except the stretch #84 has landed
+> Decision record: [ADR-009](adr/adr-009-proactive-assistant.md) (Accepted)
+>
+> This is the design document, kept current as each piece shipped. For a shorter tour see [architecture.md](architecture.md#proactive-layer-phase-3--m5); to try it, follow [demo-gmail-reminders.md](demo-gmail-reminders.md); the measured numbers are under [Evaluation results](#evaluation-results).
 
 ## Goal
 
@@ -26,7 +28,7 @@ GmailConnector ───────────────► gmail_sync_state
   │  users.messages.get (format=full), body decoded in memory only
   ▼
 BillPreFilter (deterministic: keywords + amount/date regex + sender hints)
-  │  non-candidates dropped (only message id + "skipped" recorded)
+  │  non-candidates dropped (nothing is stored for them; the cursor prevents re-reads)
   ▼
 FactExtractor (qwen3:14b via Ollama, JSON-schema output, temperature 0)
   │  Pydantic validation + deterministic validators → computed confidence
@@ -105,8 +107,23 @@ Follows Google's "Synchronize clients with Gmail" guide. [2]
   remains allowed for this project (decision 2 stands). Milestones from
   [7]: 2026-05-01 baseline quotas, 2026-11-24 Standard/Scaled tiers,
   2027-02-01 MCP requirement (external agents), 2027-04-01 billing +
-  quota enforcement. Re-check again at #83 (docs/demo) and if the
-  connector is ever exposed beyond this machine.
+  quota enforcement.
+- **Gate re-checked 2026-12-03 (#83), at docs/demo time.** Both pages
+  [5] [7] read the same as at the #73 check: quota numbers unchanged
+  (6,000 units/user/minute; `messages.get` 20, or 60 with `format=full`;
+  `messages.list` 5; `history.list` 2), and the direct-REST sentence is
+  still a Standard-tier quota cap, not a prohibition. Nothing in force
+  today restricts this app. Two points to watch before **2027-02-01**,
+  when the Workspace AI Tools Addendum takes effect: (a) the pages still
+  do not define "external AI agent", and the internal-use exception is
+  written for users inside one Google Workspace organisation, which a
+  personal Gmail account is not; (b) the Addendum summary on [7] lists
+  restrictions on AI agents that include storing certain API-derived data
+  for extended periods. This app stores extracted bill fields and a short
+  quote, not mail, but whether that falls under the rule is Google's
+  call, not ours. Action: re-read both pages and the Addendum in January
+  2027; if the rule applies, the `GmailConnector` /
+  `GmailCredentialsProvider` seams are where an MCP transport would go.
 - Shipped in #73 as `connectors/gmail.py` (`GmailConnector` Protocol +
   `GmailRestConnector`) and `services/gmail_sync.py`
   (`GmailSyncService`, `MessageProcessor` seam, `PostgresSyncStateStore`).
@@ -187,8 +204,8 @@ ExtractedFact = Annotated[BillFact | NotAFact, Field(discriminator="kind")]
   1. `evidence` is a verbatim substring of the email text.
   2. The amount string appears in the email text.
   3. The due date can be re-parsed from text in the email; ambiguous
-     numeric dates (`03/04/2027`) are parsed **day-first** (AU default,
-     `DATE_ORDER=DMY`), and if month-first would give a different valid
+     numeric dates (`03/04/2027`) are parsed **day-first** (AU default;
+     fixed in code, there is no setting), and if month-first would give a different valid
      date and the sender isn't clearly AU, confidence drops to *low*.
   4. `due_date` not more than 365 days ahead and not more than 30 days in
      the past.
@@ -264,13 +281,16 @@ LLM errors propagate so the history cursor does not advance.
 
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/gmail/status` | enabled, connected, last sync, history id present, last error |
+| GET | `/gmail/status` | connected + reason, last sync times, history id present, last error, live `is_syncing` (`404` while Gmail is disabled) |
 | GET | `/gmail/auth/url` · `/gmail/auth/callback` | OAuth (as Drive) |
-| POST | `/gmail/sync` | trigger a sync now (background job, `StatusStore`) |
-| DELETE | `/gmail` | **disconnect & delete**: revoke token, delete token file, delete all Gmail-derived rows |
+| POST | `/gmail/sync` | trigger a sync now (background `SingletonTask`; progress is the `gmail_sync_state` row) |
+| DELETE | `/gmail` | **disconnect & delete**: stop syncs, revoke token, delete token file, delete all Gmail-derived rows |
 | GET | `/reminders?state=…` | list for the panel (due, upcoming, needs_review) |
 | PATCH | `/reminders/{id}` | confirm / edit fields / mark done / dismiss / snooze |
 
+Gmail routes shipped in #72 (auth, status), #73 (sync) and #82 (delete) in
+`app/api/gmail.py`; contract in
+[api.md](api.md#gmail-endpoints-phase-3-proactive-layer--disabled-by-default).
 Reminders routes shipped in #79 (`app/api/reminders.py`; contract in
 [api.md](api.md#reminders-endpoints)). The transition table is data
 (`ALLOWED_FROM`): `confirm` only from `needs_review`; `edit`/`done`/`dismiss`
@@ -315,6 +335,18 @@ matching the API's transition table. Edit is an inline form that sends only
 the fields that changed (`reminderDisplay.ts::buildEditRequest`). Actions are
 not optimistic: the panel waits for the PATCH and swaps in the row the server
 returns; a 409/422 becomes an error toast and a re-fetch.
+
+**Gmail card — implemented in #82.** `hooks/useGmail.ts` polls
+`GET /gmail/status` every 30 s while the Settings page is open and again when
+the window regains focus (the OAuth consent happens in another tab), and
+`components/GmailCard.tsx` renders one of four states: *disabled* (the backend
+answered 404: how to turn Gmail on, no buttons), *not connected* (**Connect
+Gmail**), *needs reconnect* (an alert with **Reconnect Gmail**; existing
+reminders stay), and *connected* (last sync time, **Sync now**). **Disconnect &
+delete Gmail data** appears whenever there is something to delete and opens a
+confirm dialog listing the four things `DELETE /gmail` removes. Outcomes are
+toasts; a failed revoke is an error toast that names
+myaccount.google.com/permissions.
 
 ## Schema sketch (Alembic, depends on #29)
 
@@ -395,7 +427,7 @@ Notes:
 | Wrong due date (model picks statement date / previous due date) | Validator 3 + golden-set cases with multiple dates; evidence quote shown so the user can spot it; Edit action. |
 | Ambiguous date `03/04/2027` | Day-first (AU) by default; if month-first is also valid and differs, and sender isn't AU → `needs_review`. |
 | No explicit due date ("due in 14 days") | M5: `needs_review` with due_date empty; user fills it. (Relative-date resolution is a later improvement.) |
-| Duplicates (bill + "reminder: bill due" + "final notice") | `UNIQUE(source_message_id, kind)` per message; `dedupe_key` across messages → one reminder, the newer fact is linked by updating `fact_id` only if its confidence is ≥ current. |
+| Duplicates (bill + "reminder: bill due" + "final notice") | `UNIQUE(source, source_message_id, kind)` per message; `dedupe_key` across messages → one reminder. It keeps the `fact_id` of the first email (the original bill is the citation); later duplicates refresh its title and dates only. |
 | Amount changed between emails (partial payment) | Different `dedupe_key` → separate reminder; both visible; the user dismisses one. Accepted for M5. |
 | Paid receipts / "thanks for your payment" | `is_paid_receipt` → never a reminder. |
 | Marketing with prices ("$99 sale ends Friday") | Pre-filter + `kind: none`; golden-set negatives must yield zero *high-confidence* reminders. |
@@ -406,6 +438,8 @@ Notes:
 | Token expired / revoked (`invalid_grant`, expected weekly in Testing mode) | `/gmail/status` shows `connected=false, reason="reauth_required"`; UI shows **Reconnect Gmail**; sync stops without crashing; existing reminders stay. |
 | Ollama down | The `history_id` cursor only advances after extraction succeeds, so mail is never silently skipped; status shows the error and the next poll retries. |
 | Rate limit 403 | Exponential backoff; throttled full sync. |
+| Full-sync fallback re-reads mail the user already corrected | **Known gap.** `save_fact` overwrites user edits with the extractor's values and a confirmed low-confidence reminder returns to `needs_review`. User-set `done` / `dismissed` / `snoozed` survive. Only the fallback path is affected (expired cursor, roughly a week offline). |
+| Sync runs while Gmail is not connected | The run fails fast with `GmailAuthError`, recorded as `status=error` in `gmail_sync_state`; nothing is fetched. Side effect: that row exists even before the first connect and reappears after a disconnect if the backend restarts with Gmail still enabled. |
 
 ## Evaluation plan
 
@@ -436,6 +470,60 @@ Separate from the RAG golden set, same harness style (`tests/eval/`):
   the extraction issue and before the M5 demo. Initial pass bar for the
   real tier: field accuracy ≥ 90 % on positives and the zero-false-high
   gate; tune the prompt, not the bar.
+
+### Evaluation results
+
+Recorded for issue #83. Both tiers were run on the `phase-3` tip (`4d96b43`)
+on 2026-12-03, on an Apple Silicon MacBook, against the 30 synthetic fixtures
+(25 expected bills, of which 2 are paid receipts; 5 expected `none`).
+
+**Fast gates** — `uv run pytest tests/eval -q`: **105 passed**, 12 deselected
+(the `eval`-marked slow cases), 3.8 s. No Ollama involved: pre-filter recall
+on bill fixtures is 100 %, fixtures are self-consistent, and the stubbed
+extractor path through validators and harness holds.
+
+**Real-model tier** — `uv run pytest tests/eval/test_extraction_real.py -m eval -q`:
+**passed** in 4 min 46 s (30 LLM calls).
+
+| Metric | Result | Bar |
+|---|---|---|
+| Model | `qwen3:14b` (Q4_K_M) via Ollama 0.40.19, temperature 0 | — |
+| Extractor version | derived from prompt + schema hash (see §4) | — |
+| Cases | 30 | — |
+| Amount exact match | **1.00** | ≥ 0.90 |
+| Currency exact match | **1.00** | ≥ 0.90 |
+| Due-date exact match | **1.00** | ≥ 0.90 |
+| Payee normalised match | 0.95 | reported |
+| **False high-confidence reminders on negatives** | **0** | = 0 (hard gate) |
+| Bill precision | 1.00 | reported |
+| Bill recall | 0.88 (22 of 25) | reported, not gated |
+
+Field accuracy is measured over the cases where both the fixture and the
+model say "bill". The numbers are identical to the run recorded when the
+extractor merged (PR #130), which is what temperature 0 and an unchanged
+prompt should give.
+
+The four mismatches, all tracked in [#131](https://github.com/sathviktn/personal-copilot/issues/131):
+
+| Fixture | Expected | Got | Why |
+|---|---|---|---|
+| `credit-card-statement` | bill (closing balance) | none | The model quoted non-adjacent lines as evidence; the verbatim-substring validator rejected the fact. The validator is doing its job; the prompt needs to ask for one contiguous quote |
+| `receipt-electricity-paid` | bill flagged `is_paid_receipt` | none | The model classifies receipts as not-a-bill |
+| `receipt-streaming-subscription` | bill flagged `is_paid_receipt` | none | Same |
+| `au-electricity-final-notice` | payee "Southbank Energy" | "Southbank Energy Collections" | Counted as a payee miss, not a recall miss |
+
+What this means for a user: every miss fails *safe*. A missed receipt changes
+nothing (receipts never produce reminders). A missed credit-card statement is
+a bill you are not reminded about, which is the real cost of 0.88 recall and
+the reason #131 exists. The payee variant gives the final notice a different
+dedupe key from the original bill, so that one bill can show as two
+reminders. No case produced a wrong amount, a wrong date, or a confident
+reminder for something that is not a bill.
+
+Limits of this evidence: 30 hand-written emails are a regression gate, not a
+measure of accuracy on real inboxes. The manual demo
+([demo-gmail-reminders.md](demo-gmail-reminders.md)) is the complementary
+check that the whole path works against the real Gmail API.
 
 ## Out of scope for M5
 
@@ -484,24 +572,27 @@ Made by Sat on 2026-12-03; these replace the earlier open questions.
 
 ## Delivery plan
 
-Sub-issues of #40 (milestone M5), one small PR each. GitHub is the
-source of truth; this table is the plan as filed on 2026-12-03.
+Sub-issues of #40 (milestone M5), one small PR each, all merged into
+`phase-3` on 2026-12-03. GitHub is the source of truth; this table is the
+plan as filed, with what happened to each row.
 
-| Order | Issue | Scope | Depends on |
-|---|---|---|---|
-| 1 | [#71](https://github.com/sathviktn/personal-copilot/issues/71) | Schema: three tables via Alembic | #29 |
-| 1 | [#72](https://github.com/sathviktn/personal-copilot/issues/72) | Gmail OAuth (`gmail.readonly`), disabled by default | — |
-| 1 | [#74](https://github.com/sathviktn/personal-copilot/issues/74) | Synthetic email fixtures + extraction golden set | — |
-| 2 | [#73](https://github.com/sathviktn/personal-copilot/issues/73) | Gmail sync (full + history partial, 404 fallback) | #71, #72 |
-| 2 | [#75](https://github.com/sathviktn/personal-copilot/issues/75) | Deterministic bill pre-filter | #74 |
-| 3 | [#76](https://github.com/sathviktn/personal-copilot/issues/76) | Local LLM extraction + validators | #74, #75 |
-| 4 | [#77](https://github.com/sathviktn/personal-copilot/issues/77) | Reminder planner (dedupe, Melbourne tz) | #71, #76 |
-| 5 | [#78](https://github.com/sathviktn/personal-copilot/issues/78) | Scheduler loop + startup catch-up | #77 |
-| 6 | [#79](https://github.com/sathviktn/personal-copilot/issues/79) | Reminders API | #78 |
-| 6 | [#82](https://github.com/sathviktn/personal-copilot/issues/82) | Connect card + disconnect & delete data | #71, #73 |
-| 7 | [#80](https://github.com/sathviktn/personal-copilot/issues/80) | Upcoming panel UI | #79 |
-| 8 | [#83](https://github.com/sathviktn/personal-copilot/issues/83) | Docs + end-to-end demo; ADR-009 → Accepted | #80, #82 |
-| — | [#84](https://github.com/sathviktn/personal-copilot/issues/84) | Stretch (P3): PDF-attachment bills | #76 |
+| Order | Issue | Scope | Depends on | Status |
+|---|---|---|---|---|
+| 1 | [#71](https://github.com/sathviktn/personal-copilot/issues/71) | Schema: three tables via Alembic | #29 | ✅ [PR #115](https://github.com/sathviktn/personal-copilot/pull/115) |
+| 1 | [#72](https://github.com/sathviktn/personal-copilot/issues/72) | Gmail OAuth (`gmail.readonly`), disabled by default | — | ✅ [PR #116](https://github.com/sathviktn/personal-copilot/pull/116) |
+| 1 | [#74](https://github.com/sathviktn/personal-copilot/issues/74) | Synthetic email fixtures + extraction golden set | — | ✅ [PR #117](https://github.com/sathviktn/personal-copilot/pull/117) |
+| 2 | [#73](https://github.com/sathviktn/personal-copilot/issues/73) | Gmail sync (full + history partial, 404 fallback) | #71, #72 | ✅ [PR #123](https://github.com/sathviktn/personal-copilot/pull/123) |
+| 2 | [#75](https://github.com/sathviktn/personal-copilot/issues/75) | Deterministic bill pre-filter | #74 | ✅ [PR #118](https://github.com/sathviktn/personal-copilot/pull/118) |
+| 3 | [#76](https://github.com/sathviktn/personal-copilot/issues/76) | Local LLM extraction + validators | #74, #75 | ✅ [PR #130](https://github.com/sathviktn/personal-copilot/pull/130) |
+| 4 | [#77](https://github.com/sathviktn/personal-copilot/issues/77) | Reminder planner (dedupe, Melbourne tz) | #71, #76 | ✅ [PR #133](https://github.com/sathviktn/personal-copilot/pull/133) |
+| 5 | [#78](https://github.com/sathviktn/personal-copilot/issues/78) | Scheduler loop + startup catch-up | #77 | ✅ [PR #134](https://github.com/sathviktn/personal-copilot/pull/134) |
+| 5 | [#132](https://github.com/sathviktn/personal-copilot/issues/132) | Pipeline processor: sync → pre-filter → extractor → planner (added after the plan was filed, when it became clear nothing wired the pieces together) | #73, #75, #76, #77 | ✅ [PR #135](https://github.com/sathviktn/personal-copilot/pull/135) |
+| 6 | [#79](https://github.com/sathviktn/personal-copilot/issues/79) | Reminders API | #78 | ✅ [PR #137](https://github.com/sathviktn/personal-copilot/pull/137) |
+| 6 | [#82](https://github.com/sathviktn/personal-copilot/issues/82) | Connect card + disconnect & delete data | #71, #73 | ✅ [PR #138](https://github.com/sathviktn/personal-copilot/pull/138) |
+| 7 | [#80](https://github.com/sathviktn/personal-copilot/issues/80) | Upcoming panel UI | #79 | ✅ [PR #139](https://github.com/sathviktn/personal-copilot/pull/139) |
+| 8 | [#83](https://github.com/sathviktn/personal-copilot/issues/83) | Docs + end-to-end demo; ADR-009 → Accepted | #80, #82 | ✅ docs; the live demo is run by the owner before merge |
+| — | [#84](https://github.com/sathviktn/personal-copilot/issues/84) | Stretch (P3): PDF-attachment bills | #76 | open, not started |
+| — | [#131](https://github.com/sathviktn/personal-copilot/issues/131) | Follow-up: extraction recall (credit-card evidence span, paid receipts) | #76 | open |
 
 The golden set (#74) deliberately comes *before* the extractor (#76):
 the fixtures define "correct" so extraction is built test-first.
@@ -517,4 +608,5 @@ the fixtures define "correct" so extraction is built test-first.
 7. Google, *Google Workspace API quota usage tiers* (Standard/Scaled tiers, MCP milestone dates) — https://developers.google.com/workspace/guides/quota-usage-tiers
 
 All Google facts above were checked against these pages on 2026-12-03
-(the #73 gate re-checked [2], [5] and [7] the same day).
+(the #73 gate re-checked [2], [5] and [7] the same day, and the #83 gate
+re-checked [5] and [7] again before the demo was written).
