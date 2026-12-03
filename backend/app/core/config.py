@@ -201,6 +201,23 @@ class Settings(BaseSettings):
         validation_alias=AliasChoices("LLM_MODEL", "llm_model"),
     )
 
+    # One context window (tokens) for EVERY call to ``llm_model``: chat in
+    # all three modes, HyDE, wiki compile and bill extraction (#158).
+    # Ollama keeps one loaded instance per ``num_ctx``, so any call with a
+    # different size unloads and reloads the 9 GB model (7-14 s). Sizing
+    # for the largest request, High mode: 20 chunks x 400 characters is
+    # ~2,000 tokens at ~4 chars/token; allow 1.5x for splitter overshoot
+    # plus ~25 tokens of <document> wrapper each (~3,500), system prompt
+    # and style (~300), the last 6 chat turns (~1,500) and a long answer
+    # (~1,500): ~6,800, so 8,192 fits with headroom. 32k (the old High
+    # size) needed 14.4 GB of VRAM and slowed every token.
+    llm_num_ctx: int = Field(
+        default=8192,
+        ge=2048,
+        le=131072,
+        validation_alias=AliasChoices("LLM_NUM_CTX", "llm_num_ctx"),
+    )
+
     # Postgres DSN in sync form (``postgresql://...``). ``core.database``
     # rewrites this to ``postgresql+asyncpg://...`` at engine-creation
     # time so the same env var works for ``psql`` from a shell and the

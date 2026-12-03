@@ -135,6 +135,9 @@ class OllamaWikiLLM:
             model=settings.llm_model,
             base_url=settings.ollama_base_url,
             temperature=0,
+            # Without this Ollama uses its default size, which reloads the
+            # model chat is using, and back again afterwards (#158).
+            num_ctx=settings.llm_num_ctx,
             # Compile makes one call per source file, so hidden thinking
             # multiplies; the prompt's /no_think marker alone is ignored
             # by current Ollama (#155).
