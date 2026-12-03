@@ -290,3 +290,55 @@ async def test_answer_mentioning_documents_is_not_a_refusal() -> None:
 
     assert response.answer == answer
     assert len(response.sources) == 1
+
+
+async def test_response_cites_each_file_once_but_model_sees_every_chunk() -> None:
+    """#157: deduplication is display-only; the answer context is unchanged."""
+    from app.services.rag_service import REFUSAL, RagService
+
+    raw_docs = [
+        Document(
+            page_content=f"Atlas chunk {i}",
+            metadata={
+                "file_path": "projects/atlas-migration.md",
+                "namespace": "raw",
+                "chunk_index": i,
+                "score": score,
+            },
+        )
+        for i, score in enumerate([0.64, 0.55, 0.54])
+    ]
+    answerer = FakeAnswerer(["The approved budget is AUD 48,500."])
+    service = RagService(
+        retriever=FakeRetriever({"raw": raw_docs}),
+        answerer=answerer,
+        refusal=REFUSAL,
+    )
+
+    response = await service.query("What is the approved budget?", top_k=5)
+
+    assert answerer.calls[-1] == raw_docs
+    assert [s.file_path for s in response.sources] == ["projects/atlas-migration.md"]
+    assert response.sources[0].passages == 3
+
+
+async def test_wiki_routed_answer_cites_original_path() -> None:
+    from app.services.rag_service import REFUSAL, RagService
+
+    wiki_doc = Document(
+        page_content="Atlas budget AUD 48,500",
+        metadata={
+            "file_path": "wiki/projects/atlas-migration.md",
+            "namespace": "wiki",
+            "score": 0.7,
+        },
+    )
+    service = RagService(
+        retriever=FakeRetriever({"wiki": [wiki_doc]}),
+        answerer=FakeAnswerer(["AUD 48,500."]),
+        refusal=REFUSAL,
+    )
+
+    response = await service.query("Atlas budget?", top_k=5)
+
+    assert [s.file_path for s in response.sources] == ["projects/atlas-migration.md"]

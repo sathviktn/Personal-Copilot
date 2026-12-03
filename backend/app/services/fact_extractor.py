@@ -64,10 +64,6 @@ from app.services.fact_validators import Confidence, validate_bill
 
 logger = logging.getLogger(__name__)
 
-# Context window for one extraction: system prompt + one email body. Bills
-# are short; 8k leaves headroom for long HTML-stripped statements.
-NUM_CTX: Final = 8192
-
 
 class BillFact(BaseModel):
     """A bill (or a paid receipt for one) as the model reads it."""
@@ -234,7 +230,10 @@ class OllamaFactLLM:
             model=settings.llm_model,
             base_url=settings.ollama_base_url,
             temperature=0,
-            num_ctx=NUM_CTX,
+            # The shared size (#158): bills are short and 8k leaves room for
+            # long HTML-stripped statements; a size of its own would make a
+            # background sync reload the model chat is using.
+            num_ctx=settings.llm_num_ctx,
             format=FACT_JSON_SCHEMA,
             reasoning=False,  # qwen3 thinking would precede the JSON
         )

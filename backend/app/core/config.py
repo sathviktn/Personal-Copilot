@@ -107,6 +107,18 @@ class Settings(BaseSettings):
         validation_alias=AliasChoices("RETRIEVAL_MIN_SCORE", "retrieval_min_score"),
     )
 
+    # Citation display rule (#157), applied per file after deduplication:
+    # a cited file is dropped when its best cosine score is below
+    # RETRIEVAL_MIN_SCORE or more than this margin under the best cited
+    # file's score. The first-ranked file is always kept. Only what the UI shows as a
+    # citation is filtered; the model's context is unchanged.
+    citation_score_margin: float = Field(
+        default=0.15,
+        ge=0.0,
+        le=2.0,
+        validation_alias=AliasChoices("CITATION_SCORE_MARGIN", "citation_score_margin"),
+    )
+
     # Phase 3 hybrid search: run a Postgres full-text ranking beside the
     # pgvector ranking and merge with Reciprocal Rank Fusion. On by
     # default — exact identifiers (project names, acronyms) are common in
@@ -187,6 +199,23 @@ class Settings(BaseSettings):
     llm_model: str = Field(
         default="qwen3:14b",
         validation_alias=AliasChoices("LLM_MODEL", "llm_model"),
+    )
+
+    # One context window (tokens) for EVERY call to ``llm_model``: chat in
+    # all three modes, HyDE, wiki compile and bill extraction (#158).
+    # Ollama keeps one loaded instance per ``num_ctx``, so any call with a
+    # different size unloads and reloads the 9 GB model (7-14 s). Sizing
+    # for the largest request, High mode: 20 chunks x 400 characters is
+    # ~2,000 tokens at ~4 chars/token; allow 1.5x for splitter overshoot
+    # plus ~25 tokens of <document> wrapper each (~3,500), system prompt
+    # and style (~300), the last 6 chat turns (~1,500) and a long answer
+    # (~1,500): ~6,800, so 8,192 fits with headroom. 32k (the old High
+    # size) needed 14.4 GB of VRAM and slowed every token.
+    llm_num_ctx: int = Field(
+        default=8192,
+        ge=2048,
+        le=131072,
+        validation_alias=AliasChoices("LLM_NUM_CTX", "llm_num_ctx"),
     )
 
     # Postgres DSN in sync form (``postgresql://...``). ``core.database``
@@ -334,6 +363,23 @@ class Settings(BaseSettings):
             "REMINDER_SCHEDULER_INTERVAL_SECONDS",
             "reminder_scheduler_interval_seconds",
         ),
+    )
+
+    # System/admin API (#161): inspect, clear and reset routes under
+    # ``/admin/*`` for testing and operations. Off by default: every admin
+    # route 404s, exactly like the Gmail and Drive routes. Turning it on
+    # also requires a token of at least ``ADMIN_TOKEN_MIN_LENGTH`` characters
+    # (see ``app/api/admin.py``); a shorter one keeps the routes hidden
+    # rather than exposing a guessable door. The token is needed even on
+    # localhost because a web page in the user's browser can send requests
+    # to 127.0.0.1 (docs/security.md, #98/#99).
+    admin_api_enabled: bool = Field(
+        default=False,
+        validation_alias=AliasChoices("ADMIN_API_ENABLED", "admin_api_enabled"),
+    )
+    admin_api_token: str = Field(
+        default="",
+        validation_alias=AliasChoices("ADMIN_API_TOKEN", "admin_api_token"),
     )
 
     # CORS origins allowed to call the local API. The default covers

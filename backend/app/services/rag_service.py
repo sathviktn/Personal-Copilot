@@ -31,7 +31,8 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_ollama import ChatOllama
 
 from app.core.config import settings
-from app.models.schemas import QueryResponse, QuerySource
+from app.models.schemas import QueryResponse
+from app.services.citations import citations_from_documents
 from app.services.retrieval import RetrievalService
 
 REFUSAL = "I don't have that information in your documents."
@@ -48,20 +49,20 @@ GREETING_INPUTS = {
 }
 CURRENT_ARTIFACT_PRIORITY_MARGIN = 0.05
 
+# Modes differ only in how many chunks they retrieve and how the answer is
+# styled. The context size is one setting for all of them (LLM_NUM_CTX):
+# a per-mode size made Ollama reload the model on every mode switch (#158).
 MODE_CONFIGS: dict[str, dict] = {
     "fast": {
         "top_k": 5,
-        "num_ctx": 4096,
         "style": "Be brief and direct. Answer in 1–3 sentences maximum.",
     },
     "medium": {
         "top_k": 10,
-        "num_ctx": 8192,
         "style": "",
     },
     "high": {
         "top_k": 20,
-        "num_ctx": 32768,
         "style": (
             "Be comprehensive and thorough. Use markdown headers and bullet points "
             "where appropriate. Cover every relevant aspect found in the context."
@@ -241,7 +242,9 @@ class OllamaHyde:
             # Slight temperature: a fully deterministic hypothetical adds
             # nothing over the question when the model is unsure.
             temperature=0.3,
-            num_ctx=2048,
+            # Shared size, not a smaller one: a different num_ctx would
+            # reload the model before the answer call that follows (#158).
+            num_ctx=settings.llm_num_ctx,
             reasoning=False,  # no hidden chain of thought (#155)
         )
         response = await llm.ainvoke(
@@ -300,12 +303,11 @@ class OllamaAnswerer:
             f"<context>\n{context}\n</context>\n\n"
             f"{prompt_context}Question: {question}"
         )
-        mode_cfg = MODE_CONFIGS.get(mode, MODE_CONFIGS["medium"])
         llm = self.chat_model(
             model=settings.llm_model,
             base_url=settings.ollama_base_url,
             temperature=0,
-            num_ctx=mode_cfg["num_ctx"],
+            num_ctx=settings.llm_num_ctx,  # same for every mode (#158)
             # The API switch, not the prompt's /no_think marker, is what
             # stops qwen3 thinking: ~2 s instead of ~25 s per answer (#155).
             reasoning=False,
@@ -386,7 +388,9 @@ class RagService:
         )
         if _is_refusal(answer, self.refusal):
             return None
-        return QueryResponse(answer=answer, sources=_sources_from_documents(docs))
+        # Every chunk was context; only the files that clear the citation
+        # rule are shown, one card each (#157).
+        return QueryResponse(answer=answer, sources=citations_from_documents(docs))
 
     async def _artifact_docs(
         self, retrieval_query: str, top_k: int, artifact_files: list[str]
@@ -464,17 +468,3 @@ class RagService:
         return await self._answer_from_raw(
             question, retrieval_query, top_k, mode, conversation_context
         )
-
-
-def _sources_from_documents(docs: list[Document]) -> list[QuerySource]:
-    """Map retrieved documents into API citation objects."""
-    return [
-        QuerySource(
-            file_path=doc.metadata.get("file_path", "unknown"),
-            namespace=doc.metadata.get("namespace", "raw"),
-            page_number=doc.metadata.get("page_number"),
-            chunk_index=doc.metadata.get("chunk_index"),
-            score=doc.metadata.get("score"),
-        )
-        for doc in docs
-    ]
