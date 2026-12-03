@@ -6,8 +6,9 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-copilot}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-copilot}
       POSTGRES_DB: ${POSTGRES_DB:-copilot}
-    ports:
-      - "5432:5432"
+    # Not published: the backend reaches Postgres over the Compose network.
+    # Host-run backends/tests opt in with docker-compose.dev.yml, which
+    # publishes it on 127.0.0.1 only (#23).
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -30,8 +31,10 @@ services:
       GOOGLE_DRIVE_TOKEN_PATH: /workspace/.google-drive-token.json
     extra_hosts:
       - "host.docker.internal:host-gateway"
+    # Loopback only: the API is unauthenticated, so never publish it on
+    # 0.0.0.0 where other devices on the same network could reach it (#23).
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     depends_on:
       postgres:
         condition: service_healthy
@@ -46,7 +49,7 @@ services:
       args:
         VITE_API_URL: http://localhost:8000
     ports:
-      - "3000:80"
+      - "127.0.0.1:3000:80"
     depends_on:
       - backend
 

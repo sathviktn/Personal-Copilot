@@ -55,8 +55,9 @@ cd backend && uv run uvicorn app.main:app --reload
 # Frontend dev server (http://localhost:5175)
 cd frontend && npm install && npm run dev
 
-# Start Postgres + pgvector
-docker compose -f infra/docker/docker-compose.yml up postgres -d
+# Start Postgres + pgvector, published on 127.0.0.1:5432 for host-run
+# backend/tests (the base Compose file publishes no Postgres port, #23)
+docker compose -f infra/docker/docker-compose.yml -f infra/docker/docker-compose.dev.yml up postgres -d   # or: make dev-postgres
 
 # Reset local DB after schema changes
 make reset-db
