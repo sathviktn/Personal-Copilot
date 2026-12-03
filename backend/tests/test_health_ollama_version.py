@@ -60,3 +60,35 @@ def test_health_endpoint_includes_ollama_version(
     body = TestClient(app).get("/health").json()
 
     assert body["ollama_version"] == "0.23.2"
+
+
+async def test_ollama_version_requests_api_version_under_base_path(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The probe hits ``<base>/api/version``, preserving any base-URL path."""
+    from app.api import health as health_api
+
+    monkeypatch.setattr(
+        health_api.settings, "ollama_base_url", "http://gpu-box:11434/ollama/"
+    )
+    seen: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(str(request.url))
+        return httpx.Response(200, json={"version": "0.40.1"})
+
+    async with _fake_ollama(handler) as client:
+        assert await health_api._ollama_version(client) == "0.40.1"
+    assert seen == ["http://gpu-box:11434/ollama/api/version"]
+
+
+async def test_ollama_version_survives_malformed_base_url(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``httpx.InvalidURL`` is not an ``HTTPError``; /health must still not raise."""
+    from app.api import health as health_api
+
+    # A stray control character (e.g. pasted into an env file) raises InvalidURL.
+    monkeypatch.setattr(health_api.settings, "ollama_base_url", "http://\x00host")
+    async with httpx.AsyncClient() as client:
+        assert await health_api._ollama_version(client) is None
