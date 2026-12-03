@@ -253,6 +253,33 @@ class GoogleDriveStatusResponse(BaseModel):
     token_path: str
 
 
+class GmailAuthUrlResponse(BaseModel):
+    """Response from `GET /gmail/auth/url`."""
+
+    authorization_url: str
+
+
+class GmailAuthCallbackResponse(BaseModel):
+    """Response from the Gmail OAuth callback endpoint (no tokens inside)."""
+
+    status: str
+    token_saved: bool
+    token_path: str
+
+
+class GmailStatusResponse(BaseModel):
+    """Response from `GET /gmail/status` (#72).
+
+    ``reason`` is ``None`` when connected, else ``"not_connected"`` or
+    ``"reauth_required"`` (refresh token rejected — weekly in Google's
+    "Testing" status; the UI should offer *Reconnect Gmail*).
+    """
+
+    connected: bool
+    reason: str | None
+    token_path: str
+
+
 class WikiCompileResponse(BaseModel):
     """Response from `POST /wiki/compile`."""
 
