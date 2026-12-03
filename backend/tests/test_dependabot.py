@@ -36,8 +36,9 @@ def _dirs(entry: dict) -> set[str]:
 
 def test_every_manifest_ecosystem_is_covered() -> None:
     """Each ecosystem used here has an update entry for the right directories."""
-    covered = {e["package-ecosystem"]: _dirs(e) for e in _updates()}
-    assert covered == EXPECTED
+    # Sorted list of pairs (not a dict) so duplicate or extra entries fail too.
+    covered = sorted((e["package-ecosystem"], d) for e in _updates() for d in _dirs(e))
+    assert covered == sorted((eco, d) for eco, dirs in EXPECTED.items() for d in dirs)
 
 
 def test_version_updates_target_phase_branch_and_are_grouped() -> None:
@@ -49,8 +50,9 @@ def test_version_updates_target_phase_branch_and_are_grouped() -> None:
         groups = entry.get("groups", {})
         assert any(
             set(g.get("update-types", [])) == {"minor", "patch"}
+            and g.get("patterns") == ["*"]  # the group must cover every package
             for g in groups.values()
-        ), f"{name}: minor/patch updates are not grouped"
+        ), f"{name}: minor/patch updates are not grouped for all packages"
 
 
 def test_expected_manifests_exist() -> None:
