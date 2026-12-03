@@ -49,6 +49,16 @@ cd backend && uv run pytest tests/test_parser.py -v
 # Lint
 cd backend && uv run ruff check .
 
+# Frontend checks (same as CI). `npm run test` runs Vitest with v8
+# coverage and prints a per-file table + summary (report-only, no
+# threshold yet). Tests are colocated as src/**/*.test.ts(x); they stub
+# `api.*` with vi.spyOn, so no backend is needed.
+cd frontend && npm run lint && npm run typecheck && npm run test && npm run build
+
+# Single frontend test file, or watch mode while iterating
+cd frontend && npx vitest run src/components/Sidebar.test.tsx
+cd frontend && npx vitest
+
 # Backend API
 cd backend && uv run uvicorn app.main:app --reload
 
