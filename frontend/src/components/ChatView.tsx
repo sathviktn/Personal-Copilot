@@ -105,7 +105,7 @@ export function ChatView({
 
       <div
         ref={scrollRef}
-        className="flex-1 space-y-4 overflow-y-auto px-6 py-6"
+        className="flex-1 space-y-4 overflow-y-auto px-3 py-6 sm:px-6"
       >
         {!conversation || conversation.messages.length === 0 ? (
           <div className={dark ? "flex h-full flex-col items-center justify-center gap-4 text-neutral-500" : "flex h-full flex-col items-center justify-center gap-4 text-neutral-400"}>
@@ -186,8 +186,10 @@ export function ChatView({
         )}
       </div>
 
-      <div className={dark ? "border-t border-neutral-800 bg-neutral-900 px-6 py-4" : "border-t border-neutral-200 bg-white px-6 py-4"}>
-        <div className="relative flex items-end gap-2">
+      <div className={dark ? "border-t border-neutral-800 bg-neutral-900 px-3 py-3 sm:px-6 sm:py-4" : "border-t border-neutral-200 bg-white px-3 py-3 sm:px-6 sm:py-4"}>
+        {/* Phones (#159): the textarea takes its own full-width first line
+            (order-first + basis-full) and the controls wrap below it. */}
+        <div className="relative flex flex-wrap items-end gap-2 sm:flex-nowrap">
           <button
             type="button"
             onClick={onToggleIngestMenu}
@@ -251,12 +253,12 @@ export function ChatView({
             onChange={(e) => onInputChange(e.target.value)}
             onKeyDown={handleKey}
             rows={1}
-            placeholder="Ask a question. Enter sends, Shift+Enter adds a line."
+            placeholder="Ask a question. Shift+Enter for a new line."
             disabled={loading}
             className={
               dark
-                ? "max-h-40 min-h-[2.5rem] flex-1 resize-none rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100 focus:border-neutral-500 focus:outline-none disabled:bg-neutral-900"
-                : "max-h-40 min-h-[2.5rem] flex-1 resize-none rounded-lg border border-neutral-300 px-3 py-2 text-sm focus:border-neutral-500 focus:outline-none disabled:bg-neutral-50"
+                ? "order-first max-h-40 min-h-[2.5rem] min-w-0 flex-1 basis-full resize-none rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100 focus:border-neutral-500 focus:outline-none disabled:bg-neutral-900 sm:order-none sm:basis-auto"
+                : "order-first max-h-40 min-h-[2.5rem] min-w-0 flex-1 basis-full resize-none rounded-lg border border-neutral-300 px-3 py-2 text-sm focus:border-neutral-500 focus:outline-none disabled:bg-neutral-50 sm:order-none sm:basis-auto"
             }
           />
           <select
@@ -278,7 +280,7 @@ export function ChatView({
             type="button"
             onClick={onSend}
             disabled={loading || input.trim().length === 0}
-            className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-neutral-900 px-4 text-sm text-white hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-50"
+            className="ml-auto inline-flex h-10 items-center gap-1.5 rounded-lg bg-neutral-900 px-4 text-sm text-white hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-50 sm:ml-0"
           >
             <SendHorizonal size={16} />
             Send

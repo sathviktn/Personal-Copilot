@@ -145,9 +145,11 @@ personal-copilot/
 │       ├── App.tsx                  ← thin shell
 │       ├── hooks/                   ← useChat, useSources, useGoogleDrive, useHealth, useSettings, useToasts,
 │       │                               useReminders (60 s poll + pure groupReminders; #80),
-│       │                               useGmail (status poll + connect / sync / disconnect; #82)
+│       │                               useGmail (status poll + connect / sync / disconnect; #82; the shell
+│       │                               also reads it to hide Upcoming while Gmail is off, #159),
+│       │                               useArtifactPane (Artifacts pane collapsed while the chat has none; #159)
 │       ├── components/              ← ChatView, ChatMessage, Sidebar, SourcesPanel, IngestPanel,
-│       │                               Phase2Controls, SettingsPage, GoogleDriveModal, ToastStack,
+│       │                               KnowledgeBaseControls (wiki + watcher; was Phase2Controls, #159), SettingsPage, GoogleDriveModal, ToastStack,
 │       │                               UpcomingPanel (due / upcoming / needs your check / later; #80, #146),
 │       │                               GmailCard (Settings → Integrations; #82), …
 │       ├── reminderDisplay.ts       ← pure helpers for UpcomingPanel (due-date format, Gmail link, edit diff)
@@ -514,7 +516,7 @@ Remaining (v1 polish, evidence-gated):
 - [x] frontend/src/components/SourceCard.tsx (basename + path + `% match` badge; button when `onClick` present)
 - [x] frontend/src/components/ChatMessage.tsx (user vs assistant bubble; `react-markdown` for assistant; SourceCard grid below)
 - [x] frontend/src/components/IngestPanel.tsx (folder-path input + source-type chips + submit; spinner + success/error states)
-- [x] frontend/src/components/Phase2Controls.tsx (wiki compile + watcher controls + status polling)
+- [x] frontend/src/components/Phase2Controls.tsx (wiki compile + watcher controls + status polling; renamed KnowledgeBaseControls.tsx in #159)
 - [x] frontend/src/App.tsx (two-pane shell; health polling; chat list + input; loading placeholder; auto-scroll; inline error messages)
 - [x] frontend/index.html (title = "Personal Copilot")
 - [x] docker-compose.yml final (single-command startup; ARM64-aware; host Ollama)

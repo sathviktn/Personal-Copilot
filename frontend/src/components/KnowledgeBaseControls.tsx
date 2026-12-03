@@ -1,8 +1,11 @@
 /**
- * Compact Phase 2 controls for the sidebar.
+ * "Knowledge base" panel for the sidebar: wiki compile + folder watcher.
  *
  * The controls deliberately stay small: wiki compilation and watcher
  * state are operational actions, not a full file-management surface.
+ * Every string here is user-facing, so it names what the controls do —
+ * never an internal milestone ("Phase 2" leaked into the UI until #159;
+ * `App.test.tsx` now scans the rendered shell for that pattern).
  */
 import {
   BookOpenText,
@@ -19,6 +22,8 @@ import { startSequentialPolling } from "../polling";
 import type { ThemeMode } from "./SettingsPage";
 
 const POLL_INTERVAL_MS = 3000;
+/** Shown when the wiki/watcher status endpoints can't be reached. */
+const STATUS_UNAVAILABLE = "Knowledge base status unavailable";
 const GOOGLE_DRIVE_ENABLED = import.meta.env.VITE_ENABLE_GOOGLE_DRIVE === "true";
 
 /** Render a short error/status string without growing the sidebar. */
@@ -28,7 +33,7 @@ function compactStatus(error: string | null, fallback: string): string {
 }
 
 /** Sidebar widget for watcher and wiki compiler lifecycle controls. */
-export function Phase2Controls({ theme = "light" }: { theme?: ThemeMode }) {
+export function KnowledgeBaseControls({ theme = "light" }: { theme?: ThemeMode }) {
   const dark = theme === "dark";
   const [wiki, setWiki] = useState<WikiStatus | null>(null);
   const [watcher, setWatcher] = useState<WatcherStatus | null>(null);
@@ -45,7 +50,7 @@ export function Phase2Controls({ theme = "light" }: { theme?: ThemeMode }) {
       setWatcher(watcherStatus);
       setError(null);
     } catch {
-      setError("Phase 2 status unavailable");
+      setError(STATUS_UNAVAILABLE);
     }
   }
 
@@ -63,7 +68,7 @@ export function Phase2Controls({ theme = "light" }: { theme?: ThemeMode }) {
           setError(null);
         }
       } catch {
-        if (!cancelled) setError("Phase 2 status unavailable");
+        if (!cancelled) setError(STATUS_UNAVAILABLE);
       }
     }
     const stopPolling = startSequentialPolling(safeRefresh, POLL_INTERVAL_MS);
@@ -87,7 +92,7 @@ export function Phase2Controls({ theme = "light" }: { theme?: ThemeMode }) {
           ? err.message
           : err instanceof Error
             ? err.message
-            : "Phase 2 action failed",
+            : "Action failed",
       );
     } finally {
       setBusy(null);
@@ -126,12 +131,13 @@ export function Phase2Controls({ theme = "light" }: { theme?: ThemeMode }) {
     <section className={dark ? "space-y-3 rounded-lg border border-neutral-800 bg-neutral-900 p-4 shadow-sm" : "space-y-3 rounded-lg border border-neutral-200 bg-white p-4 shadow-sm"}>
       <div className="flex items-center justify-between">
         <h2 className={dark ? "text-xs font-semibold uppercase text-neutral-400" : "text-xs font-semibold uppercase text-neutral-500"}>
-          Phase 2
+          Knowledge base
         </h2>
         <button
           type="button"
           onClick={refresh}
-          title="Refresh Phase 2 status"
+          title="Refresh status"
+          aria-label="Refresh status"
           className={dark ? "rounded-md p-1 text-neutral-400 hover:bg-neutral-800" : "rounded-md p-1 text-neutral-500 hover:bg-neutral-100"}
         >
           <RefreshCw size={14} />

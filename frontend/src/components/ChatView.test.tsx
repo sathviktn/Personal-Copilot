@@ -78,7 +78,7 @@ function renderChat(overrides: Partial<ChatViewProps> = {}) {
 }
 
 const composer = () =>
-  screen.getByPlaceholderText("Ask a question. Enter sends, Shift+Enter adds a line.");
+  screen.getByPlaceholderText("Ask a question. Shift+Enter for a new line.");
 
 describe("ChatView", () => {
   afterEach(() => {
