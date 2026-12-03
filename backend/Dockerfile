@@ -8,7 +8,8 @@ ENV PATH="/app/.venv/bin:$PATH"
 
 WORKDIR /app
 
-COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
+# Exact uv version for reproducible builds; Dependabot (docker ecosystem) bumps it.
+COPY --from=ghcr.io/astral-sh/uv:0.13.12 /uv /uvx /bin/
 COPY pyproject.toml uv.lock ./
 
 RUN uv sync --frozen --no-dev

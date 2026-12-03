@@ -8,6 +8,7 @@ it needs Docker, which CI's pytest job doesn't have.
 """
 
 import json
+import re
 from pathlib import Path
 
 BACKEND_DOCKERFILE = Path(__file__).resolve().parents[1] / "Dockerfile"
@@ -52,3 +53,66 @@ def _exec_form(cmd: str) -> list[str]:
     argv = json.loads(payload)
     assert isinstance(argv, list) and all(isinstance(a, str) for a in argv)
     return argv
+
+
+REPO_ROOT = BACKEND_DOCKERFILE.parents[1]
+IMAGE_FILES = [
+    BACKEND_DOCKERFILE,
+    REPO_ROOT / "frontend" / "Dockerfile",
+    REPO_ROOT / "infra" / "docker" / "docker-compose.yml",
+]
+
+
+def _image_refs() -> list[tuple[str, str]]:
+    """(file, image ref) for every FROM / COPY --from= / compose image: entry."""
+    pattern = re.compile(
+        r"^\s*(?:FROM\s+(?:--platform=\S+\s+)?|COPY\s+--from=|image:\s*)([^\s/]*[./][^\s]+|[a-z0-9-]+:[^\s]+)",
+        re.MULTILINE,
+    )
+    refs = []
+    for path in IMAGE_FILES:
+        for ref in pattern.findall(path.read_text()):
+            if ":" in ref or "/" in ref:  # skip build-stage aliases like `build`
+                refs.append((path.name, ref))
+    return refs
+
+
+def test_no_image_uses_latest_or_an_implicit_tag() -> None:
+    """``:latest`` (or no tag) makes builds non-reproducible (#20)."""
+    for name, ref in _image_refs():
+        tag = ref.rsplit(":", 1)[1] if ":" in ref.rsplit("/", 1)[-1] else ""
+        assert tag and tag != "latest", f"{name}: {ref} has no pinned tag"
+
+
+def test_uv_and_nginx_are_pinned_to_exact_versions() -> None:
+    """Tool and server images use exact versions so Dependabot bumps are explicit."""
+    refs = dict((ref.split(":")[0], ref.split(":")[1]) for _, ref in _image_refs())
+    assert re.fullmatch(r"\d+\.\d+\.\d+", refs["ghcr.io/astral-sh/uv"])
+    nginx = re.fullmatch(r"(\d+)\.(\d+)\.\d+-alpine", refs["nginx"])
+    assert nginx, refs["nginx"]
+    assert (int(nginx[1]), int(nginx[2])) >= (1, 30), "nginx below current stable"
+
+
+def _dockerignore(directory: str) -> set[str]:
+    """Non-comment patterns from ``<directory>/.dockerignore`` (empty if missing)."""
+    path = REPO_ROOT / directory / ".dockerignore"
+    if not path.exists():
+        return set()
+    lines = (line.strip() for line in path.read_text().splitlines())
+    return {line.rstrip("/") for line in lines if line and not line.startswith("#")}
+
+
+def test_frontend_build_context_excludes_host_node_modules() -> None:
+    """``COPY . .`` must not overwrite the image's ``npm ci`` with host packages.
+
+    Without this, a macOS ``node_modules`` (native bindings for darwin) lands
+    in the Linux image and ``vite build`` fails inside rolldown whenever the
+    host's packages differ from the lockfile (#20).
+    """
+    ignored = _dockerignore("frontend")
+    assert {"node_modules", "dist"} <= ignored
+
+
+def test_backend_build_context_excludes_local_venv() -> None:
+    """The host ``.venv`` and caches stay out of the backend build context."""
+    assert {".venv", "__pycache__", ".pytest_cache"} <= _dockerignore("backend")

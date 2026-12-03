@@ -11,7 +11,8 @@ RUN npm ci
 COPY . .
 RUN npm run build
 
-FROM --platform=linux/arm64 nginx:1.27-alpine
+# Exact nginx stable release; Dependabot (docker ecosystem) bumps it.
+FROM --platform=linux/arm64 nginx:1.30.6-alpine
 
 COPY --from=build /app/dist /usr/share/nginx/html
 
