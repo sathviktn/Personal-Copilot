@@ -169,7 +169,7 @@ GOOGLE_CLIENT_SECRET=
 GOOGLE_REDIRECT_URI=http://localhost:8000/google-drive/auth/callback
 GOOGLE_DRIVE_TOKEN_PATH=./workspace/.google-drive-token.json   # config.py default
 
-# App (config.py default also allows :5173/:5174; add http://localhost:3000 for the compose frontend)
+# App (config.py default also allows :5173/:5174 and the compose frontend on :3000)
 CORS_ORIGINS=["http://localhost:5175","http://127.0.0.1:5175"]
 LOG_LEVEL=INFO
 ```

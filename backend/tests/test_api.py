@@ -1407,7 +1407,7 @@ def test_safe_relative_path_normalizes_windows_separators() -> None:
 
 
 def test_cors_allows_localhost_and_loopback_dev_origins() -> None:
-    """Developers may open Vite through localhost or 127.0.0.1."""
+    """Vite dev ports and the compose frontend (:3000), via localhost or 127.0.0.1."""
     from starlette.middleware.cors import CORSMiddleware
 
     import app.main as main_module
@@ -1426,6 +1426,8 @@ def test_cors_allows_localhost_and_loopback_dev_origins() -> None:
         "http://localhost:5174",
         "http://127.0.0.1:5173",
         "http://127.0.0.1:5174",
+        "http://localhost:3000",
+        "http://127.0.0.1:3000",
     }
 
 
