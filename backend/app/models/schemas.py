@@ -526,3 +526,92 @@ ReminderUpdateRequest = Annotated[
     | ReminderSnoozeAction,
     Field(discriminator="action"),
 ]
+
+
+# ---------------------------------------------------------------------------
+# Admin / system API (#161)
+#
+# Response models for ``/admin/*`` (see ``app/api/admin.py``). Kept as their
+# own block so the system API's contract is readable in one place and is
+# never mistaken for something the frontend consumes.
+# ---------------------------------------------------------------------------
+
+
+class AdminStatsResponse(BaseModel):
+    """Body of ``GET /admin/stats``: what this install currently holds."""
+
+    conversations: int
+    messages: int
+    sources: int
+    # Keyed by chunk namespace (``raw`` = the user's documents, ``wiki`` =
+    # compiled pages); both keys are always present, zero when empty.
+    chunks: dict[str, int]
+    files: dict[str, int]
+    email_facts: int
+    reminders: int
+    # Live state of the background jobs: ``ingest``, ``wiki``, ``watcher``.
+    jobs: dict[str, str]
+
+
+class AdminIndexedFile(BaseModel):
+    """One searchable file (or compiled wiki page) and its chunk count."""
+
+    file_path: str
+    namespace: str
+    chunks: int
+
+
+class AdminFilesResponse(BaseModel):
+    """Body of ``GET /admin/files``."""
+
+    files: list[AdminIndexedFile]
+
+
+class AdminChunk(BaseModel):
+    """One indexed chunk: its text and metadata, never its embedding."""
+
+    file_path: str
+    namespace: str
+    page_number: int
+    chunk_index: int
+    source_type: str
+    indexed_at: datetime
+    content: str
+
+
+class AdminChunksResponse(BaseModel):
+    """Body of ``GET /admin/chunks``, in reading order."""
+
+    chunks: list[AdminChunk]
+
+
+class AdminClearConversationsResponse(BaseModel):
+    """Rows removed by ``DELETE /admin/conversations``."""
+
+    conversations: int
+    messages: int
+
+
+class AdminClearIndexResponse(BaseModel):
+    """Rows removed by ``DELETE /admin/index``; ``sources`` is 0 unless ``all``."""
+
+    chunks: int
+    sources: int
+
+
+class AdminClearRemindersResponse(BaseModel):
+    """Rows removed by ``DELETE /admin/reminders``."""
+
+    email_facts: int
+    reminders: int
+
+
+class AdminResetResponse(BaseModel):
+    """Rows removed by ``POST /admin/reset``, across every data table."""
+
+    conversations: int
+    messages: int
+    chunks: int
+    sources: int
+    email_facts: int
+    reminders: int

@@ -94,7 +94,8 @@ personal-copilot/
 │   │   │   ├── health.py, query.py, ingest.py, wiki.py, sources.py,
 │   │   │   ├── watcher.py, google_drive.py, conversations.py,
 │   │   │   ├── gmail.py             ← OAuth, status, POST sync, DELETE disconnect & delete; owns the poll-loop tasks (#72, #73, #82)
-│   │   │   └── reminders.py         ← GET list + PATCH confirm/edit/done/dismiss/snooze (#79)
+│   │   │   ├── reminders.py         ← GET list + PATCH confirm/edit/done/dismiss/snooze (#79)
+│   │   │   └── admin.py             ← /admin/*: stats, config, files, chunks, clear, reset; 404 unless enabled, X-Admin-Token (#161)
 │   │   ├── core/
 │   │   │   ├── config.py            ← Pydantic Settings (loads .env)
 │   │   │   ├── database.py          ← async SQLAlchemy + pgvector bootstrap
@@ -119,7 +120,8 @@ personal-copilot/
 │   │   │   ├── fact_validators.py   ← pure validators → stored high/low confidence (#76)
 │   │   │   ├── reminder_planner.py  ← fact → one deduped reminder; Melbourne-time remind_at (#77)
 │   │   │   ├── gmail_pipeline.py    ← MessageProcessor: prefilter → extractor → save_fact + planner (#132)
-│   │   │   └── reminder_scheduler.py ← SingletonTask loop; fire_due_reminders() = M7 notification hook (#78)
+│   │   │   ├── reminder_scheduler.py ← SingletonTask loop; fire_due_reminders() = M7 notification hook (#78)
+│   │   │   └── admin_data.py        ← count/list/clear SQL behind the admin API; data only, never schema (#161)
 │   │   ├── connectors/
 │   │   │   ├── base.py              ← SourceConnector Protocols + factory
 │   │   │   ├── local_folder.py      ← .md/.txt/.pdf/.docx/.pptx loader
@@ -235,6 +237,12 @@ REMINDER_TIMEZONE=Australia/Melbourne
 # Reminder scheduler (#78): tick cadence for scheduled→due / snoozed→due.
 # First tick runs immediately at startup (catch-up); loop runs only when GMAIL_ENABLED=true.
 REMINDER_SCHEDULER_INTERVAL_SECONDS=60
+
+# System/admin API (#161): /admin/* inspect, clear and reset routes for testing.
+# Off by default (every admin route 404s). Needs a token of 24+ characters, sent
+# as the X-Admin-Token header; a shorter token keeps the routes hidden.
+ADMIN_API_ENABLED=false
+ADMIN_API_TOKEN=
 
 # App (config.py default also allows :5173/:5174 and the compose frontend on :3000)
 CORS_ORIGINS=["http://localhost:5175","http://127.0.0.1:5175"]

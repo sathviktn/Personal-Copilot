@@ -365,6 +365,23 @@ class Settings(BaseSettings):
         ),
     )
 
+    # System/admin API (#161): inspect, clear and reset routes under
+    # ``/admin/*`` for testing and operations. Off by default: every admin
+    # route 404s, exactly like the Gmail and Drive routes. Turning it on
+    # also requires a token of at least ``ADMIN_TOKEN_MIN_LENGTH`` characters
+    # (see ``app/api/admin.py``); a shorter one keeps the routes hidden
+    # rather than exposing a guessable door. The token is needed even on
+    # localhost because a web page in the user's browser can send requests
+    # to 127.0.0.1 (docs/security.md, #98/#99).
+    admin_api_enabled: bool = Field(
+        default=False,
+        validation_alias=AliasChoices("ADMIN_API_ENABLED", "admin_api_enabled"),
+    )
+    admin_api_token: str = Field(
+        default="",
+        validation_alias=AliasChoices("ADMIN_API_TOKEN", "admin_api_token"),
+    )
+
     # CORS origins allowed to call the local API. The default covers
     # Vite's common dev ports and the Docker Compose nginx frontend (:3000,
     # see infra/docker/docker-compose.yml) on localhost and loopback;
