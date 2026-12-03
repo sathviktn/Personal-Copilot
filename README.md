@@ -16,7 +16,7 @@ No hallucinations. No cloud. No data leaves your machine.
 ![React](https://img.shields.io/badge/react-19-61DAFB?logo=react&logoColor=black)
 ![License](https://img.shields.io/badge/license-MIT-blue)
 
-[What it does](#-what-it-does) · [How it works](#-how-it-works) · [Architecture](#-architecture) · [Quick start](#-quick-start) · [Configuration](#%EF%B8%8F-configuration) · [Roadmap](#%EF%B8%8F-roadmap) · [Research](#-research--citations)
+[What it does](#-what-it-does) · [How it works](#-how-it-works) · [Architecture](#-architecture) · [Bill reminders](#-proactive-bill-reminders) · [Quick start](#-quick-start) · [Configuration](#%EF%B8%8F-configuration) · [Roadmap](#%EF%B8%8F-roadmap) · [Research](#-research--citations)
 
 </div>
 
@@ -32,6 +32,7 @@ Point Personal Copilot at a folder of documents — Markdown, plain text, PDFs, 
 - **Answers "big picture" questions too** — an LLM-compiled wiki layer pre-synthesizes your notes into cross-linked pages, so corpus-level questions ("what are the main themes across my notes?") work, not just needle-in-haystack lookups.
 - **Stays current automatically** — a folder watcher re-indexes changed files; the wiki can rebuild after edits settle (opt-in via `WIKI_AUTO_COMPILE_ENABLED`) or on demand.
 - **Chats persist** — conversations are stored in Postgres and survive a page refresh.
+- **Reminds you before bills are due (experimental, opt-in)** — connect Gmail read-only and the local model spots bills in your inbox, then surfaces each one the day before it is due, with the quoted line from the email as its citation. Off by default; see [Proactive bill reminders](#-proactive-bill-reminders).
 - **Multiple sources dashboard** — connect several folders (and, when enabled, Google Drive) independently, each syncing in the background with its own progress and a toast when it finishes; disconnect or refresh any of them without touching the others.
 
 ## 🔍 How it works
@@ -113,7 +114,7 @@ sequenceDiagram
 | 🧱 **One database for everything** | pgvector rows carry typed metadata columns (no opaque JSON blobs); conversations live beside them ([ADR-001](docs/adr/adr-001-pgvector.md)) |
 | 🚫 **Grounding over fluency** | The refusal contract is a feature, tested explicitly (the literature calls this *negative rejection*) |
 | ✂️ **Deliberately descoped** | 6 phases collapsed to 3; Terraform/Qdrant/cloud-TTS cut on purpose ([ADR-007](docs/adr/adr-007-descoping.md)) |
-| 🧪 **TDD throughout** | 220+ backend tests + frontend Vitest suites, written red-first; plus a golden-set RAG eval (`pytest -m eval`) |
+| 🧪 **TDD throughout** | 860+ backend tests + 200+ frontend Vitest tests, written red-first; plus two golden sets (RAG answers and bill extraction), each with a fast CI gate and a local-model tier (`pytest -m eval`) |
 
 ## 🧰 Tech stack
 
@@ -129,6 +130,40 @@ sequenceDiagram
 | Infra | Docker Compose (ARM64-aware, Ollama on host) | Single-command startup |
 | CI/CD | GitHub Actions | ruff + mypy + pytest (real pgvector service) / ESLint + tsc + Vitest + build |
 | Evaluation | pytest + DeepEval golden set, judged by the **local** model | Refusal-contract + faithfulness scoring, zero cloud calls |
+
+## 🔔 Proactive bill reminders
+
+> **Experimental, disabled by default.** Built and covered by automated tests (with a fake Gmail connector and stubbed model) plus the real-model extraction eval, but **not yet run end to end against a live Gmail account** (tracked in [#153](https://github.com/sathviktn/personal-copilot/issues/153)).
+
+Everything above is *reactive*: it answers when you ask. The proactive layer (Phase 3, [ADR-009](docs/adr/adr-009-proactive-assistant.md)) works before you ask. It reads your Gmail, notices bills, and shows each one in an **Upcoming** panel the day before it is due (09:00 Melbourne time by default), with the sentence it read the amount and date from and a link back to the email.
+
+```mermaid
+flowchart LR
+    G[📧 Gmail<br/>read-only] --> S[Sync<br/>every 15 min]
+    S --> P[Pre-filter<br/>regex, no LLM]
+    P --> X[qwen3:14b<br/>structured extraction]
+    X --> V[Validators<br/>evidence must be in the email]
+    V --> R[(Reminders)]
+    R --> U[🔔 Upcoming panel<br/>Due · Upcoming · Needs your check · Later]
+```
+
+**The privacy promises** — each one is enforced in code and covered by a test ([threat model](docs/security.md#7-proactive-layer-gmail--m5)):
+
+- **Read-only.** The only Google permission requested is `gmail.readonly`. The app cannot send, label, archive or delete mail.
+- **Local-only.** Emails are interpreted by the local Ollama model. No cloud LLM, no parsing service, no telemetry.
+- **Bodies are never stored.** An email body lives in memory for the seconds it takes to read it. What is kept is the bill's fields, the sender/subject/date, and one short evidence quote.
+- **Off by default.** Until you set `GMAIL_ENABLED=true`, every Gmail route is a `404` and no Google call is made.
+- **One-click delete.** *Disconnect & delete Gmail data* revokes the Google grant, deletes the token file and removes every Gmail-derived row.
+- **Honest about doubt.** The model does not get to decide a reminder is trustworthy: deterministic validators do. Anything uncertain waits under *Needs your check* instead of being scheduled, and once you confirm or correct a bill, re-reading the email never overrides you.
+
+**How to enable** (about 10 minutes, once):
+
+1. In Google Cloud, create an OAuth client, keep the consent screen in **Testing** with yourself as the only test user, add the `gmail.readonly` scope, and register `http://localhost:8000/gmail/auth/callback` as a redirect URI.
+2. In `.env`, set `GMAIL_ENABLED=true`, `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, then restart the backend.
+3. Open **Settings → Integrations → Gmail**, click **Connect Gmail**, approve, then **Sync now**.
+4. Open **Upcoming** in the sidebar.
+
+Google expires Testing-status tokens weekly, so the card will ask you to **Reconnect Gmail** about once a week; your reminders stay put in the meantime. The exact click-by-click walkthrough, with synthetic test bills you can email yourself, is in [docs/demo-gmail-reminders.md](docs/demo-gmail-reminders.md). Measured extraction quality on the 30-email golden set (field accuracy 100 %, zero false reminders, 88 % recall) is recorded in [docs/proactive-assistant.md](docs/proactive-assistant.md#evaluation-results).
 
 ## 🚀 Quick start
 
@@ -200,6 +235,8 @@ Copy `.env.example` to `.env` at the repo root — it is the canonical reference
 | `DOCS_FOLDER` | `./workspace` | Ingest-panel default |
 | `ALLOWED_INGEST_ROOTS` | *(empty → `DOCS_FOLDER` + your home dir)* | JSON list of folders `/ingest` and `/sources` may read; anything else (incl. symlink escapes) is `403`. Set it to ingest from e.g. an external drive |
 | `GOOGLE_DRIVE_ENABLED` | `false` | Drive routes 404 until you supply your own OAuth app credentials |
+| `GMAIL_ENABLED` | `false` | Gmail bill reminders (experimental); routes 404 until enabled. Reuses the Google OAuth client; see [Proactive bill reminders](#-proactive-bill-reminders) |
+| `REMINDER_LEAD_DAYS` / `REMINDER_TIME_OF_DAY` / `REMINDER_TIMEZONE` | `1` / `09:00` / `Australia/Melbourne` | When a bill reminder surfaces relative to its due date |
 | `LOG_LEVEL` | `INFO` | |
 
 Keep `.env` private; personal documents belong in `workspace/`, which is gitignored.
@@ -210,29 +247,36 @@ Keep `.env` private; personal documents belong in `workspace/`, which is gitigno
 backend/
   app/
     api/          one route module per feature (health, ingest, wiki, watcher,
-                  google_drive, query, conversations)
+                  google_drive, gmail, query, conversations, sources, reminders)
     core/         config, async DB bootstrap, shared background-job primitives
-    services/     ingestion, retrieval, rag_service, wiki_compiler, watcher
-    connectors/   local folder + experimental Google Drive
-    models/       ORM (chunks, conversations) + Pydantic schemas
-  tests/          220+ tests incl. tests/eval/ golden set (pytest -m eval)
+    services/     ingestion, retrieval, rag_service, wiki_compiler, watcher,
+                  + the proactive layer: gmail_auth, gmail_sync, gmail_pipeline,
+                  bill_prefilter, fact_extractor, fact_validators,
+                  reminder_planner, reminder_scheduler, gmail_data
+    connectors/   local folder + experimental Google Drive + read-only Gmail
+    models/       ORM (chunks, conversations, sources, email facts, reminders,
+                  Gmail sync state) + Pydantic schemas
+    migrations/   Alembic revisions, applied on startup
+  tests/          860+ tests incl. tests/eval/ golden sets (pytest -m eval)
 frontend/
   src/            thin App shell + hooks/ (useChat, useHealth, …) + components/
 infra/docker/     docker-compose.yml + ARM64 Dockerfiles
 docs/             architecture, api, ingestion-pipeline, wiki-compiler,
-                  connectors, development-guide, security, research.md, adr/
+                  connectors, development-guide, security, proactive-assistant,
+                  demo-gmail-reminders, research.md, adr/
 workspace/        your notes — gitignored, never committed
 ```
 
 ## 🗺️ Roadmap
 
-Deliberately collapsed from six phases to three after an architecture review ([ADR-007](docs/adr/adr-007-descoping.md)) — the project optimizes for iteration speed and retrieval quality, not infrastructure breadth.
+Deliberately collapsed from six phases to three after an architecture review ([ADR-007](docs/adr/adr-007-descoping.md)) — the project optimizes for iteration speed and product value, not infrastructure breadth. Phase 3 has two tracks: retrieval quality and the proactive assistant.
 
 | Phase | Ships | Status |
 |---|---|---|
 | **1 — Foundation** | TDD ingestion + RAG + FastAPI + React + Docker Compose + CI | ✅ shipped |
 | **2 — Consolidate & Complete** | LLM Wiki layer, watcher with opt-in debounced wiki auto-compile, browser upload + experimental Drive connector, conversation persistence, golden-set evaluation, doc/code consolidation | ✅ core shipped |
 | **3 — Retrieval Quality** | Hybrid search (Postgres full-text + pgvector merged with Reciprocal Rank Fusion) ✔, optional HyDE flag ✔, eval-gated cross-encoder reranking (only if the golden set proves it's needed) | ✅ core shipped |
+| **3 — Proactive assistant (M5)** | Read-only Gmail sync → local bill extraction with deterministic validators → deduplicated reminders → Upcoming panel; disconnect & delete ([ADR-009](docs/adr/adr-009-proactive-assistant.md) extends ADR-007 by one external source) | 🧪 experimental: built and tested; live Gmail verification pending ([#153](https://github.com/sathviktn/personal-copilot/issues/153)) |
 
 Cut on purpose: Terraform, Qdrant/BGE-M3 migration, ElevenLabs TTS (cloud TTS contradicts local-first; any future voice will be local-only). Kubernetes survives only as a possible one-weekend portfolio demo, never a phase.
 
@@ -258,11 +302,13 @@ The architecture is grounded in the RAG literature — full annotated bibliograp
 | [API reference](docs/api.md) | Every endpoint with request/response shapes and curl examples |
 | [Ingestion pipeline](docs/ingestion-pipeline.md) | Chunker, embedder, transactional re-ingest |
 | [Wiki compiler](docs/wiki-compiler.md) | LLM Wiki generation, auto-compile triggering, query fallback |
-| [Connectors](docs/connectors.md) | Local folder + experimental Google Drive |
+| [Connectors](docs/connectors.md) | Local folder, experimental Google Drive, read-only Gmail |
+| [Proactive assistant](docs/proactive-assistant.md) | Design of the Gmail → facts → reminders layer, failure modes, evaluation results |
+| [Gmail reminders demo](docs/demo-gmail-reminders.md) | Step-by-step manual walkthrough against a test inbox |
 | [Development guide](docs/development-guide.md) | Env vars, `uv` workflow, `make` targets |
 | [Security & threat model](docs/security.md) | Local single-user assumptions, attack surface, controls, open findings |
 | [Research & citations](docs/research.md) | Annotated bibliography behind the design |
-| [ADRs](docs/adr/) | The seven decision records behind the current stack |
+| [ADRs](docs/adr/) | The nine decision records behind the current stack |
 
 ## 📄 License
 

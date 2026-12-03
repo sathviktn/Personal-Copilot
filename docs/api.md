@@ -1,9 +1,9 @@
 # API Reference
-> Last Updated: 2026-06-10
+> Last Updated: 2026-12-03
 > Status: Active
 
 ## Overview
-The Personal Copilot backend exposes local-first RAG, LLM Wiki, and watcher endpoints over JSON HTTP. All paths are relative to `http://localhost:8000` in local dev.
+The Personal Copilot backend exposes local-first RAG, LLM Wiki, watcher, sources, conversation, Gmail and reminder endpoints over JSON HTTP. There is no authentication (local single-user app; see [security.md](security.md)). All paths are relative to `http://localhost:8000` in local dev.
 
 ## `GET /health`
 
@@ -12,7 +12,7 @@ Liveness + dependency probe. Always returns `200`; the body's bool fields say wh
 ```json
 {
   "status": "ok",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "ollama": true,
   "ollama_version": "0.23.2",
   "db": true,
@@ -115,7 +115,7 @@ The code default for the token path is `./workspace/.google-drive-token.json`; t
 
 ## Gmail Endpoints (Phase 3 proactive layer — disabled by default)
 
-Read-only Gmail access for the proactive layer ([ADR-009](adr/adr-009-proactive-assistant.md), [design](proactive-assistant.md)). Every `/gmail/*` route returns `404` until `GMAIL_ENABLED=true`. The OAuth scope is only `gmail.readonly`; the client ID/secret are shared with Drive, the token file is separate:
+Read-only Gmail access for the proactive layer ([ADR-009](adr/adr-009-proactive-assistant.md), [design](proactive-assistant.md), [connector notes](connectors.md#gmail-connector-phase-3--m5--read-only-disabled-by-default)). Every `/gmail/*` route returns `404 {"detail": "Gmail integration is disabled"}` until `GMAIL_ENABLED=true`. The OAuth scope is only `gmail.readonly`; the client ID/secret are shared with Drive, the token file is separate:
 
 ```env
 GMAIL_ENABLED=false
@@ -126,7 +126,17 @@ GMAIL_POLL_INTERVAL_MINUTES=15
 GMAIL_MAX_GETS_PER_MINUTE=90
 ```
 
-`GET /gmail/auth/url` and `GET /gmail/auth/callback?code=...&state=...` work exactly like their Drive counterparts (CSRF `state` cookie, token JSON written locally, no tokens in the response).
+```http
+GET    /gmail/auth/url                        -> {"authorization_url": "https://accounts.google.com/o/oauth2/v2/auth?..."} + state cookie
+GET    /gmail/auth/callback?code=...&state=... -> {"status": "authenticated", "token_saved": true, "token_path": "..."}
+GET    /gmail/status                          -> connection + sync state (below)
+POST   /gmail/sync                            -> 202 {"status": "started"} | 409 not connected / already running
+DELETE /gmail                                 -> 200 disconnect & delete summary (below)
+```
+
+`GET /gmail/auth/url` builds the Google consent URL (`scope=gmail.readonly`, `access_type=offline`, `prompt=consent`) and sets an HttpOnly, `SameSite=Lax` cookie `gmail_auth_state` holding a random CSRF `state`. It answers `400` naming the missing variables when `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` or `GMAIL_REDIRECT_URI` is unset.
+
+`GET /gmail/auth/callback` is where Google redirects the browser. It compares `state` with the cookie (`400 {"detail": "Invalid Gmail OAuth state"}` on a mismatch or a missing cookie), exchanges the code, writes the token JSON to `GMAIL_TOKEN_PATH` with mode `0600`, and makes sure the poll loop is running. Tokens are never in the response. A failed exchange is `502 {"detail": "Gmail token exchange failed"}`. The cookie is scoped to the host name, so open the app on `localhost` (the host in `GMAIL_REDIRECT_URI`), not `127.0.0.1`, or the callback cannot see it.
 
 `GET /gmail/status` reports the connection (`reason` is `null`, `"not_connected"`, or `"reauth_required"` — Google's "Testing" OAuth status expires refresh tokens weekly, so the UI offers **Reconnect Gmail**) and the sync cursor row (#73). The `historyId` itself is never exposed, only whether one exists.
 
@@ -146,9 +156,11 @@ GMAIL_MAX_GETS_PER_MINUTE=90
 }
 ```
 
-`sync.status` is `idle` / `syncing` / `error`; `sync.last_error` is `"reauth_required"` while the poll loop is paused for a reconnect, otherwise an exception type plus a message id (never email text). `sync.is_syncing` (#82) is live — true while a scheduled or manual sync runs in this process — whereas `sync.status` is the stored row and can read `syncing` after a crash.
+`sync.status` is `idle` / `syncing` / `error`. `sync.last_error` never contains email text: it is `"reauth_required"` while the poll loop is paused for a reconnect; `"<ExceptionType> while processing message <id>"` when the pipeline failed on one message (for example Ollama was down); the exception type and HTTP error text (first 300 characters) for a Gmail API failure; a fixed `"GmailUnauthorized: Gmail rejected the access token (HTTP 401)"` when a second 401 arrives in one sync (#143; the token never appears); and `"<ExceptionType> during Gmail sync"` for anything else. Nothing is recorded while no account is connected (#141): the row does not exist until the first sync after a connect. `sync.is_syncing` (#82) is live — true while a scheduled or manual sync runs in this process — whereas `sync.status` is the stored row and can read `syncing` after a crash.
 
-`POST /gmail/sync` runs one sync immediately in the background and returns `202 {"status": "started"}`; `409` if a sync (manual or scheduled) is already running. The first run is a bounded full sync (`newer_than:<GMAIL_INITIAL_LOOKBACK_DAYS>d`, throttled to `GMAIL_MAX_GETS_PER_MINUTE` `messages.get` calls); later runs are `history.list` partial syncs, and a stale cursor (Gmail 404) falls back to the full sync. When `GMAIL_ENABLED=true` the app also polls every `GMAIL_POLL_INTERVAL_MINUTES` for the lifetime of the process. Message bodies are decoded in memory and handed to the processor seam; nothing but the cursor, timestamps and status is written.
+`POST /gmail/sync` runs one sync immediately in the background and returns `202 {"status": "started"}`. It returns `409` with `{"detail": "Gmail is not connected"}` when no account is linked (#141), and `409` with `{"detail": "Gmail sync already running"}` when a sync (manual or scheduled) is in progress; neither records a sync failure. While no account is linked the scheduled poll is a no-op too: no Gmail call, no `gmail_sync_state` row. A `reauth_required` token counts as linked, so that state is still recorded. Sync failures do not change the `202` response: they land in `sync.status` / `sync.last_error`. The first run is a bounded full sync (`newer_than:<GMAIL_INITIAL_LOOKBACK_DAYS>d`, throttled to `GMAIL_MAX_GETS_PER_MINUTE` `messages.get` calls); later runs are `history.list` partial syncs, and a stale cursor (Gmail 404) falls back to the full sync. When `GMAIL_ENABLED=true` the app also syncs once at startup and then every `GMAIL_POLL_INTERVAL_MINUTES` for the lifetime of the process.
+
+Each new message is decoded in memory and handed to the pipeline (`services/gmail_pipeline.py`): pre-filter → local LLM extraction → validators → `email_facts` upsert + reminder planning. The sync itself writes only the cursor, timestamps and status; the pipeline writes one fact and at most one reminder per bill; the body is never written anywhere. The cursor advances only when every message in the run was processed, so a failed run is retried in full by the next one. The resulting reminders are read through the [Reminders endpoints](#reminders-endpoints).
 
 `DELETE /gmail` (#82) is **Disconnect & delete Gmail data**. In order, it stops the poll loop and any manual sync (waiting for them to unwind), revokes the grant with Google (`POST https://oauth2.googleapis.com/revoke` with the refresh token, falling back to the access token), deletes the token file, and deletes every Gmail-derived row in one transaction: the `gmail_sync_state` row and all `email_facts` with `source = 'gmail'` (their reminders cascade). It always returns `200`:
 
@@ -270,7 +282,7 @@ DELETE /conversations/{id}                 -> 204 (messages cascade)
 
 ## Reminders Endpoints
 
-Bill reminders planned from Gmail facts ([ADR-009](adr/adr-009-proactive-assistant.md), [design §5–6](proactive-assistant.md), #79). These routes are always mounted; with Gmail disabled the list is simply empty. Each item is a reminder joined with the `email_facts` row that grounds it, so the UI can show the evidence quote and open the original email.
+Bill reminders planned from Gmail facts ([ADR-009](adr/adr-009-proactive-assistant.md), [design §5–6](proactive-assistant.md), #79). These routes are always mounted, whatever `GMAIL_ENABLED` says: on an install that never enabled Gmail the list is empty, and if Gmail is switched off later the existing reminders are still listed but nothing moves them to `due`, because the scheduler loop only runs while Gmail is enabled. Each item is a reminder joined with the `email_facts` row that grounds it, so the UI can show the evidence quote and open the original email.
 
 ```http
 GET   /reminders                              -> {"reminders": [...]} ordered by remind_at (every state except dismissed)
@@ -299,6 +311,8 @@ PATCH /reminders/{id}                         {"action": ...} -> 200 updated rem
   "received_at": "2026-12-01T03:00:00Z",
   "gmail_message_id": "18c2…",
   "gmail_thread_id": "18c1…",
+  "user_confirmed_at": null,
+  "user_edited_at": null,
   "created_at": "2026-12-01T03:00:05Z",
   "updated_at": "2026-12-01T03:00:05Z"
 }
@@ -308,6 +322,7 @@ PATCH /reminders/{id}                         {"action": ...} -> 200 updated rem
 - `amount` is a decimal **string** with two places so money never passes through a float; `payee`/`amount`/`currency` are `null` when the extractor couldn't read them.
 - `remind_at` is `REMINDER_LEAD_DAYS` before `due_date` at `REMINDER_TIME_OF_DAY` in `REMINDER_TIMEZONE` (default 09:00 Melbourne, the day before), returned in UTC. For a `needs_review` reminder with no due date, `due_date` is the day the email arrived and `remind_at` is when it was planned.
 - `overdue` means the due date had already passed (by the local date) when the reminder was last planned, confirmed or edited.
+- `user_confirmed_at`, `user_edited_at` (UTC ISO or `null`, #145): set when the user confirms or edits the reminder. Once either is set, re-extraction of the email (a full-sync fallback, or a duplicate notice for the same bill) no longer changes the reminder or its bill fields.
 
 `PATCH /reminders/{id}` takes one action, discriminated on `action`; unknown fields are rejected:
 
@@ -323,6 +338,8 @@ PATCH /reminders/{id}                         {"action": ...} -> 200 updated rem
 {"action": "edit", "amount": "199.95", "due_date": "2027-01-15"}
 {"action": "snooze", "snooze_until": "2026-12-05T22:00:00Z"}
 ```
+
+`confirm` and `edit` also mark the reminder and its email fact as user-owned (`user_confirmed_at` / `user_edited_at`, #145). `done`, `dismiss` and `snooze` do not.
 
 Errors: `404 {"detail": "Reminder not found"}` for an unknown id; `409` with a readable `detail` (e.g. `"Cannot confirm a reminder that is 'done'; confirm is allowed from: needs_review"`) for a transition the state machine forbids; `422` for a malformed body. The row is locked for the update, so the scheduler tick can't race a user action.
 
