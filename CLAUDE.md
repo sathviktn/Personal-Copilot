@@ -115,6 +115,7 @@ personal-copilot/
 │                                       tests/eval/ = golden set (`-m eval`)
 ├── frontend/
 │   ├── Dockerfile                   ← node build → nginx (ARM64); served on :3000 by compose
+│   ├── nginx/default.conf.template  ← SPA fallback + security headers (strict CSP, nosniff, no-referrer, frame-ancestors 'none')
 │   ├── vite.config.ts               ← dev server :5175 (strictPort) + proxy list for every backend route prefix
 │   └── src/
 │       ├── App.tsx                  ← thin shell
