@@ -260,9 +260,7 @@ def test_pptx_files_load_one_document_per_slide(tmp_path: Path) -> None:
     prs = Presentation()
     for slide_text in ("Roadmap overview", "Phase three retrieval quality"):
         slide = prs.slides.add_slide(prs.slide_layouts[6])  # blank layout
-        box = slide.shapes.add_textbox(
-            Inches(1), Inches(1), Inches(8), Inches(1)
-        )
+        box = slide.shapes.add_textbox(Inches(1), Inches(1), Inches(8), Inches(1))
         box.text_frame.text = slide_text
     prs.save(str(tmp_path / "deck.pptx"))
 

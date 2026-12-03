@@ -169,8 +169,7 @@ def _sync_error(result: dict) -> str | None:
     if not failed:
         return None
     return (
-        f"{len(failed)} of {len(result['files'])} file(s) failed: "
-        f"{failed[0]['error']}"
+        f"{len(failed)} of {len(result['files'])} file(s) failed: {failed[0]['error']}"
     )
 
 

@@ -264,9 +264,7 @@ class IngestService:
                 chunk_size=chunk_size,
                 chunk_overlap=chunk_overlap,
             )
-            vectors = (
-                await _embed_chunks_batched(chunks, embeddings) if chunks else []
-            )
+            vectors = await _embed_chunks_batched(chunks, embeddings) if chunks else []
             await self._replace_file_chunks(
                 relative_path=relative_path,
                 namespace=namespace,

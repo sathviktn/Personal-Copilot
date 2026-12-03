@@ -132,6 +132,5 @@ def _degraded_fields() -> dict:
             if last
             else None
         ),
-        "degraded": hybrid == "degraded"
-        or health_state.background_error_is_recent(),
+        "degraded": hybrid == "degraded" or health_state.background_error_is_recent(),
     }

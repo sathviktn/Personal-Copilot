@@ -24,9 +24,7 @@ from app.core.config import settings
 
 GOOGLE_DRIVE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 GOOGLE_DRIVE_TOKEN_URL = "https://oauth2.googleapis.com/token"
-GOOGLE_DRIVE_AUTH_SCOPES = (
-    "https://www.googleapis.com/auth/drive.readonly",
-)
+GOOGLE_DRIVE_AUTH_SCOPES = ("https://www.googleapis.com/auth/drive.readonly",)
 
 
 class GoogleDriveAuthError(RuntimeError):

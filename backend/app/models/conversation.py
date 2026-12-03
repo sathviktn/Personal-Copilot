@@ -44,9 +44,7 @@ class ConversationRecord(Base):
 
     # Sidebar label. Defaults to "New chat" and is replaced by the first
     # user message (truncated) so untitled chats stay identifiable.
-    title: Mapped[str] = mapped_column(
-        String(120), nullable=False, default="New chat"
-    )
+    title: Mapped[str] = mapped_column(String(120), nullable=False, default="New chat")
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=_utcnow
@@ -95,6 +93,4 @@ class MessageRecord(Base):
         DateTime(timezone=True), nullable=False, default=_utcnow
     )
 
-    conversation: Mapped[ConversationRecord] = relationship(
-        back_populates="messages"
-    )
+    conversation: Mapped[ConversationRecord] = relationship(back_populates="messages")
