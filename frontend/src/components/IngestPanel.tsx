@@ -348,9 +348,9 @@ export const IngestPanel = forwardRef<IngestPanelHandle, IngestPanelProps>(
         multiple
         className="hidden"
         aria-label="Choose folder to ingest"
-        // React does not type Chromium's directory picker attributes.
-        referrerPolicy="no-referrer"
         onChange={handleFolderSelected}
+        // React does not type Chromium's directory picker attributes, so
+        // they go in via a spread that skips JSX attribute checking.
         {...{ webkitdirectory: "", directory: "" }}
       />
       <input
