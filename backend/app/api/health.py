@@ -3,6 +3,11 @@
 ``/health`` always returns 200 when the API process is up; the booleans
 in the body carry the real state of Ollama and Postgres. The frontend
 polls this every 30 s to drive the sidebar health dot.
+
+It also reports *degraded* states (#32) kept by :mod:`app.core.health_state`:
+the hybrid-search full-text leg falling back to vector-only, and the last
+background-job error. Importing this module installs the logging handler
+that captures those errors (``app.main`` always imports it).
 """
 
 import asyncio
@@ -12,11 +17,15 @@ import httpx
 from fastapi import APIRouter, Request
 from sqlalchemy import text
 
+from app.core import health_state
 from app.core.config import APP_VERSION, settings
 from app.core.database import AsyncSessionLocal
-from app.models.schemas import HealthResponse
+from app.models.schemas import BackgroundErrorInfo, HealthResponse
 
 logger = logging.getLogger(__name__)
+
+# Capture background-job ERROR logs from now on (idempotent).
+health_state.install_error_capture()
 
 router = APIRouter()
 
@@ -104,4 +113,24 @@ async def health(request: Request) -> HealthResponse:
         ollama=ollama,
         ollama_version=ollama_version,
         db=await _db_healthy(),
+        **_degraded_fields(),
     )
+
+
+def _degraded_fields() -> dict:
+    """Build the #32 degraded-state fields from :mod:`health_state`."""
+    if settings.hybrid_search_enabled:
+        hybrid, hybrid_error = health_state.hybrid_search_status()
+    else:
+        hybrid, hybrid_error = "disabled", None
+    last = health_state.last_background_error()
+    return {
+        "hybrid_search": hybrid,
+        "hybrid_search_error": hybrid_error,
+        "last_background_error": (
+            BackgroundErrorInfo(source=last.source, message=last.message, at=last.at)
+            if last
+            else None
+        ),
+        "degraded": hybrid == "degraded" or health_state.background_error_is_recent(),
+    }

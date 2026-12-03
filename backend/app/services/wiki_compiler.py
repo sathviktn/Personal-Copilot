@@ -142,9 +142,7 @@ class WikiCompiler:
             async with semaphore:
                 markdown = await self.llm.ainvoke(prompt)
             return Document(
-                page_content=_okf_page(
-                    file_path, markdown, WIKI_PAGE_CONFIDENCE
-                ),
+                page_content=_okf_page(file_path, markdown, WIKI_PAGE_CONFIDENCE),
                 metadata={
                     "source": f"wiki/{file_path}",
                     "file_path": f"wiki/{file_path}",
@@ -185,9 +183,7 @@ class WikiCompiler:
         links = "\n".join(
             "- [[{id}]] — {source}".format(
                 id=okf_id(str(page.metadata.get("raw_source", ""))),
-                source=page.metadata.get(
-                    "raw_source", page.metadata["file_path"]
-                ),
+                source=page.metadata.get("raw_source", page.metadata["file_path"]),
             )
             for page in pages
         )

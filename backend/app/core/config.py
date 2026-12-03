@@ -21,14 +21,32 @@ Two non-obvious design choices live here:
    ``postgres_dsn``). Both bind to the same field; neither has to change.
 """
 
+import tomllib
+from pathlib import Path
 from typing import Self
 
 from pydantic import AliasChoices, Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+
+def _read_project_version() -> str:
+    """Return ``[project].version`` from ``backend/pyproject.toml`` (#37).
+
+    ``pyproject.toml`` is the single source of truth for the app version;
+    ``frontend/package.json`` and the README badge must match it (a test
+    enforces this). Read with the stdlib ``tomllib`` rather than
+    ``importlib.metadata`` because this is a uv *virtual* project — it is
+    never installed as a distribution, so no package metadata exists. The
+    Dockerfile copies ``pyproject.toml`` next to ``app/`` for this reason.
+    """
+    pyproject = Path(__file__).resolve().parents[2] / "pyproject.toml"
+    with pyproject.open("rb") as handle:
+        return tomllib.load(handle)["project"]["version"]
+
+
 # Surfaced in ``/health`` so the frontend can warn when API and UI fall
-# out of sync after a deploy. Bump on every breaking schema change.
-APP_VERSION = "0.5.0"
+# out of sync after a deploy. See docs/releasing.md for the bump procedure.
+APP_VERSION = _read_project_version()
 
 
 class Settings(BaseSettings):
@@ -93,9 +111,7 @@ class Settings(BaseSettings):
     # personal corpora and dense embeddings alone miss them.
     hybrid_search_enabled: bool = Field(
         default=True,
-        validation_alias=AliasChoices(
-            "HYBRID_SEARCH_ENABLED", "hybrid_search_enabled"
-        ),
+        validation_alias=AliasChoices("HYBRID_SEARCH_ENABLED", "hybrid_search_enabled"),
     )
 
     # RRF constant from Cormack et al. (SIGIR 2009). 60 is the published
@@ -160,9 +176,7 @@ class Settings(BaseSettings):
     # model.
     embed_model: str = Field(
         default="nomic-embed-text",
-        validation_alias=AliasChoices(
-            "EMBED_MODEL", "EMBEDDING_MODEL", "embed_model"
-        ),
+        validation_alias=AliasChoices("EMBED_MODEL", "EMBEDDING_MODEL", "embed_model"),
     )
 
     # Generation model used by ``POST /query``. The strict-grounding prompt
@@ -179,9 +193,7 @@ class Settings(BaseSettings):
     # async engine in the FastAPI process.
     postgres_dsn: str = Field(
         default="postgresql://copilot:copilot@localhost:5432/copilot",
-        validation_alias=AliasChoices(
-            "POSTGRES_DSN", "DATABASE_URL", "postgres_dsn"
-        ),
+        validation_alias=AliasChoices("POSTGRES_DSN", "DATABASE_URL", "postgres_dsn"),
     )
 
     # Default local document root used by watcher/wiki endpoints when the
@@ -192,14 +204,23 @@ class Settings(BaseSettings):
         validation_alias=AliasChoices("DOCS_FOLDER", "docs_folder"),
     )
 
+    # Folder allowlist for ``POST /ingest`` and ``POST /sources`` (#25).
+    # The API is unauthenticated, so without this any client could make
+    # the backend read any folder the OS user can read. Empty (the default)
+    # means "DOCS_FOLDER + the user's home directory"; a non-empty JSON list
+    # *replaces* those defaults. Enforced in ``app.core.path_policy`` after
+    # resolving symlinks and ``..``.
+    allowed_ingest_roots: list[str] = Field(
+        default=[],
+        validation_alias=AliasChoices("ALLOWED_INGEST_ROOTS", "allowed_ingest_roots"),
+    )
+
     # Google Drive OAuth stays opt-in for Phase 2.x. Empty credentials
     # keep the connector disabled while still allowing deterministic
     # auth-service tests with explicitly injected values.
     google_drive_client_id: str = Field(
         default="",
-        validation_alias=AliasChoices(
-            "GOOGLE_CLIENT_ID", "google_drive_client_id"
-        ),
+        validation_alias=AliasChoices("GOOGLE_CLIENT_ID", "google_drive_client_id"),
     )
     google_drive_client_secret: str = Field(
         default="",
@@ -221,9 +242,7 @@ class Settings(BaseSettings):
     )
     google_drive_enabled: bool = Field(
         default=False,
-        validation_alias=AliasChoices(
-            "GOOGLE_DRIVE_ENABLED", "google_drive_enabled"
-        ),
+        validation_alias=AliasChoices("GOOGLE_DRIVE_ENABLED", "google_drive_enabled"),
     )
 
     # CORS origins allowed to call the local API. The default covers

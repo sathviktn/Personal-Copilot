@@ -1,0 +1,79 @@
+# Dependency + secret scanning (#26). Fails the build on any finding.
+#
+# No `paths:` filter: a leaked secret or vulnerable lockfile can arrive in
+# any change. The weekly schedule catches advisories published against
+# lockfiles that haven't changed. backend/tests/test_security_workflow.py
+# guards this contract.
+name: Security
+
+on:
+  push:
+  pull_request:
+  schedule:
+    - cron: "0 20 * * 0"  # Mondays 06:00/07:00 Melbourne
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  python-deps:
+    name: pip-audit (backend)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: astral-sh/setup-uv@v10.4.1  # exact: setup-uv publishes no `v10` tag (#67)
+        with:
+          python-version: "3.11"
+
+      # Audit exactly what uv.lock pins (with hashes) instead of re-resolving,
+      # so the scan matches what `uv sync` installs in CI and Docker.
+      - name: Export locked requirements
+        working-directory: backend
+        run: uv export --frozen --no-emit-project --format requirements-txt -o "$RUNNER_TEMP/requirements.txt"
+
+      - name: pip-audit
+        run: uvx pip-audit==2.10.1 -r "$RUNNER_TEMP/requirements.txt" --require-hashes --disable-pip --progress-spinner off
+
+  npm-deps:
+    name: npm audit (frontend)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: frontend/.nvmrc
+
+      # Reads package-lock.json; no install needed. `high` per #26 —
+      # moderate/low advisories are reviewed via Dependabot instead.
+      - name: npm audit
+        working-directory: frontend
+        run: npm audit --audit-level=high
+
+  secrets:
+    name: gitleaks (full history)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0  # scan every commit, not just the tip
+
+      # Official image, exact tag (it already trusts mounted repos via
+      # safe.directory=*). gitleaks prints "no leaks found" even when
+      # git fails and it scanned nothing, so also require a non-zero commit
+      # count — otherwise a broken scan would silently pass.
+      - name: gitleaks
+        run: |
+          if ! out=$(docker run --rm -v "$GITHUB_WORKSPACE:/repo" -w /repo \
+              ghcr.io/gitleaks/gitleaks:v8.30.0 \
+              git /repo --redact --no-banner --no-color --log-opts="--all" 2>&1); then
+            echo "$out"
+            exit 1
+          fi
+          echo "$out"
+          echo "$out" | grep -Eq '[1-9][0-9]* commits scanned' || {
+            echo "::error::gitleaks scanned no commits; treating as a failed scan"
+            exit 1
+          }

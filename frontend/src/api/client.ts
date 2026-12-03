@@ -44,6 +44,28 @@ export interface HealthResponse {
   ollama_version?: string | null;
   /** `true` if Postgres is reachable. */
   db: boolean;
+  /**
+   * Full-text leg of hybrid search (#32): `"degraded"` means the last keyword
+   * query failed and retrieval silently fell back to vector-only. Optional so
+   * an older backend without the field still type-checks.
+   */
+  hybrid_search?: "ok" | "degraded" | "disabled";
+  /** `"ExcType: message"` from the last failed full-text query, else null. */
+  hybrid_search_error?: string | null;
+  /** Latest ingest/sync/watcher/wiki failure since the backend started. */
+  last_background_error?: BackgroundErrorInfo | null;
+  /** Backend's single "show amber" flag: hybrid degraded or a recent (15 min) background error. */
+  degraded?: boolean;
+}
+
+/** One captured background-job failure, as reported by `/health`. */
+export interface BackgroundErrorInfo {
+  /** Backend logger name of the failing module, e.g. `app.api.ingest`. */
+  source: string;
+  /** Log message plus exception summary, at most 300 chars. */
+  message: string;
+  /** ISO-8601 UTC timestamp. */
+  at: string;
 }
 
 /** Typed local-folder source config. */
@@ -177,6 +199,16 @@ export interface WikiStatus {
   chunks: number;
   last_compiled_at: string | null;
   error: string | null;
+  /**
+   * #52: `true` when raw documents changed after the last compile (or the
+   * wiki was never built), so wiki-first answers may be out of date. `null`
+   * when the backend couldn't read it; optional for older backends.
+   */
+  stale?: boolean | null;
+  /** Newest raw-chunk `indexed_at` (ISO-8601), or null with no documents. */
+  raw_updated_at?: string | null;
+  /** Newest wiki-chunk `indexed_at` (= last successful compile), or null. */
+  wiki_updated_at?: string | null;
 }
 
 /** Response body of `GET /watcher/status` and watcher mutations. */
@@ -268,13 +300,18 @@ export interface MessageCreateRequest {
  * field if one was present.
  */
 export class ApiError extends Error {
-  constructor(
-    message: string,
-    readonly status: number,
-    readonly body: unknown,
-  ) {
+  /** HTTP status code of the failed response. */
+  readonly status: number;
+  /** Parsed response body (JSON, `{detail: text}`, or `null`). */
+  readonly body: unknown;
+
+  // Explicit fields instead of constructor parameter properties: the latter
+  // aren't erasable syntax and `erasableSyntaxOnly` rejects them (#90).
+  constructor(message: string, status: number, body: unknown) {
     super(message);
     this.name = "ApiError";
+    this.status = status;
+    this.body = body;
   }
 }
 

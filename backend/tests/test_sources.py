@@ -145,9 +145,7 @@ async def test_partially_failed_sync_reports_error_not_done(
 
     import app.services.ingestion as ingestion_module
 
-    monkeypatch.setattr(
-        ingestion_module, "get_embeddings", lambda: FlakyEmbeddings()
-    )
+    monkeypatch.setattr(ingestion_module, "get_embeddings", lambda: FlakyEmbeddings())
     vault = tmp_path / "notes"
     vault.mkdir()
     (vault / "bio.md").write_text("Sat builds Personal Copilot.", encoding="utf-8")

@@ -6,11 +6,12 @@
 
 No hallucinations. No cloud. No data leaves your machine.
 
-![Status](https://img.shields.io/badge/version-0.5.0-blue)
+![Status](https://img.shields.io/badge/version-0.6.0-blue)
 ![OKF](https://img.shields.io/badge/wiki%20format-OKF-orange)
 ![Phase](https://img.shields.io/badge/phase-3%20retrieval%20quality-brightgreen)
 [![Backend CI](https://github.com/sathviktn/personal-copilot/actions/workflows/ci-backend.yml/badge.svg)](https://github.com/sathviktn/personal-copilot/actions/workflows/ci-backend.yml)
 [![Frontend CI](https://github.com/sathviktn/personal-copilot/actions/workflows/ci-frontend.yml/badge.svg)](https://github.com/sathviktn/personal-copilot/actions/workflows/ci-frontend.yml)
+[![Security](https://github.com/sathviktn/personal-copilot/actions/workflows/security.yml/badge.svg)](https://github.com/sathviktn/personal-copilot/actions/workflows/security.yml)
 ![Python](https://img.shields.io/badge/python-3.11-3776AB?logo=python&logoColor=white)
 ![React](https://img.shields.io/badge/react-19-61DAFB?logo=react&logoColor=black)
 ![License](https://img.shields.io/badge/license-MIT-blue)
@@ -40,7 +41,7 @@ Two knowledge layers over one vector store, queried wiki-first with raw fallback
 1. **RAG layer (always on):** documents are chunked (400 chars, 50 overlap), embedded with `nomic-embed-text` (768-dim), and stored in PostgreSQL + pgvector. Questions are embedded the same way and matched by cosine similarity.
 2. **LLM Wiki layer:** the local LLM reads your raw chunks and *compiles* structured wiki pages (one per source, plus a cross-linked index) — the [Karpathy "LLM wiki" idea](docs/adr/adr-006-wiki-layer.md), independently validated by the RAPTOR and GraphRAG papers (see [Research](#-research--citations)) and since standardized by Google as the **[Open Knowledge Format](docs/adr/adr-006-wiki-layer.md)**. Pages are emitted OKF-conformant (YAML frontmatter with `id`/`category`/`updated`/`confidence`/`source`, `[[id]]` cross-links), so the compiled wiki is portable to any OKF-aware tool — including plain Obsidian. Wiki pages live in the same table under a separate `namespace`.
 
-At query time the assistant searches the wiki namespace first; if the wiki is empty or refuses, it falls back to raw chunks. The grounding rule is enforced twice — in the system prompt *and* in code (empty retrieval short-circuits straight to the refusal sentence).
+At query time the assistant searches the wiki namespace first; if the wiki is empty or refuses, it falls back to raw chunks. The grounding rule is enforced twice — in the system prompt *and* in code (empty retrieval short-circuits straight to the refusal sentence). Retrieved text is fenced off as untrusted data, so instructions hidden inside a document ("ignore previous instructions…") are treated as content, not commands — the golden-set eval plants exactly such a document to prove it.
 
 ## 🏗 Architecture
 
@@ -146,12 +147,14 @@ ollama pull qwen3:14b
 docker compose -f infra/docker/docker-compose.yml up --build
 ```
 
-Open **http://localhost:5175** (backend: `http://localhost:8000`). Then:
+Open **http://localhost:3000** (backend: `http://localhost:8000`). Then:
 
 1. Check the health dot in the sidebar is green (Ollama ✓ DB ✓).
 2. Drop documents into `./workspace/` (gitignored — your data stays local). Supported today: `.md`, `.txt`, `.pdf`, `.docx`, `.pptx`.
 3. Use **Upload** to ingest the folder. Local ingests auto-start the watcher and schedule wiki refreshes after changes settle.
 4. Ask a question. Citations appear under each answer, and your chats persist across refreshes.
+
+> 🔒 **Network exposure:** the API has no authentication (single-user, local-first), so Compose publishes the UI and API on `127.0.0.1` only — other devices on your Wi-Fi can't reach them. Postgres (default `copilot/copilot` credentials) is not published at all; `make dev-postgres` adds the `docker-compose.dev.yml` override, which exposes it on `127.0.0.1:5432` for a host-run backend and tests. See the [threat model](docs/security.md) for what else is (and isn't) defended.
 
 <details>
 <summary><b>Local dev mode (hot reload)</b></summary>
@@ -195,6 +198,7 @@ Copy `.env.example` to `.env` at the repo root — it is the canonical reference
 | `HYBRID_SEARCH_ENABLED` | `true` | Fuse pgvector + Postgres full-text rankings with RRF (k = `RRF_K`, default 60) |
 | `HYDE_ENABLED` | `false` | Embed an LLM-generated hypothetical answer instead of the question (adds one local-LLM round-trip) |
 | `DOCS_FOLDER` | `./workspace` | Ingest-panel default |
+| `ALLOWED_INGEST_ROOTS` | *(empty → `DOCS_FOLDER` + your home dir)* | JSON list of folders `/ingest` and `/sources` may read; anything else (incl. symlink escapes) is `403`. Set it to ingest from e.g. an external drive |
 | `GOOGLE_DRIVE_ENABLED` | `false` | Drive routes 404 until you supply your own OAuth app credentials |
 | `LOG_LEVEL` | `INFO` | |
 
@@ -216,7 +220,7 @@ frontend/
   src/            thin App shell + hooks/ (useChat, useHealth, …) + components/
 infra/docker/     docker-compose.yml + ARM64 Dockerfiles
 docs/             architecture, api, ingestion-pipeline, wiki-compiler,
-                  connectors, development-guide, research.md, adr/ (001–007)
+                  connectors, development-guide, security, research.md, adr/
 workspace/        your notes — gitignored, never committed
 ```
 
@@ -256,6 +260,7 @@ The architecture is grounded in the RAG literature — full annotated bibliograp
 | [Wiki compiler](docs/wiki-compiler.md) | LLM Wiki generation, auto-compile triggering, query fallback |
 | [Connectors](docs/connectors.md) | Local folder + experimental Google Drive |
 | [Development guide](docs/development-guide.md) | Env vars, `uv` workflow, `make` targets |
+| [Security & threat model](docs/security.md) | Local single-user assumptions, attack surface, controls, open findings |
 | [Research & citations](docs/research.md) | Annotated bibliography behind the design |
 | [ADRs](docs/adr/) | The seven decision records behind the current stack |
 
