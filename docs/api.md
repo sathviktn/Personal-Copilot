@@ -40,6 +40,8 @@ Queues a raw document re-index. Returns immediately; the actual work runs as a F
 
 Phase 1 payloads such as `{"folder_path": "/abs/path", "source_type": "local"}` remain supported for compatibility.
 
+**Folder allowlist (#25):** a local `folder_path` must resolve (after following symlinks and `..`) to somewhere inside `ALLOWED_INGEST_ROOTS` — by default `DOCS_FOLDER` plus the user's home directory. Anything else returns `403` and no job starts. Inside an allowed folder, individual files that are symlinks pointing outside it are skipped.
+
 Google Drive ingestion uses the same endpoint with a typed source payload:
 
 ```json
@@ -149,9 +151,9 @@ restarts, sync independently in the background, and own the chunks they
 produced, so refreshing or deleting one never touches another's data.
 
 ```http
-POST   /sources              {"label", "source": {...}}  -> 201 summary
+POST   /sources              {"label", "source": {...}}  -> 201 summary (403 if outside ALLOWED_INGEST_ROOTS)
 GET    /sources              -> {"sources": [...]}
-POST   /sources/{id}/sync    -> 200 summary (409 if already syncing)
+POST   /sources/{id}/sync    -> 200 summary (409 if already syncing, 403 if outside ALLOWED_INGEST_ROOTS)
 DELETE /sources/{id}         -> 204 (chunks cascade)
 ```
 

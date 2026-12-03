@@ -31,10 +31,15 @@ from app.api.google_drive import _require_google_drive_enabled
 from app.connectors.local_folder import SUPPORTED_SUFFIXES as SUPPORTED_UPLOAD_SUFFIXES
 from app.core.config import settings
 from app.core.jobs import StatusStore
+from app.core.path_policy import (
+    IngestPathNotAllowedError,
+    require_allowed_ingest_path,
+)
 from app.models.schemas import (
     GoogleDriveSourceConfig,
     IngestRequest,
     LocalSourceConfig,
+    SourceConfig,
 )
 from app.services.ingestion import IngestService
 
@@ -283,6 +288,25 @@ def _effective_chunk_settings(
     return effective_size, effective_overlap
 
 
+def require_allowed_source(source: SourceConfig) -> None:
+    """Reject local folders outside ``ALLOWED_INGEST_ROOTS`` with HTTP 403 (#25).
+
+    Shared by ``/ingest`` and ``/sources`` so both entry points enforce the
+    same allowlist. Google Drive sources carry no host path and pass through.
+
+    Raises:
+        HTTPException: 403 when the resolved folder is not inside an allowed
+            root (symlinks and ``..`` are resolved first).
+    """
+    if not isinstance(source, LocalSourceConfig):
+        return
+    try:
+        require_allowed_ingest_path(source.folder_path)
+    except IngestPathNotAllowedError as exc:
+        logger.warning("refused ingest outside allowlist: %s", source.folder_path)
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+
+
 @router.post("/ingest")
 async def ingest(req: IngestRequest, background: BackgroundTasks) -> dict:
     """Kick off a re-ingest and return immediately.
@@ -291,6 +315,9 @@ async def ingest(req: IngestRequest, background: BackgroundTasks) -> dict:
     doesn't block on a multi-minute ingest. The frontend then polls
     ``/ingest/status`` for progress.
     """
+    # Checked before the job slot is claimed so a refused path never shows
+    # up as a "running" ingest on the status endpoint.
+    require_allowed_source(req.source)
     folder_label = getattr(req.source, "folder_path", None)
     if isinstance(req.source, GoogleDriveSourceConfig):
         _require_google_drive_enabled()
