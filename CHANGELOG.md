@@ -10,6 +10,7 @@ this project adheres to [Semantic Versioning](https://semver.org/).
 - **Alembic migrations** (#29, ADR-008). Startup (`init_db`) now runs `alembic upgrade head` under a Postgres advisory lock instead of `create_all` + hand-written `ALTER ... IF NOT EXISTS` statements. The idempotent `0001_baseline` revision adopts existing dev databases in place — no reset, no data loss. A drift test fails CI if models and migrations diverge.
 
 ### Fixed
+- **Watcher debounce coalesces bulk changes** (#36). A bulk copy/move/edit used to spawn one sleeping task and one re-ingest per file; changes now accumulate across polls and flush as one batch once the folder has been quiet for the debounce window, with one wiki auto-compile request per batch. One bad file no longer stops the rest of the batch.
 - `make reset-db` run on its own did not import the ORM models, so `drop_all` silently dropped nothing. It now also drops `alembic_version` so the re-migration recreates every table.
 
 ### Changed
