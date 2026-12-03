@@ -1,6 +1,6 @@
 # Proactive Assistant (M5) — Design
 > Last Updated: 2026-12-03
-> Status: Proposed — implementation tracked by epic [#40](https://github.com/sathviktn/personal-copilot/issues/40)
+> Status: Proposed (decisions recorded 2026-12-03) — implementation tracked by epic [#40](https://github.com/sathviktn/personal-copilot/issues/40)
 > Decision record: [ADR-009](adr/adr-009-proactive-assistant.md)
 
 ## Goal
@@ -275,7 +275,7 @@ Notes:
 | Timezone / DST | `zoneinfo` + store UTC; tests across the April and October Melbourne DST changes. |
 | App closed / laptop asleep at `remind_at` | Startup catch-up tick → `due`. |
 | `historyId` expired (404) | Bounded full sync; dedupe absorbs repeats. |
-| Token expired / revoked | `/gmail/status` shows `connected=false` + reason; sync stops; existing reminders stay. |
+| Token expired / revoked (`invalid_grant`, expected weekly in Testing mode) | `/gmail/status` shows `connected=false, reason="reauth_required"`; UI shows **Reconnect Gmail**; sync stops without crashing; existing reminders stay. |
 | Ollama down | The `history_id` cursor only advances after extraction succeeds, so mail is never silently skipped; status shows the error and the next poll retries. |
 | Rate limit 403 | Exponential backoff; throttled full sync. |
 
@@ -320,29 +320,39 @@ Separate from the RAG golden set, same harness style (`tests/eval/`):
 - Fact kinds beyond bills (appointments, deliveries, renewals) — the
   discriminated union leaves room; each needs its own golden cases.
 - Multiple Google accounts.
+- Per-reminder lead-time/time-of-day overrides (one global setting in M5).
 - PDF-attachment bills — tracked as a P3 stretch sub-issue; may slip.
 
-## Open questions (user decisions)
+## Decisions (2026-12-03)
 
-1. **OAuth publishing status.** Google issues refresh tokens that expire
-   after **7 days** to external-user-type projects in "Testing" status. [6]
-   Options: (a) stay in Testing and re-connect weekly; (b) move the
-   project to "In production" unverified for personal use (Google shows
-   an "unverified app" warning; restricted scopes normally require
-   verification and a security assessment for distribution [1]);
-   (c) use a Google Workspace account with an *Internal* app, if you
-   have one. Recommendation: (b) for a personal-only app, verify the
-   exact behaviour before the auth issue starts.
-2. **Google Workspace agent/MCP policy.** Google's quota page states MCP
-   requirement enforcement for external AI agents accessing Workspace
-   data starts 2027-02-01. [5] Whether a self-hosted, single-user app
-   calling the REST API counts as an "external AI agent" is unclear —
-   re-read before the sync issue starts.
-3. **Lookback window** for the first sync (default 60 days).
-4. **Reminder lead time and time of day** (default: 1 day before, 09:00
-   Melbourne). Per-reminder override, or global only?
-5. **Autopay bills:** remind anyway (default, labelled "autopay") or
-   skip?
+Made by Sat on 2026-12-03; these replace the earlier open questions.
+
+1. **OAuth publishing status → stay in "Testing".** The Google Cloud
+   OAuth app stays in Testing with Sat as the only test user and
+   `gmail.readonly` as the only scope. Google issues refresh tokens that
+   expire after **7 days** to external-user-type projects in Testing [6],
+   so the user reconnects weekly. Consequence for #72/#82: a refresh that
+   fails with `invalid_grant` marks Gmail as *needs reconnect*
+   (`/gmail/status` → `connected=false, reason="reauth_required"`), the
+   UI shows a **Reconnect Gmail** action, sync stops without raising, and
+   existing reminders keep working. *Future option, not now:* publish
+   the app "In production" for personal use (restricted scope, unverified
+   app warning; verification/security assessment applies to wider
+   distribution [1]).
+2. **Google Workspace agent/MCP policy → proceed with the direct
+   read-only Gmail REST API.** Google's quota page says MCP requirement
+   enforcement for external AI agents accessing Workspace data starts
+   2027-02-01. [5] Gate in #73: right before implementation, re-verify
+   the policy against Google's current docs; if direct API access is
+   disallowed for this use case, **stop and report** instead of
+   building the sync.
+3. **Initial sync window → 60 days** (`GMAIL_INITIAL_LOOKBACK_DAYS=60`).
+4. **Reminder timing → 1 day before the due date at 09:00
+   Australia/Melbourne, one global setting** (`REMINDER_LEAD_DAYS=1`,
+   `REMINDER_TIME_OF_DAY=09:00`, `REMINDER_TIMEZONE=Australia/Melbourne`
+   in `config.py` and the example env file; no hardcoded values).
+   Per-reminder overrides are out of scope for M5 (possible follow-up).
+5. **Autopay bills → still remind, labelled "autopay".**
 
 ## Delivery plan
 
