@@ -131,7 +131,7 @@ sequenceDiagram
 
 ## 🚀 Quick start
 
-**Prerequisites:** Docker, and [Ollama](https://ollama.com) running on the host (Apple Silicon uses the native MLX runtime that way):
+**Prerequisites:** Docker, and [Ollama](https://ollama.com) **0.23 or newer** (the oldest version this project is tested on; `GET /health` reports yours as `ollama_version`) running on the host (Apple Silicon uses the native MLX runtime that way):
 
 ```bash
 ollama serve

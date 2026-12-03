@@ -40,6 +40,8 @@ export interface HealthResponse {
   version: string;
   /** `true` if the Ollama daemon is reachable. */
   ollama: boolean;
+  /** Ollama server version from `/api/version`; `null` when unreachable. Minimum supported: 0.23. */
+  ollama_version?: string | null;
   /** `true` if Postgres is reachable. */
   db: boolean;
 }

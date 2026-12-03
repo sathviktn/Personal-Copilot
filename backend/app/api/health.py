@@ -35,6 +35,24 @@ async def _ollama_healthy(client: httpx.AsyncClient) -> bool:
         return False
 
 
+async def _ollama_version(client: httpx.AsyncClient) -> str | None:
+    """Return the Ollama server version from ``/api/version`` (#22).
+
+    ``None`` when Ollama is unreachable or answers with anything other than
+    ``{"version": "<str>"}`` — the field is informational, so a probe
+    failure must never fail ``/health``. Docs state the minimum supported
+    version; this lets users (and the UI) compare against it.
+    """
+    try:
+        resp = await client.get(f"{settings.ollama_base_url.rstrip('/')}/api/version")
+        if resp.status_code != 200:
+            return None
+        version = resp.json().get("version")
+    except (httpx.HTTPError, ValueError, AttributeError):
+        return None
+    return version if isinstance(version, str) else None
+
+
 async def _db_healthy() -> bool:
     """``SELECT 1`` against the async engine.
 
@@ -65,12 +83,15 @@ async def health(request: Request) -> HealthResponse:
         # robust.
         async with httpx.AsyncClient(timeout=2) as transient_client:
             ollama = await _ollama_healthy(transient_client)
+            ollama_version = await _ollama_version(transient_client)
     else:
         ollama = await _ollama_healthy(http_client)
+        ollama_version = await _ollama_version(http_client)
 
     return HealthResponse(
         status="ok",
         version=APP_VERSION,
         ollama=ollama,
+        ollama_version=ollama_version,
         db=await _db_healthy(),
     )

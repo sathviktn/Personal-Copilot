@@ -115,14 +115,16 @@ class QueryResponse(BaseModel):
 class HealthResponse(BaseModel):
     """Body of ``GET /health``.
 
-    All four fields are always present; bools indicate live status of
+    All fields are always present; bools indicate live status of
     each dependency. ``status`` is always ``"ok"`` if the API process
-    is responding at all (this endpoint never raises).
+    is responding at all (this endpoint never raises). ``ollama_version``
+    is the server's ``/api/version`` string, or ``None`` when unreachable.
     """
 
     status: str
     version: str
     ollama: bool
+    ollama_version: str | None = None
     db: bool
 
 
