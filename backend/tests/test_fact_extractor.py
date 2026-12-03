@@ -362,6 +362,36 @@ async def test_re_extracting_updates_instead_of_duplicating(fact_session) -> Non
     assert row.confidence == "low"
 
 
+@pytest.mark.parametrize("stamp", ["user_confirmed_at", "user_edited_at"])
+async def test_re_extracting_leaves_a_user_owned_fact_untouched(
+    fact_session, stamp: str
+) -> None:
+    """#145: once the user confirmed or edited a fact, the extractor's
+    later reading of the same message must not replace any of it."""
+    first, _ = _extractor(GOOD_BILL)
+    first_id = await save_fact(
+        fact_session, MESSAGE, await first.extract(MESSAGE), "v-old"
+    )
+    (row,) = await _rows(fact_session)
+    row.amount = Decimal("199.95")  # the user's correction
+    setattr(row, stamp, RECEIVED)
+    await fact_session.commit()
+
+    second, _ = _extractor({**GOOD_BILL, "model_confidence": 0.2})
+    second_id = await save_fact(
+        fact_session, MESSAGE, await second.extract(MESSAGE), "v-new"
+    )
+    await fact_session.commit()
+    fact_session.expire_all()
+
+    (row,) = await _rows(fact_session)
+    assert second_id == first_id == row.id  # still returned, so planning runs
+    assert row.amount == Decimal("199.95")
+    assert row.confidence == "high"
+    assert row.model_confidence == pytest.approx(0.92)
+    assert row.extractor_version == "v-old"
+
+
 async def test_none_and_rejected_results_are_not_stored(fact_session) -> None:
     none_extractor, _ = _extractor({"kind": "none"})
     assert (
