@@ -192,6 +192,19 @@ class Settings(BaseSettings):
         validation_alias=AliasChoices("DOCS_FOLDER", "docs_folder"),
     )
 
+    # Folder allowlist for ``POST /ingest`` and ``POST /sources`` (#25).
+    # The API is unauthenticated, so without this any client could make
+    # the backend read any folder the OS user can read. Empty (the default)
+    # means "DOCS_FOLDER + the user's home directory"; a non-empty JSON list
+    # *replaces* those defaults. Enforced in ``app.core.path_policy`` after
+    # resolving symlinks and ``..``.
+    allowed_ingest_roots: list[str] = Field(
+        default=[],
+        validation_alias=AliasChoices(
+            "ALLOWED_INGEST_ROOTS", "allowed_ingest_roots"
+        ),
+    )
+
     # Google Drive OAuth stays opt-in for Phase 2.x. Empty credentials
     # keep the connector disabled while still allowing deterministic
     # auth-service tests with explicitly injected values.
