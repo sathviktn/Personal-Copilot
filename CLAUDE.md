@@ -329,8 +329,9 @@ the `copilot_test` database is created automatically on first run.
 
 ## Git Workflow
 
-- **Trunk:** `main` is stale (Phase 1). Active work lives on `phase-2` (v0.5.0); `develop` contains a
-  reverted Phase 2 merge and should not be used. Until `phase-2` is merged to `main`, branch from `phase-2`.
+- **Trunk:** `main`. Branch from it and open PRs into it. `phase-1` / `phase-2` are kept only as
+  historical snapshots (both fully merged into `main`); never commit to them. Releases are tagged
+  `vX.Y.Z` on `main` (latest: `v0.5.0`).
 - **One issue per branch**, named `<issue-number>-short-name` (e.g. `29-alembic-migrations`).
 - **Commits** follow Conventional Commits and reference the issue (e.g. `feat: add alembic baseline migration (#29)`).
 - **PRs** say `Closes #N` in the description so the issue closes on merge.
