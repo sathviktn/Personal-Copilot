@@ -291,9 +291,7 @@ def _effective_chunk_settings(
     chunk_size: int | None, chunk_overlap: int | None
 ) -> tuple[int, int]:
     """Resolve optional upload chunk settings against configured defaults."""
-    effective_size = (
-        chunk_size if isinstance(chunk_size, int) else settings.chunk_size
-    )
+    effective_size = chunk_size if isinstance(chunk_size, int) else settings.chunk_size
     effective_overlap = (
         chunk_overlap if isinstance(chunk_overlap, int) else settings.chunk_overlap
     )

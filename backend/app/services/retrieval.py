@@ -84,6 +84,7 @@ def reciprocal_rank_fusion(
             scores[item] = scores.get(item, 0.0) + 1.0 / (k + rank)
     return sorted(scores.items(), key=lambda pair: -pair[1])
 
+
 _embeddings_cache: WeakKeyDictionary[asyncio.AbstractEventLoop, Any] = (
     WeakKeyDictionary()
 )

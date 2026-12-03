@@ -195,7 +195,7 @@ names (`EMBEDDING_MODEL` → `embed_model`, `DATABASE_URL` → `postgres_dsn`). 
 - Use type hints on every function signature
 - Use Pydantic v2 for all data models
 - Use `async def` for all FastAPI route handlers
-- Maximum function length: 40 lines — split if longer
+- Maximum function length: 40 lines — split if longer (ratchet: `tests/test_function_length.py`; its `KNOWN_LONG` list may only shrink)
 - Use `ruff` for linting (configured in pyproject.toml)
 - No bare `except:` — always catch specific exceptions
 - Log errors with `logging` module, not `print()`
@@ -268,7 +268,7 @@ only if the golden-set eval proves relevant chunks are landing below the top-5 c
 3. **Never commit the `workspace/` folder.** Personal data stays local.
 4. **Always write tests first** (TDD). No exceptions.
 5. **Always use the `backend/.venv` Python** — not system Python.
-6. **Always run `uv run ruff check .` before committing Python code.**
+6. **Always run `uv run ruff check .` and `uv run ruff format .` before committing Python code** — or install the hooks once: `uvx pre-commit install` (runs ruff + eslint on every commit, same versions as CI).
 7. **One file at a time.** Build, test, commit, then move to the next file.
 8. **No Streamlit.** The UI is React + TypeScript only.
 9. **No hardcoded values.** Everything goes through `config.py` and `.env`.
@@ -320,6 +320,7 @@ docker compose -f infra/docker/docker-compose.yml up --build    # or: make compo
 
 # Backend checks (same as CI)
 cd backend && uv run ruff check .
+cd backend && uv run ruff format --check .   # CI fails on unformatted code (#30); `ruff format .` to fix
 cd backend && uv run mypy app/ --ignore-missing-imports
 cd backend && uv run pytest tests/ -v        # ~2 min; eval excluded by default; needs Postgres; Ollama tests skip if it's down; 90% coverage gate
 cd backend && uv run pytest tests/test_parser.py -v   # single file

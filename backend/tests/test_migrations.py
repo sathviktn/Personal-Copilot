@@ -116,14 +116,18 @@ async def test_fresh_database_upgrades_to_model_schema(scratch_engine) -> None:
     await run_migrations(scratch_engine)
 
     assert await _schema_drift(scratch_engine) == []
-    assert await _scalar(
-        scratch_engine, "SELECT version_num FROM alembic_version"
-    ) == _head_revision()
+    assert (
+        await _scalar(scratch_engine, "SELECT version_num FROM alembic_version")
+        == _head_revision()
+    )
     # The FTS GIN index is an expression index; check it by name too.
-    assert await _scalar(
-        scratch_engine,
-        "SELECT indexdef FROM pg_indexes WHERE indexname = 'ix_chunks_content_fts'",
-    ) is not None
+    assert (
+        await _scalar(
+            scratch_engine,
+            "SELECT indexdef FROM pg_indexes WHERE indexname = 'ix_chunks_content_fts'",
+        )
+        is not None
+    )
 
 
 async def test_upgrade_is_idempotent(scratch_engine) -> None:
@@ -169,9 +173,10 @@ async def test_pre_alembic_dev_database_upgrades_without_data_loss(
     assert await _scalar(scratch_engine, "SELECT title FROM conversations") == (
         "old chat"
     )
-    assert await _scalar(
-        scratch_engine, "SELECT version_num FROM alembic_version"
-    ) == _head_revision()
+    assert (
+        await _scalar(scratch_engine, "SELECT version_num FROM alembic_version")
+        == _head_revision()
+    )
     assert await _schema_drift(scratch_engine) == []
 
 

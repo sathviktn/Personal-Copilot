@@ -87,9 +87,7 @@ class DocxLoader:
                 if cells:
                     # Tab-join keeps table rows readable as one line each.
                     parts.append("\t".join(cells))
-        return [
-            Document(page_content="\n".join(parts), metadata={"source": self.path})
-        ]
+        return [Document(page_content="\n".join(parts), metadata={"source": self.path})]
 
 
 class PptxLoader:

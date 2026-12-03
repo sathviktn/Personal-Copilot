@@ -109,8 +109,7 @@ async def test_embed_chunks_batches_large_files() -> None:
 
     embeddings = RecordingEmbeddings()
     chunks = [
-        Document(page_content=f"chunk {index}", metadata={})
-        for index in range(65)
+        Document(page_content=f"chunk {index}", metadata={}) for index in range(65)
     ]
 
     vectors = await _embed_chunks_batched(chunks, embeddings, batch_size=32)
@@ -250,9 +249,7 @@ async def test_ingest_folder_orchestrates_files_and_progress(
 
     result = await IngestService().ingest_folder(
         tmp_path,
-        progress=lambda file_path, done, total: events.append(
-            (file_path, done, total)
-        ),
+        progress=lambda file_path, done, total: events.append((file_path, done, total)),
     )
 
     assert events == [("scanned", 0, 2), ("one.md", 1, 2), ("two.md", 2, 2)]
@@ -375,9 +372,7 @@ async def test_ingest_local_path_does_not_reinitialize_database(
     monkeypatch.setattr(ingestion_module, "get_embeddings", lambda: object())
     monkeypatch.setattr(IngestService, "_ingest_file", fake_ingest_file)
 
-    result = await IngestService().ingest_local_path(
-        tmp_path, tmp_path / "notes.md"
-    )
+    result = await IngestService().ingest_local_path(tmp_path, tmp_path / "notes.md")
 
     assert result["status"] == "ingested"
 
@@ -475,9 +470,7 @@ async def test_ingest_documents_processes_files_with_bounded_concurrency(
     monkeypatch.setattr(
         ingestion_module, "_embed_chunks_batched", fake_embed_chunks_batched
     )
-    monkeypatch.setattr(
-        IngestService, "_replace_file_chunks", fake_replace_file_chunks
-    )
+    monkeypatch.setattr(IngestService, "_replace_file_chunks", fake_replace_file_chunks)
 
     result = await IngestService().ingest_documents(chunks)
 

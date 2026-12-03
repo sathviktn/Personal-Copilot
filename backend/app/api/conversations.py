@@ -38,9 +38,7 @@ def _parse_conversation_id(conversation_id: str) -> UUID:
     try:
         return UUID(conversation_id)
     except ValueError as exc:
-        raise HTTPException(
-            status_code=404, detail="Conversation not found"
-        ) from exc
+        raise HTTPException(status_code=404, detail="Conversation not found") from exc
 
 
 async def _get_conversation_or_404(session, conversation_uuid: UUID):
@@ -138,9 +136,7 @@ async def get_conversation(conversation_id: str) -> ConversationDetail:
     response_model=MessageOut,
     status_code=201,
 )
-async def append_message(
-    conversation_id: str, req: MessageCreateRequest
-) -> MessageOut:
+async def append_message(conversation_id: str, req: MessageCreateRequest) -> MessageOut:
     """Append one turn, bump last-activity, and auto-title untitled chats."""
     conversation_uuid = _parse_conversation_id(conversation_id)
     async with AsyncSessionLocal() as session:

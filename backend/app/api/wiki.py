@@ -50,12 +50,16 @@ async def _raw_documents_from_db() -> list[Document]:
     """Load raw chunk rows as documents for wiki compilation."""
     async with AsyncSessionLocal() as session:
         rows = (
-            await session.execute(
-                select(ChunkRecord)
-                .where(ChunkRecord.namespace == "raw")
-                .order_by(ChunkRecord.file_path, ChunkRecord.chunk_index)
+            (
+                await session.execute(
+                    select(ChunkRecord)
+                    .where(ChunkRecord.namespace == "raw")
+                    .order_by(ChunkRecord.file_path, ChunkRecord.chunk_index)
+                )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
     return [
         Document(
             page_content=row.content,

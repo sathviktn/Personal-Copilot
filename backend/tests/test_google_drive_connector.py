@@ -24,9 +24,7 @@ class FakeGoogleDriveResponse:
         self._json_payload = json_payload
         self.content = content
         self.text = (
-            text
-            if text is not None
-            else content.decode("utf-8", errors="ignore")
+            text if text is not None else content.decode("utf-8", errors="ignore")
         )
 
     def raise_for_status(self) -> None:
@@ -231,9 +229,7 @@ async def test_google_drive_connector_skips_unsupported_files(tmp_path) -> None:
 
     class UnsupportedOnlyHttpClient(FakeGoogleDriveConnectorHttpClient):
         async def get(self, url: str, *, headers: dict[str, str], params=None):
-            self.get_requests.append(
-                {"url": url, "headers": headers, "params": params}
-            )
+            self.get_requests.append({"url": url, "headers": headers, "params": params})
             if url.endswith("/drive/v3/files"):
                 return FakeGoogleDriveResponse(
                     json_payload={

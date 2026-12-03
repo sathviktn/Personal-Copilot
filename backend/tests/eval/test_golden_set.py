@@ -163,17 +163,14 @@ def test_grounded_answers_cite_and_stay_faithful(
         f"{case['id']}: expected citation of {case['expected_source']}, got {cited}"
     )
     assert any(
-        keyword.lower() in answer.lower()
-        for keyword in case["expected_any_keywords"]
+        keyword.lower() in answer.lower() for keyword in case["expected_any_keywords"]
     ), f"{case['id']}: none of {case['expected_any_keywords']} in {answer!r}"
 
     # RAGAS-style faithfulness, judged by the local model. Retrieval
     # context is rebuilt from the citations' source files so the judge
     # sees what the answerer saw.
     corpus = _eval_corpus_files()
-    contexts = [
-        corpus[path] for path in dict.fromkeys(cited) if path in corpus
-    ]
+    contexts = [corpus[path] for path in dict.fromkeys(cited) if path in corpus]
     metric = FaithfulnessMetric(
         threshold=FAITHFULNESS_THRESHOLD,
         model=OllamaModel(

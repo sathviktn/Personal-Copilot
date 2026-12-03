@@ -116,9 +116,7 @@ async def test_retrieval_cosine_similarity(
     assert score > 0.5, f"expected cosine > 0.5, got {score:.3f}"
 
 
-async def test_retrieval_grounded(
-    require_ollama, require_db, seeded_retrieval
-) -> None:
+async def test_retrieval_grounded(require_ollama, require_db, seeded_retrieval) -> None:
     """Retrieved chunks for 'project deadline' contain related vocabulary."""
     results = await seeded_retrieval.retrieve("project deadline", top_k=3)
 

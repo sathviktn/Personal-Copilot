@@ -145,25 +145,8 @@ async def _run_source_sync(source_id: str) -> None:
             progress=_on_progress_for(source_id),
             source_id=UUID(source_id),
         )
-        # A per-file failure is caught inside IngestService and reported in
-        # result["files"] rather than raised — without this check a source
-        # where every file failed to embed would still read "done".
-        failed = [f for f in result["files"] if f["status"] == "failed"]
-        sync_error = (
-            f"{len(failed)} of {len(result['files'])} file(s) failed: "
-            f"{failed[0]['error']}"
-            if failed
-            else None
-        )
-        async with AsyncSessionLocal() as session:
-            row = await session.get(SourceRecord, UUID(source_id))
-            if row is not None:
-                row.status = "error" if sync_error else "done"
-                row.documents = result["documents"]
-                row.chunks = result["chunks"]
-                row.error = sync_error
-                row.last_synced_at = _utcnow()
-                await session.commit()
+        sync_error = _sync_error(result)
+        await _record_sync_result(source_id, result, sync_error)
         store.update(
             state="error" if sync_error else "done",
             progress=100,
@@ -171,13 +154,48 @@ async def _run_source_sync(source_id: str) -> None:
         )
     except Exception as exc:
         logger.exception("source sync failed for %s", source_id)
-        async with AsyncSessionLocal() as session:
-            row = await session.get(SourceRecord, UUID(source_id))
-            if row is not None:
-                row.status = "error"
-                row.error = str(exc)
-                await session.commit()
+        await _record_sync_failure(source_id, str(exc))
         store.update(state="error", error=str(exc))
+
+
+def _sync_error(result: dict) -> str | None:
+    """Summarise per-file failures, or ``None`` if every file ingested.
+
+    A per-file failure is caught inside IngestService and reported in
+    ``result["files"]`` rather than raised — without this check a source
+    where every file failed to embed would still read "done".
+    """
+    failed = [f for f in result["files"] if f["status"] == "failed"]
+    if not failed:
+        return None
+    return (
+        f"{len(failed)} of {len(result['files'])} file(s) failed: {failed[0]['error']}"
+    )
+
+
+async def _record_sync_result(
+    source_id: str, result: dict, sync_error: str | None
+) -> None:
+    """Persist a finished sync's counts and status on the source row."""
+    async with AsyncSessionLocal() as session:
+        row = await session.get(SourceRecord, UUID(source_id))
+        if row is not None:
+            row.status = "error" if sync_error else "done"
+            row.documents = result["documents"]
+            row.chunks = result["chunks"]
+            row.error = sync_error
+            row.last_synced_at = _utcnow()
+            await session.commit()
+
+
+async def _record_sync_failure(source_id: str, error: str) -> None:
+    """Mark the source row as errored after an unexpected sync exception."""
+    async with AsyncSessionLocal() as session:
+        row = await session.get(SourceRecord, UUID(source_id))
+        if row is not None:
+            row.status = "error"
+            row.error = error
+            await session.commit()
 
 
 @router.post("/sources", response_model=SourceSummary, status_code=201)
