@@ -25,6 +25,7 @@ export default defineConfig({
       "/query": backendTarget,
       "/conversations": backendTarget,
       "/sources": backendTarget,
+      "/reminders": backendTarget,
     },
   },
   test: {

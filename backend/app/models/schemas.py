@@ -11,10 +11,20 @@ When adding a field, also update:
 * ``frontend/src/api/client.ts`` — the TypeScript mirror
 """
 
-from datetime import datetime
+from datetime import date, datetime
+from decimal import Decimal
 from typing import Annotated, Literal
+from uuid import UUID
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    field_serializer,
+    field_validator,
+    model_validator,
+)
 
 
 class LocalSourceConfig(BaseModel):
@@ -337,3 +347,145 @@ class WatcherStatusResponse(BaseModel):
     folder_path: str | None = None
     last_event_path: str | None = None
     error: str | None = None
+
+
+# --- Reminders (#79) --------------------------------------------------------
+#
+# ``GET /reminders`` returns ``ReminderOut`` rows (a reminder joined with the
+# email fact that grounds it); ``PATCH /reminders/{id}`` takes one of the
+# ``Reminder*Action`` bodies, discriminated on ``action`` (CLAUDE.md rule 12).
+
+ReminderState = Literal[
+    "needs_review", "scheduled", "due", "done", "dismissed", "snoozed"
+]
+
+
+class ReminderOut(BaseModel):
+    """One reminder for the Upcoming panel, with its citation.
+
+    The bill fields (``payee``, ``amount``, ``currency``, ``is_autopay``,
+    ``confidence``) and the citation (``evidence``, ``sender``, ``subject``,
+    ``received_at``, Gmail ids) come from the reminder's ``email_facts`` row;
+    the rest are the reminder's own columns. ``amount`` is a decimal *string*
+    (``"184.20"``) so money is never rounded through a JSON float.
+    """
+
+    id: UUID
+    fact_id: UUID
+    title: str
+    state: ReminderState
+    due_date: date
+    remind_at: datetime
+    snooze_until: datetime | None
+    overdue: bool
+    is_autopay: bool
+    payee: str | None
+    amount: Decimal | None
+    currency: str | None
+    confidence: Literal["high", "low"]
+    evidence: str
+    sender: str
+    subject: str
+    received_at: datetime
+    gmail_message_id: str
+    gmail_thread_id: str
+    created_at: datetime
+    updated_at: datetime
+
+    @field_serializer("amount")
+    def _amount_as_string(self, amount: Decimal | None) -> str | None:
+        """Serialise money with exactly two decimals, as a string."""
+        return None if amount is None else str(amount.quantize(Decimal("0.01")))
+
+
+class ReminderListResponse(BaseModel):
+    """Response of ``GET /reminders``: rows ordered by ``remind_at``."""
+
+    reminders: list[ReminderOut]
+
+
+class _ReminderAction(BaseModel):
+    """Base for PATCH bodies: unknown fields are rejected, not ignored."""
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class ReminderConfirmAction(_ReminderAction):
+    """``needs_review → scheduled | due`` using the planner's timing rule."""
+
+    action: Literal["confirm"]
+
+
+class ReminderEditAction(_ReminderAction):
+    """Correct the extracted bill; ``None``/omitted fields stay unchanged.
+
+    Edits are written to the reminder's email fact (the reminder has no
+    payee/amount/currency columns); the reminder's title, ``dedupe_key``,
+    ``remind_at`` and ``overdue`` are then recomputed.
+    """
+
+    action: Literal["edit"]
+    payee: str | None = Field(default=None, min_length=1, max_length=200)
+    amount: Decimal | None = Field(default=None, ge=0, max_digits=12, decimal_places=2)
+    currency: str | None = Field(default=None, pattern=r"^[A-Za-z]{3}$")
+    due_date: date | None = None
+
+    @field_validator("payee")
+    @classmethod
+    def _strip_payee(cls, payee: str | None) -> str | None:
+        """Trim whitespace; a blank payee is a 422, not an empty name."""
+        if payee is None:
+            return None
+        if not payee.strip():
+            raise ValueError("payee must not be blank")
+        return payee.strip()
+
+    @field_validator("currency")
+    @classmethod
+    def _upper_currency(cls, currency: str | None) -> str | None:
+        """ISO 4217 codes are stored upper-case (``aud`` → ``AUD``)."""
+        return currency.upper() if currency else currency
+
+    @model_validator(mode="after")
+    def _at_least_one_field(self) -> "ReminderEditAction":
+        """An edit with nothing to change is a client bug → 422."""
+        if all(
+            v is None for v in (self.payee, self.amount, self.currency, self.due_date)
+        ):
+            raise ValueError(
+                "edit needs at least one of payee/amount/currency/due_date"
+            )
+        return self
+
+
+class ReminderDoneAction(_ReminderAction):
+    """Mark the bill handled (paid). Terminal."""
+
+    action: Literal["done"]
+
+
+class ReminderDismissAction(_ReminderAction):
+    """Hide the reminder (not a bill, or not wanted). Terminal."""
+
+    action: Literal["dismiss"]
+
+
+class ReminderSnoozeAction(_ReminderAction):
+    """Hide until ``snooze_until``; the scheduler then flips it back to ``due``.
+
+    ``snooze_until`` must carry a UTC offset (naive → 422); "must be in the
+    future" is checked by the route against the planner's clock.
+    """
+
+    action: Literal["snooze"]
+    snooze_until: AwareDatetime
+
+
+ReminderUpdateRequest = Annotated[
+    ReminderConfirmAction
+    | ReminderEditAction
+    | ReminderDoneAction
+    | ReminderDismissAction
+    | ReminderSnoozeAction,
+    Field(discriminator="action"),
+]

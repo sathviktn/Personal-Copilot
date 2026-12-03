@@ -22,6 +22,7 @@ from app.api import (
     health,
     ingest,
     query,
+    reminders,
     sources,
     watcher,
     wiki,
@@ -85,3 +86,4 @@ app.include_router(gmail.router)
 app.include_router(query.router)
 app.include_router(conversations.router)
 app.include_router(sources.router)
+app.include_router(reminders.router)
