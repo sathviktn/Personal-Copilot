@@ -135,7 +135,7 @@ GET  /watcher/status
 }
 ```
 
-Watcher events re-ingest raw documents and then schedule a debounced wiki rebuild automatically — no manual compile call is needed. `POST /wiki/compile` remains available as an immediate manual override.
+Watcher events re-ingest raw documents. A debounced wiki rebuild is scheduled afterwards only when `WIKI_AUTO_COMPILE_ENABLED=true` (default `false`); otherwise refresh the wiki with `POST /wiki/compile`.
 
 ## Sources Endpoints
 

@@ -23,8 +23,8 @@ raw chunks in pgvector
 
 Wiki compilation runs two ways:
 
-1. **Automatic (default):** successful local-folder ingests and watcher-detected file changes schedule a debounced compile (2 s settle window). Rapid edits collapse into one rebuild; a compile requested while another is running is queued and runs once afterwards.
-2. **Manual override:**
+1. **Automatic (opt-in, `WIKI_AUTO_COMPILE_ENABLED=true`):** successful local-folder ingests and watcher-detected file changes schedule a debounced compile (2 s settle window). Off by default because each compile runs one local LLM call per source file and would queue chat behind it. Rapid edits collapse into one rebuild; a compile requested while another is running is queued and runs once afterwards.
+2. **Manual (default way to refresh the wiki):**
 
 ```bash
 curl -X POST http://localhost:8000/wiki/compile

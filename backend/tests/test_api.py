@@ -989,6 +989,40 @@ async def test_watcher_change_failure_does_not_stop_polling(
 
 
 @pytest.mark.asyncio
+async def test_schedule_wiki_compile_noop_when_auto_compile_disabled(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Auto-compile scheduling must not start a task unless explicitly enabled."""
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "wiki_auto_compile_enabled", False)
+    fresh_task = SingletonTask()
+    monkeypatch.setattr(wiki_api, "_wiki_compile_task", fresh_task)
+
+    wiki_api._schedule_wiki_compile()
+
+    assert fresh_task.is_running() is False
+
+
+@pytest.mark.asyncio
+async def test_schedule_wiki_compile_runs_when_auto_compile_enabled(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Auto-compile scheduling starts the debounce task when explicitly enabled."""
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "wiki_auto_compile_enabled", True)
+    fresh_task = SingletonTask()
+    monkeypatch.setattr(wiki_api, "_wiki_compile_task", fresh_task)
+
+    wiki_api._schedule_wiki_compile(debounce_seconds=0)
+
+    assert fresh_task.is_running() is True
+    fresh_task.cancel()
+    await asyncio.sleep(0)
+
+
+@pytest.mark.asyncio
 async def test_watcher_loop_continues_after_poll_failure(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

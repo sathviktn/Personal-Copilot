@@ -135,6 +135,19 @@ class Settings(BaseSettings):
         ),
     )
 
+    # Off by default: an automatic wiki recompile after every ingest/watcher
+    # change queues chat prompts behind a local LLM job (wiki compilation
+    # fans out one generation call per source file against qwen3:14b).
+    # Raw-document RAG ingestion is unaffected either way; flip this on to
+    # get the old auto-refresh behaviour, or compile explicitly via
+    # ``POST /wiki/compile``.
+    wiki_auto_compile_enabled: bool = Field(
+        default=False,
+        validation_alias=AliasChoices(
+            "WIKI_AUTO_COMPILE_ENABLED", "wiki_auto_compile_enabled"
+        ),
+    )
+
     # Base URL of the Ollama HTTP server (model serving + embeddings).
     ollama_base_url: str = Field(
         default="http://127.0.0.1:11434",

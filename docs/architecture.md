@@ -11,7 +11,7 @@ workspace/
   -> chunk_documents()
   -> OllamaEmbeddings(nomic-embed-text)
   -> ChunkRecord(namespace="raw") rows in PostgreSQL + pgvector
-  -> debounced WikiCompiler (auto after ingest/watcher changes, or manual override)
+  -> WikiCompiler (manual via POST /wiki/compile; debounced auto-compile when WIKI_AUTO_COMPILE_ENABLED=true)
   -> ChunkRecord(namespace="wiki") rows in PostgreSQL + pgvector
   -> hybrid retrieval: pgvector cosine + Postgres full-text, RRF-fused
   -> RagService wiki-first/raw-fallback routing (optional HyDE probe)

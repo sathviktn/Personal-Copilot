@@ -29,7 +29,7 @@ Point Personal Copilot at a folder of documents — Markdown, plain text, PDFs, 
 - **Honest refusals** — if the answer isn't in your documents, it says exactly that: *"I don't have that information in your documents."* It will not guess.
 - **100% local** — embeddings, vector search, and the LLM all run on-device through [Ollama](https://ollama.com). The database is local Postgres. Nothing is sent to any cloud API.
 - **Answers "big picture" questions too** — an LLM-compiled wiki layer pre-synthesizes your notes into cross-linked pages, so corpus-level questions ("what are the main themes across my notes?") work, not just needle-in-haystack lookups.
-- **Stays current automatically** — a folder watcher re-indexes changed files and schedules a debounced wiki rebuild after edits settle.
+- **Stays current automatically** — a folder watcher re-indexes changed files; the wiki can rebuild after edits settle (opt-in via `WIKI_AUTO_COMPILE_ENABLED`) or on demand.
 - **Chats persist** — conversations are stored in Postgres and survive a page refresh.
 - **Multiple sources dashboard** — connect several folders (and, when enabled, Google Drive) independently, each syncing in the background with its own progress and a toast when it finishes; disconnect or refresh any of them without touching the others.
 
