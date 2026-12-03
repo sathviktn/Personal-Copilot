@@ -217,3 +217,29 @@ async def test_cancel_stops_running_task_and_is_safe_when_idle() -> None:
     assert task.cancelled()  # type: ignore[union-attr]
     assert owner.is_running() is False
     owner.cancel()  # already finished: still a no-op
+
+
+async def test_cancel_and_wait_returns_only_after_the_task_unwound() -> None:
+    """cancel_and_wait() awaits the cancelled task so its cleanup has run.
+
+    ``DELETE /gmail`` (#82) relies on this: a sync cancelled mid-message
+    must have finished unwinding before the Gmail rows are purged, or a
+    late commit could re-insert a fact after the delete.
+    """
+    owner = SingletonTask()
+    await owner.cancel_and_wait()  # idle: no-op, must not raise
+    events: list[str] = []
+
+    async def forever() -> None:
+        try:
+            await asyncio.Event().wait()
+        finally:
+            await asyncio.sleep(0)  # cleanup that itself awaits
+            events.append("unwound")
+
+    owner.ensure(forever)
+    await asyncio.sleep(0)
+    await owner.cancel_and_wait()
+
+    assert events == ["unwound"]
+    assert owner.is_running() is False

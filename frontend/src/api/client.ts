@@ -97,6 +97,53 @@ export interface GoogleDriveStatus {
   token_path: string;
 }
 
+/** Response body of `GET /gmail/auth/url` (#72). */
+export interface GmailAuthUrlResponse {
+  authorization_url: string;
+}
+
+/** Sync half of `GET /gmail/status` (#73, `is_syncing` added by #82). */
+export interface GmailSyncStatus {
+  /** State row status: `idle` | `syncing` | `error` (can be stale after a crash). */
+  status: string;
+  /** Whether a history cursor exists; the cursor itself is never exposed. */
+  history_id_present: boolean;
+  /** ISO-8601 UTC time of the last bounded full sync, or null. */
+  last_full_sync_at: string | null;
+  /** ISO-8601 UTC time of the last history (partial) sync, or null. */
+  last_partial_sync_at: string | null;
+  /** `"reauth_required"` while paused for a reconnect, else a short error. */
+  last_error: string | null;
+  /** Live: a sync (scheduled or manual) is running in the backend right now. */
+  is_syncing: boolean;
+}
+
+/** Response body of `GET /gmail/status` (404 while `GMAIL_ENABLED=false`). */
+export interface GmailStatus {
+  connected: boolean;
+  /** Why `connected` is false; null when connected. */
+  reason: "not_connected" | "reauth_required" | null;
+  token_path: string;
+  sync: GmailSyncStatus;
+}
+
+/** Response body of `POST /gmail/sync` (202; 409 if a sync is running). */
+export interface GmailSyncTriggerResponse {
+  status: string;
+}
+
+/** Response body of `DELETE /gmail` — "Disconnect & delete Gmail data" (#82). */
+export interface GmailDisconnectResponse {
+  /** Google confirmed the grant is revoked. */
+  revoked: boolean;
+  /** Why revocation failed (offline, 4xx); local data is deleted regardless. */
+  revoke_error: string | null;
+  facts_deleted: number;
+  reminders_deleted: number;
+  /** Whether a local token file existed and was removed. */
+  token_deleted: boolean;
+}
+
 /** Response body of `POST /ingest`. Background tasks return immediately. */
 export interface IngestResponse {
   /** Always "started" while ingestion runs as a background task. */
@@ -438,6 +485,20 @@ export const api = {
   /** Poll whether a local Google Drive token has already been saved. */
   googleDriveStatus: () =>
     request<GoogleDriveStatus>("/google-drive/status"),
+
+  /** Gmail connection + sync status; rejects with a 404 `ApiError` when disabled. */
+  gmailStatus: () => request<GmailStatus>("/gmail/status"),
+
+  /** Fetch the Gmail OAuth URL (also the Reconnect flow after weekly expiry). */
+  gmailAuthUrl: () => request<GmailAuthUrlResponse>("/gmail/auth/url"),
+
+  /** Start one Gmail sync in the background; 409 if one is already running. */
+  gmailSyncNow: () =>
+    request<GmailSyncTriggerResponse>("/gmail/sync", { method: "POST" }),
+
+  /** Revoke Gmail access and delete every piece of Gmail-derived local data. */
+  gmailDisconnect: () =>
+    request<GmailDisconnectResponse>("/gmail", { method: "DELETE" }),
 
   /** Ask a grounded question over the indexed corpus. */
   query: (req: QueryRequest) =>

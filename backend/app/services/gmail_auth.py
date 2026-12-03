@@ -36,6 +36,8 @@ from app.core.config import settings
 
 GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
+# Google's OAuth revocation endpoint: POST token=<refresh or access token>.
+GOOGLE_REVOKE_URL = "https://oauth2.googleapis.com/revoke"
 GMAIL_AUTH_SCOPES = ("https://www.googleapis.com/auth/gmail.readonly",)
 
 # Google's error code when a refresh token is expired, revoked, or (in
@@ -61,6 +63,19 @@ class GmailAuthStatus:
 
     connected: bool
     reason: str | None  # None | "not_connected" | "reauth_required"
+
+
+@dataclass(frozen=True)
+class RevokeResult:
+    """Outcome of :meth:`GmailAuthService.revoke` (#82); never carries a token.
+
+    ``revoked`` is ``True`` only when Google answered 200. ``error`` is a
+    short, token-free description when a revoke was attempted and failed,
+    and ``None`` both on success and when there was nothing to revoke.
+    """
+
+    revoked: bool
+    error: str | None
 
 
 @runtime_checkable
@@ -176,6 +191,48 @@ class GmailAuthService:
     def has_token(self) -> bool:
         """Return whether a local token file exists (usable or not)."""
         return self.load_token() is not None
+
+    def delete_token(self) -> bool:
+        """Delete the local token file; return whether one existed (#82)."""
+        try:
+            self.token_path.unlink()
+        except FileNotFoundError:
+            return False
+        return True
+
+    async def revoke(self, http_client: Any) -> RevokeResult:
+        """Best-effort revoke of the saved grant with Google (#82).
+
+        Prefers the refresh token: revoking it invalidates the whole grant,
+        access tokens included. Never raises for network or HTTP failures —
+        "Disconnect & delete" must still delete local data when offline —
+        and never puts a token in the returned error. Does not touch the
+        token file; the caller deletes it afterwards.
+
+        Args:
+            http_client: ``httpx.AsyncClient``-like object with ``post``.
+        """
+        token_payload = self.load_token() or {}
+        token = token_payload.get("refresh_token") or token_payload.get("access_token")
+        if not token:
+            return RevokeResult(revoked=False, error=None)  # nothing to revoke
+        try:
+            response = await http_client.post(
+                GOOGLE_REVOKE_URL,
+                data={"token": str(token)},
+                headers={"Content-Type": "application/x-www-form-urlencoded"},
+            )
+        except httpx.HTTPError as exc:
+            return RevokeResult(
+                revoked=False,
+                error=f"{type(exc).__name__}: could not reach Google to revoke",
+            )
+        if response.status_code != 200:
+            return RevokeResult(
+                revoked=False,
+                error=f"Google revoke endpoint returned HTTP {response.status_code}",
+            )
+        return RevokeResult(revoked=True, error=None)
 
     def mark_reauth_required(self) -> None:
         """Flag the saved token as dead so later calls short-circuit.
