@@ -195,7 +195,7 @@ names (`EMBEDDING_MODEL` → `embed_model`, `DATABASE_URL` → `postgres_dsn`). 
 - Use type hints on every function signature
 - Use Pydantic v2 for all data models
 - Use `async def` for all FastAPI route handlers
-- Maximum function length: 40 lines — split if longer
+- Maximum function length: 40 lines — split if longer (ratchet: `tests/test_function_length.py`; its `KNOWN_LONG` list may only shrink)
 - Use `ruff` for linting (configured in pyproject.toml)
 - No bare `except:` — always catch specific exceptions
 - Log errors with `logging` module, not `print()`
