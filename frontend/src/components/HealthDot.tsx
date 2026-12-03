@@ -3,32 +3,59 @@
  *
  * Consumes the `HealthResponse` produced by `hooks/useHealth.ts`: grey while
  * the first probe is in flight, green when both Ollama and the database are
- * up, amber when exactly one is down but the API answered, red otherwise.
+ * up, amber when exactly one is down — or, since #32, when the backend
+ * reports `degraded` (hybrid search fell back to vector-only, or a background
+ * job failed recently) — and red when both are down. The tooltip / accessible
+ * label spells out which of those it is.
  */
 import type { HealthResponse } from "../api/client";
+
+/** Visual state of the dot; exposed as `data-state` for tests and styling. */
+type DotState = "checking" | "ok" | "degraded" | "down";
+
+const COLOURS: Record<DotState, string> = {
+  checking: "bg-neutral-300",
+  ok: "bg-emerald-500",
+  degraded: "bg-amber-500",
+  down: "bg-red-500",
+};
+
+/** Reduce a health body to one dot state (both deps down always wins). */
+function dotState(health: HealthResponse | null): DotState {
+  if (!health) return "checking";
+  if (!health.ollama && !health.db) return "down";
+  if (!health.ollama || !health.db || health.degraded === true) return "degraded";
+  return "ok";
+}
+
+/** Human summary: dependency status plus any degraded-state detail. */
+function describe(health: HealthResponse | null): string {
+  if (!health) return "Checking";
+  const parts = [`Ollama ${health.ollama ? "ok" : "down"} DB ${health.db ? "ok" : "down"}`];
+  if (health.hybrid_search === "degraded") {
+    const why = health.hybrid_search_error ? `: ${health.hybrid_search_error}` : "";
+    parts.push(`Hybrid search degraded (vector-only)${why}`);
+  }
+  const last = health.last_background_error;
+  if (last) {
+    parts.push(`Last background error (${last.source}): ${last.message} at ${last.at}`);
+  }
+  return parts.join(" · ");
+}
 
 /**
  * Coloured dot in the sidebar header indicating dependency health.
  */
 export function HealthDot({ health }: { health: HealthResponse | null }) {
-  const ok = health?.ollama === true && health?.db === true;
-  const partial =
-    health !== null && health.status === "ok" && health.ollama !== health.db;
-  const colour = !health
-    ? "bg-neutral-300"
-    : ok
-      ? "bg-emerald-500"
-      : partial
-        ? "bg-amber-500"
-        : "bg-red-500";
-  const tooltip = !health
-    ? "Checking"
-    : `Ollama ${health.ollama ? "ok" : "down"} DB ${health.db ? "ok" : "down"}`;
+  const state = dotState(health);
+  const label = describe(health);
   return (
     <span
-      title={tooltip}
-      className={`inline-block h-2.5 w-2.5 rounded-full ${colour}`}
-      aria-label={tooltip}
+      role="status"
+      data-state={state}
+      title={label}
+      className={`inline-block h-2.5 w-2.5 rounded-full ${COLOURS[state]}`}
+      aria-label={label}
     />
   );
 }

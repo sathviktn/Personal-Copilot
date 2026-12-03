@@ -15,11 +15,25 @@ Liveness + dependency probe. Always returns `200`; the body's bool fields say wh
   "version": "0.5.0",
   "ollama": true,
   "ollama_version": "0.23.2",
-  "db": true
+  "db": true,
+  "hybrid_search": "ok",
+  "hybrid_search_error": null,
+  "last_background_error": {
+    "source": "app.api.ingest",
+    "message": "ingest failed for notes: RuntimeError: ...",
+    "at": "2026-12-03T05:00:00Z"
+  },
+  "degraded": true
 }
 ```
 
 `ollama_version` comes from Ollama's `/api/version` and is `null` when Ollama is unreachable. The minimum supported Ollama is **0.23**.
+
+Degraded states (#32) — the API keeps working in these cases, so they used to be invisible:
+
+- `hybrid_search`: `ok`, `disabled` (`HYBRID_SEARCH_ENABLED=false`), or `degraded` when the most recent full-text query failed and retrieval fell back to vector-only. `hybrid_search_error` carries the exception summary. The next successful full-text query sets it back to `ok`.
+- `last_background_error`: the latest ERROR logged by a background job (ingest, source sync, watcher, wiki compile) since the server started, or `null`. Request-path errors (`/query`) are excluded; they already reach the caller. Messages are truncated to 300 characters and may include local file paths; the API is bound to localhost.
+- `degraded`: `true` when `hybrid_search` is `degraded` or `last_background_error` is less than 15 minutes old. The sidebar health dot turns amber and its tooltip explains why.
 
 ## `POST /ingest`
 

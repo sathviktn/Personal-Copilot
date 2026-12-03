@@ -44,6 +44,28 @@ export interface HealthResponse {
   ollama_version?: string | null;
   /** `true` if Postgres is reachable. */
   db: boolean;
+  /**
+   * Full-text leg of hybrid search (#32): `"degraded"` means the last keyword
+   * query failed and retrieval silently fell back to vector-only. Optional so
+   * an older backend without the field still type-checks.
+   */
+  hybrid_search?: "ok" | "degraded" | "disabled";
+  /** `"ExcType: message"` from the last failed full-text query, else null. */
+  hybrid_search_error?: string | null;
+  /** Latest ingest/sync/watcher/wiki failure since the backend started. */
+  last_background_error?: BackgroundErrorInfo | null;
+  /** Backend's single "show amber" flag: hybrid degraded or a recent (15 min) background error. */
+  degraded?: boolean;
+}
+
+/** One captured background-job failure, as reported by `/health`. */
+export interface BackgroundErrorInfo {
+  /** Backend logger name of the failing module, e.g. `app.api.ingest`. */
+  source: string;
+  /** Log message plus exception summary, at most 300 chars. */
+  message: string;
+  /** ISO-8601 UTC timestamp. */
+  at: string;
 }
 
 /** Typed local-folder source config. */

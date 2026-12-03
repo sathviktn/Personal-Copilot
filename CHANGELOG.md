@@ -7,6 +7,7 @@ this project adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **`/health` reports degraded states** (#32): `hybrid_search` (`ok`/`degraded`/`disabled`, plus the failure reason) when the full-text leg silently falls back to vector-only, and `last_background_error` (latest ingest/sync/watcher/wiki failure since startup). `degraded` turns the sidebar health dot amber, with the reason in its tooltip.
 - **Alembic migrations** (#29, ADR-008). Startup (`init_db`) now runs `alembic upgrade head` under a Postgres advisory lock instead of `create_all` + hand-written `ALTER ... IF NOT EXISTS` statements. The idempotent `0001_baseline` revision adopts existing dev databases in place — no reset, no data loss. A drift test fails CI if models and migrations diverge.
 
 ### Fixed
