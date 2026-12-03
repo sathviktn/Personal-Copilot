@@ -101,7 +101,8 @@ personal-copilot/
 │   │   │   ├── rag_service.py       ← wiki-first routing + refusal contract
 │   │   │   ├── wiki_compiler.py     ← LLM Wiki compile/store
 │   │   │   ├── watcher.py           ← polling watcher (mtime snapshots)
-│   │   │   └── google_drive_auth.py ← OAuth URL/exchange/refresh (disabled by default)
+│   │   │   ├── google_drive_auth.py ← OAuth URL/exchange/refresh (disabled by default)
+│   │   │   └── bill_prefilter.py    ← pure regex gate before LLM extraction (M5, #75)
 │   │   ├── connectors/
 │   │   │   ├── base.py              ← SourceConnector Protocols + factory
 │   │   │   ├── local_folder.py      ← .md/.pdf loader

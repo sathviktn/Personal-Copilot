@@ -110,6 +110,18 @@ noisy. A deterministic pre-filter keeps only *candidates*:
 The pre-filter is tuned for **recall** (the golden set measures it); the
 extractor and validators handle precision.
 
+*Shipped in #75.* `prefilter(EmailMessageInput) -> PrefilterResult` is a
+pure function; the sync (#73) builds the input (sender, subject, text body,
+Gmail label ids) and the extractor (#76) consumes candidates. The result
+carries the cues that fired (`amount:$184.20`, `due:pay by`,
+`subject:invoice`, `label:CATEGORY_PROMOTIONS`) for logging. For recall the
+shipped cue lists are wider than the examples above — `£`/`€`/`NZ$` and ISO
+codes as amounts; `payable`, `debited`, `final notice`, `fällig` as due cues;
+`rates`, `levy`, `premium`, `renewal`, `collection`, `rechnung` as hints —
+and are module constants, not settings, so any change is re-verified by the
+golden set in `tests/eval/test_prefilter_fast.py` (100 % recall on
+positives is asserted; the rejection rate on negatives is printed).
+
 ### 4. Fact extraction (`services/fact_extractor.py`)
 
 - `ChatOllama(qwen3:14b, temperature=0, format=<JSON schema>)` — Ollama

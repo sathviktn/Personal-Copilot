@@ -7,6 +7,7 @@ this project adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **Deterministic bill pre-filter** (#75, ADR-009): `app/services/bill_prefilter.py` — a pure `prefilter(EmailMessageInput) -> PrefilterResult` gate (currency amount AND (due-date cue OR sender/subject hint)) that decides which synced emails are worth a local-LLM extraction call. Tuned for recall: `tests/eval/test_prefilter_fast.py` asserts 100 % of golden-set bill fixtures pass and reports the rejection rate on negatives. Gmail's `CATEGORY_PROMOTIONS` lowers priority without excluding. Not wired to anything yet (sync lands in #73, extraction in #76).
 - **Proactive-layer schema** (#71, ADR-009): Alembic revision `0002_proactive_tables` adds `gmail_sync_state` (singleton sync cursor), `email_facts` (one validated extraction per message × kind, with its evidence quote) and `reminders` (dedupe key, `ON DELETE CASCADE` from facts, `(state, remind_at)` index), with CHECK-constrained state/confidence columns, plus the matching ORM models. No behaviour change yet — the tables are empty until the Gmail sync and extraction land.
 
 ## [0.6.0] - 2026-12-03
