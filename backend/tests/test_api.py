@@ -1881,13 +1881,22 @@ def test_merge_current_artifacts_yields_to_much_stronger_global_match() -> None:
 def test_query_grounded_answer(
     require_ollama, seeded_db, client: TestClient
 ) -> None:
-    """A grounded question cites at least one source from the vault."""
+    """A question the seeded vault answers gets a real answer plus citations.
+
+    Asks about skills (stated verbatim in ``sat-profile.md``). An earlier
+    version asked for Sat's "current project", which the seed never states;
+    the model correctly refused, and the test only passed because refusals
+    used to carry citations (#13). Asserting a non-refusal keeps it honest.
+    """
+    from app.services.rag_service import REFUSAL
+
     resp = client.post(
-        "/query", json={"question": "What is Sat's current project?", "top_k": 5}
+        "/query", json={"question": "What are Sat's skills?", "top_k": 5}
     )
 
     assert resp.status_code == 200
     body = resp.json()
+    assert body["answer"].strip() != REFUSAL
     assert len(body["sources"]) >= 1
     assert any(
         s.get("file_path", "").endswith((".md", ".pdf")) for s in body["sources"]
