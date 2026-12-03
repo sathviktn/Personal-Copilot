@@ -146,12 +146,14 @@ ollama pull qwen3:14b
 docker compose -f infra/docker/docker-compose.yml up --build
 ```
 
-Open **http://localhost:5175** (backend: `http://localhost:8000`). Then:
+Open **http://localhost:3000** (backend: `http://localhost:8000`). Then:
 
 1. Check the health dot in the sidebar is green (Ollama ✓ DB ✓).
 2. Drop documents into `./workspace/` (gitignored — your data stays local). Supported today: `.md`, `.txt`, `.pdf`, `.docx`, `.pptx`.
 3. Use **Upload** to ingest the folder. Local ingests auto-start the watcher and schedule wiki refreshes after changes settle.
 4. Ask a question. Citations appear under each answer, and your chats persist across refreshes.
+
+> 🔒 **Network exposure:** the API has no authentication (single-user, local-first), so Compose publishes the UI and API on `127.0.0.1` only — other devices on your Wi-Fi can't reach them. Postgres (default `copilot/copilot` credentials) is not published at all; `make dev-postgres` adds the `docker-compose.dev.yml` override, which exposes it on `127.0.0.1:5432` for a host-run backend and tests.
 
 <details>
 <summary><b>Local dev mode (hot reload)</b></summary>

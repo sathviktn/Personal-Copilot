@@ -6,6 +6,8 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 COMPOSE_FILE="$ROOT_DIR/infra/docker/docker-compose.yml"
+# Publishes Postgres on 127.0.0.1:5432 for the host-run backend (#23).
+COMPOSE_DEV_FILE="$ROOT_DIR/infra/docker/docker-compose.dev.yml"
 
 log() {
   printf '\n[backend:%s] %s\n' "$1" "$2"
@@ -31,7 +33,7 @@ MESSAGE
 
 start_postgres() {
   log "postgres" "starting pgvector container"
-  docker compose -f "$COMPOSE_FILE" up postgres -d
+  docker compose -f "$COMPOSE_FILE" -f "$COMPOSE_DEV_FILE" up postgres -d
   log "postgres" "container requested; Docker healthcheck will gate app startup"
 }
 
