@@ -7,7 +7,10 @@ failure during pytest startup from permanently skipping the suite.
 """
 
 import asyncio
+import json
 import os
+import tempfile
+from pathlib import Path
 from urllib.parse import urlparse
 
 import httpx
@@ -24,6 +27,16 @@ TEST_DATABASE_URL = os.environ.get(
 # over the repo-root `.env` file.
 os.environ["TEST_DATABASE_URL"] = TEST_DATABASE_URL
 os.environ["DATABASE_URL"] = TEST_DATABASE_URL
+
+# Ingest allowlist (#25): pytest's ``tmp_path`` lives under the system temp
+# dir, which is outside the default roots (DOCS_FOLDER + $HOME) on both
+# macOS (/private/var/folders) and CI (/tmp). Allow it — plus literal /tmp,
+# which some tests hard-code and which differs from gettempdir() on macOS —
+# for the suite; the allowlist's own tests monkeypatch a narrower list.
+os.environ.setdefault(
+    "ALLOWED_INGEST_ROOTS",
+    json.dumps([tempfile.gettempdir(), "/tmp", str(Path.home()), "./workspace"]),
+)
 
 # Local-first applies to the test suite too: DeepEval (golden-set judge)
 # sends anonymous usage telemetry unless opted out, and must read this

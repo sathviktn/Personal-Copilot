@@ -181,9 +181,7 @@ def test_path_relativity_uses_python311_helper() -> None:
 
 def test_watcher_polling_scans_files_off_event_loop() -> None:
     """Watcher polling should run blocking filesystem scans in a worker thread."""
-    watcher = (
-        REPO_ROOT / "backend" / "app" / "services" / "watcher.py"
-    ).read_text()
+    watcher = (REPO_ROOT / "backend" / "app" / "services" / "watcher.py").read_text()
 
     assert "current = await asyncio.to_thread(self._scan_files)" in watcher
     assert "def _scan_files(self) -> dict[Path, float]:" in watcher
@@ -191,9 +189,7 @@ def test_watcher_polling_scans_files_off_event_loop() -> None:
 
 def test_watcher_file_scan_prunes_hidden_directories() -> None:
     """Watcher scans should avoid descending into hidden directories."""
-    watcher = (
-        REPO_ROOT / "backend" / "app" / "services" / "watcher.py"
-    ).read_text()
+    watcher = (REPO_ROOT / "backend" / "app" / "services" / "watcher.py").read_text()
 
     assert "os.walk(self.folder_path)" in watcher
     assert "dirs[:] =" in watcher
@@ -202,9 +198,7 @@ def test_watcher_file_scan_prunes_hidden_directories() -> None:
 
 def test_watcher_file_scan_avoids_redundant_exists_per_file() -> None:
     """Supported watcher files can rely on stat failure instead of exists checks."""
-    watcher = (
-        REPO_ROOT / "backend" / "app" / "services" / "watcher.py"
-    ).read_text()
+    watcher = (REPO_ROOT / "backend" / "app" / "services" / "watcher.py").read_text()
 
     assert "mtimes[path] = path.stat().st_mtime" in watcher
     assert "if path.exists():" not in watcher
@@ -310,9 +304,7 @@ def test_pytest_conftest_builds_maintenance_dsn_from_parsed_path() -> None:
     """Maintenance DB setup must preserve credentials while replacing the DB."""
     from conftest import _maintenance_database_dsn
 
-    test_dsn = (
-        "postgresql://user:my%2Fcopilot_test%2Fpass@localhost:5432/copilot_test"
-    )
+    test_dsn = "postgresql://user:my%2Fcopilot_test%2Fpass@localhost:5432/copilot_test"
 
     assert (
         _maintenance_database_dsn(test_dsn)
@@ -379,9 +371,13 @@ def test_default_pytest_run_excludes_slow_eval_suite() -> None:
     """Plain ``pytest tests/`` must not run the 20–45 min golden-set eval (#10).
 
     ``scripts/dev-backend.sh`` runs pytest before starting uvicorn, so an
-    eval run here would block ``make dev-be`` for half an hour.
+    eval run here would block ``make dev-be`` for half an hour. The fast,
+    Ollama-free gate in ``test_golden_set_fast.py`` (#35) is allowed — only
+    the slow, ``eval``-marked module must stay out.
     """
-    assert _collected_eval_tests() == []
+    collected = _collected_eval_tests()
+    assert collected, "the fast golden-set gate should run by default"
+    assert not [t for t in collected if "test_golden_set.py::" in t]
 
 
 def test_explicit_eval_marker_still_selects_golden_set() -> None:

@@ -27,6 +27,7 @@ from uuid import UUID
 from fastapi import APIRouter, BackgroundTasks, HTTPException
 from sqlalchemy import delete, select
 
+from app.api.ingest import require_allowed_source
 from app.core.database import AsyncSessionLocal
 from app.core.jobs import StatusStore
 from app.models.chunk import ChunkRecord
@@ -183,7 +184,12 @@ async def _run_source_sync(source_id: str) -> None:
 async def create_source(
     req: SourceCreateRequest, background: BackgroundTasks
 ) -> SourceSummary:
-    """Register a new source and kick off its first background sync."""
+    """Register a new source and kick off its first background sync.
+
+    Local folders outside ``ALLOWED_INGEST_ROOTS`` are refused with 403
+    before any row is written (#25).
+    """
+    require_allowed_source(req.source)
     async with AsyncSessionLocal() as session:
         row = SourceRecord(
             type=req.source.type,
@@ -220,6 +226,10 @@ async def sync_source(source_id: str, background: BackgroundTasks) -> SourceSumm
         if row is None:
             raise HTTPException(status_code=404, detail="Source not found")
 
+    # Re-checked on every sync: a row created before the allowlist existed
+    # (or before ALLOWED_INGEST_ROOTS was narrowed) must not keep reading
+    # a now-disallowed folder (#25).
+    require_allowed_source(_source_config(row))
     store.reset(state="running")
     background.add_task(_run_source_sync, source_id)
     return _summary(row)

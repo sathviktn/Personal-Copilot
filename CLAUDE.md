@@ -36,11 +36,12 @@ Inspired by two approaches combined:
 | Orchestration | LangChain 1.x, used narrowly: `langchain-core` (Document, messages), `langchain-ollama` (ChatOllama, OllamaEmbeddings), `langchain-text-splitters`. PDF/text/docx/pptx loaders are hand-rolled in `connectors/local_folder.py` (`langchain-community` removed in #18) | Splitters + Ollama clients only; retrieval is hand-written SQL, never LangChain's `PGVector` (ADR-003) |
 | Embeddings | `nomic-embed-text` (v1.5, 768-dim) via Ollama | Free, local, private; `vector(768)` column is tied to this model |
 | Vector DB | PostgreSQL 16 + pgvector (`pgvector/pgvector:pg16`) | One DB for chunks, conversations, sources; full-text + vector in one place |
+| Migrations | Alembic (`app/migrations`, `upgrade head` on startup) | Versioned, reversible schema changes without wiping data (ADR-008) |
 | LLM | qwen3:14b via Ollama (local, free) | Instruction-following + reasoning at 24GB; $0 cost |
 | Testing | Pytest (+ pytest-asyncio, 90% coverage gate) + a small DeepEval golden set; Vitest + Testing Library on the frontend | TDD + lightweight LLM-as-judge eval |
 | Frontend | React 19 + TypeScript + Vite + Tailwind 4 | Production-grade; industry standard in AU |
 | Infra | Docker Compose (ARM64-aware, Ollama on host) | Single-command local stack; no K8s/Terraform (see ADR-007) |
-| CI/CD | GitHub Actions (`ci-backend.yml`, `ci-frontend.yml`) | Runs on push/PR when `backend/**` or `frontend/**` changes |
+| CI/CD | GitHub Actions (`ci-backend.yml`, `ci-frontend.yml`, `security.yml`) | CI runs on push/PR when `backend/**` or `frontend/**` changes; security scans run on every push/PR + weekly |
 
 ***
 
@@ -66,19 +67,21 @@ personal-copilot/
 ├── CLAUDE.md                        ← This file (single source of truth for agents)
 ├── AGENTS.md                        ← 5-line pointer to CLAUDE.md for Codex (ADR-007) — don't duplicate content there
 ├── README.md
-├── CHANGELOG.md                     ← Keep a Changelog; app version lives in `APP_VERSION` (core/config.py)
+├── CHANGELOG.md                     ← Keep a Changelog; version source of truth is backend/pyproject.toml (see docs/releasing.md)
 ├── Makefile                         ← lint, test, reset-db, dev-be, dev-fe, dev-postgres, compose-up
 ├── .env                             ← Never commit (gitignored)
 ├── .env.example                     ← Commit this (no real values)
 ├── .github/workflows/
 │   ├── ci-backend.yml               ← ruff + mypy + pytest (pgvector service; Ollama tests skip)
-│   └── ci-frontend.yml              ← lint + typecheck + vitest + build
+│   ├── ci-frontend.yml              ← lint + typecheck + vitest + build
+│   └── security.yml                 ← pip-audit (uv.lock) + npm audit (high) + gitleaks (full history); every push/PR + weekly
 │                                       (pr-review.yml is a local-only experiment and is gitignored)
 ├── scripts/
 │   ├── dev-backend.sh               ← checks Ollama, starts Postgres, uv sync, ruff, pytest, then uvicorn
 │   └── dev-frontend.sh              ← npm install, lint, typecheck, build, then vite
 ├── backend/
 │   ├── pyproject.toml               ← uv managed; ruff/mypy/pytest config lives here
+│   ├── alembic.ini                  ← Alembic CLI config (runtime builds its own; ADR-008)
 │   ├── Dockerfile                   ← python:3.11-slim, ARM64
 │   ├── app/
 │   │   ├── main.py                  ← app factory, lifespan, CORS, router wiring
@@ -89,7 +92,9 @@ personal-copilot/
 │   │   │   ├── config.py            ← Pydantic Settings (loads .env)
 │   │   │   ├── database.py          ← async SQLAlchemy + pgvector bootstrap
 │   │   │   ├── jobs.py              ← shared background-task state pattern
-│   │   │   └── reset_db.py          ← `make reset-db` helper
+│   │   │   ├── path_policy.py       ← ingest folder allowlist (ALLOWED_INGEST_ROOTS, symlink-safe)
+│   │   │   └── reset_db.py          ← `make reset-db` helper (drop all + re-migrate)
+│   │   ├── migrations/              ← Alembic env + versions (inside app/ so Docker ships it; ADR-008)
 │   │   ├── services/
 │   │   │   ├── ingestion.py         ← chunk → embed → transactional store
 │   │   │   ├── retrieval.py         ← namespace-aware pgvector cosine search
@@ -107,9 +112,11 @@ personal-copilot/
 │   │       ├── source.py            ← durable `sources` rows (local folder / Drive) for the Sources panel
 │   │       └── schemas.py           ← Pydantic request/response models
 │   └── tests/                       ← 248 tests + 9 eval cases; require_db / require_ollama skip-gates;
-│                                       tests/eval/ = golden set (`-m eval`)
+│                                       tests/eval/ = golden set: fast gate (default, no Ollama)
+│                                       + slow DeepEval judge (`-m eval`)
 ├── frontend/
 │   ├── Dockerfile                   ← node build → nginx (ARM64); served on :3000 by compose
+│   ├── nginx/default.conf.template  ← SPA fallback + security headers (strict CSP, nosniff, no-referrer, frame-ancestors 'none')
 │   ├── vite.config.ts               ← dev server :5175 (strictPort) + proxy list for every backend route prefix
 │   └── src/
 │       ├── App.tsx                  ← thin shell
@@ -118,11 +125,12 @@ personal-copilot/
 │       │                               Phase2Controls, SettingsPage, GoogleDriveModal, ToastStack, …
 │       ├── *.test.ts(x)             ← Vitest + Testing Library, colocated with source
 │       └── api/client.ts            ← typed fetch wrapper
-├── infra/docker/                    ← docker-compose.yml only (Dockerfiles live in backend/ and frontend/)
+├── infra/docker/                    ← docker-compose.yml (+ docker-compose.dev.yml: Postgres on 127.0.0.1 for host dev); Dockerfiles live in backend/ and frontend/
 ├── docs/
 │   ├── architecture.md, api.md, connectors.md, development-guide.md,
-│   ├── ingestion-pipeline.md, wiki-compiler.md, research.md
-│   └── adr/adr-001-pgvector.md … adr-007-descoping.md
+│   ├── ingestion-pipeline.md, wiki-compiler.md, research.md,
+│   ├── security.md                  ← threat model (local single-user assumptions, controls, open findings)
+│   └── adr/adr-001-pgvector.md … adr-008-alembic.md
 └── workspace/                       ← GITIGNORED — personal docs go here
 ```
 
@@ -145,6 +153,7 @@ TEST_DATABASE_URL=postgresql://copilot:copilot@localhost:5432/copilot_test
 
 # Ingestion (CHUNK_SIZE/OVERLAP are CHARACTERS, not tokens)
 DOCS_FOLDER=./workspace
+ALLOWED_INGEST_ROOTS=[]      # JSON list; empty = DOCS_FOLDER + $HOME. /ingest + /sources 403 outside it (symlinks resolved)
 CHUNK_SIZE=400
 CHUNK_OVERLAP=50
 MAX_UPLOAD_FILE_MB=10
@@ -299,13 +308,14 @@ cd frontend && npm ci
 
 # Services
 ollama serve                                                    # or: make dev-ollama
-docker compose -f infra/docker/docker-compose.yml up postgres -d   # or: make dev-postgres
+docker compose -f infra/docker/docker-compose.yml -f infra/docker/docker-compose.dev.yml up postgres -d   # or: make dev-postgres
+# (base Compose publishes no Postgres port; the dev override binds it to 127.0.0.1:5432 — #23)
 
 # Dev servers (separate terminals; `make dev-be` / `make dev-fe` also lint + test before starting)
 cd backend && uv run uvicorn app.main:app --reload   # http://localhost:8000  (or: make dev-be)
 cd frontend && npm run dev                           # http://localhost:5175  (or: make dev-fe)
 
-# Full stack in Docker (frontend on http://localhost:3000, backend :8000)
+# Full stack in Docker (frontend on http://localhost:3000, backend :8000 — both 127.0.0.1-only)
 docker compose -f infra/docker/docker-compose.yml up --build    # or: make compose-up
 
 # Backend checks (same as CI)
@@ -318,7 +328,11 @@ cd backend && uv run pytest -m eval -v       # golden-set eval — slow (20–45
 # Frontend checks (same as CI)
 cd frontend && npm run lint && npm run typecheck && npm run test && npm run build
 
-# Reset the local dev DB after schema changes (there is no migration tool)
+# Schema: Alembic migrations in backend/app/migrations run on startup (ADR-008).
+# After a model change: add a revision, review it, and keep tests/test_migrations.py green
+cd backend && uv run alembic revision --autogenerate -m "describe change"
+cd backend && uv run alembic check           # no model/migration drift
+# Wipe the local dev DB and re-migrate from scratch (destroys data)
 make reset-db
 ```
 
@@ -334,7 +348,7 @@ issue branch ──PR──▶ phase-N ──PR──▶ develop ──PR──�
  (one issue)        (current phase)   (integration)   (released)
 ```
 
-- **Branches:** `main` = released code only (tags `vX.Y.Z`, latest `v0.5.0`). `develop` = integration
+- **Branches:** `main` = released code only (tags `vX.Y.Z`, latest `v0.6.0`). `develop` = integration
   of finished phases. `phase-N` = the current phase. `phase-1` is a frozen snapshot.
 - **Current phase branch: `phase-2`** (milestones M2–M4: upgrades, security, Phase 2 polish).
   Feature milestones (M5+) get a new `phase-3`, cut from `develop` when they start.
@@ -368,7 +382,7 @@ Shipped:
 - ARM64 Docker stack; `make reset-db`
 - Backend consolidation: `main.py` split into `app/api/{health,ingest,wiki,watcher,google_drive,query,conversations}.py`; one shared background-task pattern (`app/core/jobs.py`); compat shims and the dead `IngestResponse` schema deleted
 - Conversation persistence in PostgreSQL (`conversations`/`messages` tables, full CRUD) — chats survive refresh
-- Golden-set RAG evaluation under `tests/eval/` (`pytest -m eval`): deterministic refusal-contract cases + DeepEval faithfulness judged by the local Ollama model
+- Golden-set RAG evaluation under `tests/eval/`: a fast deterministic gate (expected source ranks first; refusal routing uncited) runs on every `pytest`/CI without Ollama (#35), and the slow DeepEval faithfulness judge runs via `pytest -m eval`
 - ADR-006 (wiki layer), ADR-007 (descoping), docs/research.md; empty `infra/k8s/`/`infra/terraform/` removed; AGENTS.md reduced to a pointer at this file
 - 248 backend tests green, 93% coverage (ruff + mypy clean) — re-verified 2026-12-02; see `docs/AUDIT.md` for the full takeover audit and known runtime issues
 
@@ -378,7 +392,7 @@ Also shipped since:
 - README rewritten as a visual GitHub landing page (mermaid diagrams, citations)
 
 Remaining (v1 polish, evidence-gated):
-- Grow the golden set and use it as a regression gate; add cross-encoder reranking only if the golden set shows relevant chunks landing below the top-5 cut
+- Grow the golden set (both tiers share `GOLDEN_CASES`); add cross-encoder reranking only if the golden set shows relevant chunks landing below the top-5 cut
 - Manual end-to-end testing pass with Ollama running (including `pytest -m eval`)
 
 <details>

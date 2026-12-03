@@ -6,8 +6,27 @@ this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-03
+
+### Added
+- **Wiki staleness** (#52): `/wiki/status` adds `stale`, `raw_updated_at` and `wiki_updated_at` (newest chunk per namespace, so it survives restarts). The sidebar shows a recompile hint under **Compile wiki** when raw documents changed after the last compile.
+- **`/health` reports degraded states** (#32): `hybrid_search` (`ok`/`degraded`/`disabled`, plus the failure reason) when the full-text leg silently falls back to vector-only, and `last_background_error` (latest ingest/sync/watcher/wiki failure since startup). `degraded` turns the sidebar health dot amber, with the reason in its tooltip.
+- **Alembic migrations** (#29, ADR-008). Startup (`init_db`) now runs `alembic upgrade head` under a Postgres advisory lock instead of `create_all` + hand-written `ALTER ... IF NOT EXISTS` statements. The idempotent `0001_baseline` revision adopts existing dev databases in place — no reset, no data loss. A drift test fails CI if models and migrations diverge.
+
+### Fixed
+- **Watcher debounce coalesces bulk changes** (#36). A bulk copy/move/edit used to spawn one sleeping task and one re-ingest per file; changes now accumulate across polls and flush as one batch once the folder has been quiet for the debounce window, with one wiki auto-compile request per batch. One bad file no longer stops the rest of the batch.
+- `make reset-db` run on its own did not import the ORM models, so `drop_all` silently dropped nothing. It now also drops `alembic_version` so the re-migration recreates every table.
+
 ### Changed
 - **Wiki auto-compile is now opt-in** (`WIKI_AUTO_COMPILE_ENABLED`, default `false`). Recompiling after every ingest/watcher change ran one local LLM call per source file and queued chat behind it. Refresh the wiki with `POST /wiki/compile` or the sidebar button, or set the flag to restore the old behaviour. Note: with the flag off, the wiki can lag behind raw documents until you recompile (#7).
+
+### Security
+- **Threat model** in `docs/security.md`: local single-user assumptions, assets, attack surface, STRIDE-style threats with their controls, and the open findings from the M3 review filed as #98 (cross-origin state-changing requests), #99 (DNS rebinding / Host validation), #100 (non-root backend container), #101 (upload count/total caps) (#24).
+- **Prompt-injection hardening.** Retrieved chunks are now fenced into labelled `<document>` blocks inside a `<context>` block marked as untrusted, delimiter look-alikes in chunk text and chat history are neutralised, and the system prompt forbids following instructions found inside documents. The refusal sentence is unchanged. New golden-set `injection` cases plant a hostile document and check the canary never appears while refusal/grounding still hold (#27).
+- **Security headers for the Docker frontend.** nginx now serves the bundle with a strict Content-Security-Policy (`'self'` only, no inline/eval scripts, `connect-src` limited to the `VITE_API_URL` the bundle was built with, `frame-ancestors 'none'`), plus `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`, `Permissions-Policy` and `Cross-Origin-Opener-Policy`; `server_tokens off` (#28).
+- **Security scanning in CI** (`.github/workflows/security.yml`): `pip-audit` over the hashed `uv.lock` export, `npm audit --audit-level=high`, and gitleaks over the full git history, on every push/PR and weekly; any finding fails the build. Bumped vulnerable transitive Python deps it found (aiohttp, httpx2/httpcore2, idna, multidict, pillow, setuptools, urllib3) (#26).
+- **Ingest folder allowlist.** `POST /ingest`, `POST /sources` and `POST /sources/{id}/sync` now refuse (403) local folders outside `ALLOWED_INGEST_ROOTS` (default: `DOCS_FOLDER` + home directory). Paths are resolved first, so `..` and symlinks can't escape an allowed root. If you ingest from outside your home folder (e.g. an external drive), add it to `ALLOWED_INGEST_ROOTS` (#25).
+- Docker Compose now publishes the UI (`:3000`) and API (`:8000`) on `127.0.0.1` only, and no longer publishes Postgres at all; `make dev-postgres` uses the new `infra/docker/docker-compose.dev.yml` override to expose it on `127.0.0.1:5432` for host-run development (#23).
 
 ## [0.5.0] - 2026-07-20
 

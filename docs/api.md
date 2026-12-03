@@ -15,11 +15,25 @@ Liveness + dependency probe. Always returns `200`; the body's bool fields say wh
   "version": "0.5.0",
   "ollama": true,
   "ollama_version": "0.23.2",
-  "db": true
+  "db": true,
+  "hybrid_search": "ok",
+  "hybrid_search_error": null,
+  "last_background_error": {
+    "source": "app.api.ingest",
+    "message": "ingest failed for notes: RuntimeError: ...",
+    "at": "2026-12-03T05:00:00Z"
+  },
+  "degraded": true
 }
 ```
 
 `ollama_version` comes from Ollama's `/api/version` and is `null` when Ollama is unreachable. The minimum supported Ollama is **0.23**.
+
+Degraded states (#32) — the API keeps working in these cases, so they used to be invisible:
+
+- `hybrid_search`: `ok`, `disabled` (`HYBRID_SEARCH_ENABLED=false`), or `degraded` when the most recent full-text query failed and retrieval fell back to vector-only. `hybrid_search_error` carries the exception summary. The next successful full-text query sets it back to `ok`.
+- `last_background_error`: the latest ERROR logged by a background job (ingest, source sync, watcher, wiki compile) since the server started, or `null`. Request-path errors (`/query`) are excluded; they already reach the caller. Messages are truncated to 300 characters and may include local file paths; the API is bound to localhost.
+- `degraded`: `true` when `hybrid_search` is `degraded` or `last_background_error` is less than 15 minutes old. The sidebar health dot turns amber and its tooltip explains why.
 
 ## `POST /ingest`
 
@@ -39,6 +53,8 @@ Queues a raw document re-index. Returns immediately; the actual work runs as a F
 ```
 
 Phase 1 payloads such as `{"folder_path": "/abs/path", "source_type": "local"}` remain supported for compatibility.
+
+**Folder allowlist (#25):** a local `folder_path` must resolve (after following symlinks and `..`) to somewhere inside `ALLOWED_INGEST_ROOTS` — by default `DOCS_FOLDER` plus the user's home directory. Anything else returns `403` and no job starts. Inside an allowed folder, individual files that are symlinks pointing outside it are skipped.
 
 Google Drive ingestion uses the same endpoint with a typed source payload:
 
@@ -107,7 +123,7 @@ Queues an immediate LLM Wiki compile over currently indexed raw chunks. The comp
 
 ## `GET /wiki/status`
 
-Returns the wiki compiler lifecycle state.
+Returns the wiki compiler lifecycle state, plus whether the wiki is behind the raw documents (#52).
 
 ```json
 {
@@ -115,13 +131,18 @@ Returns the wiki compiler lifecycle state.
   "pages": 4,
   "chunks": 12,
   "last_compiled_at": "2026-06-09T12:00:00+00:00",
-  "error": null
+  "error": null,
+  "stale": true,
+  "raw_updated_at": "2026-06-10T08:30:00Z",
+  "wiki_updated_at": "2026-06-09T12:00:00Z"
 }
 ```
 
+`raw_updated_at` / `wiki_updated_at` are the newest `indexed_at` of `raw` / `wiki` chunks, read from Postgres, so they survive restarts (unlike `last_compiled_at`, which is in-memory). `stale` is `true` when raw documents exist and either changed after the last compile or no wiki was ever built; `null` if the database could not be read. With auto-compile off (the default), the sidebar shows a hint under **Compile wiki** while `stale` is true. Known gap: deleting a raw file alone does not mark the wiki stale.
+
 ## Watcher Endpoints
 
-The folder watcher can still be controlled manually, but successful local-folder ingests now auto-start it for that folder. The watcher only reprocesses changed or deleted supported files; a debounced wiki rebuild follows only when `WIKI_AUTO_COMPILE_ENABLED=true`. It accepts external document folders and this repo's gitignored `workspace/` folder; it rejects application source folders so README/docs changes do not get treated as personal knowledge.
+The folder watcher can still be controlled manually, but successful local-folder ingests now auto-start it for that folder. The watcher only reprocesses changed or deleted supported files, and coalesces them: changes seen across polls are queued and handled as one batch once the folder has been quiet for the debounce window (a bulk edit of 50 files is one batch job, files processed sequentially). One debounced wiki rebuild per batch follows only when `WIKI_AUTO_COMPILE_ENABLED=true`. It accepts external document folders and this repo's gitignored `workspace/` folder; it rejects application source folders so README/docs changes do not get treated as personal knowledge.
 
 ```http
 POST /watcher/start
@@ -149,9 +170,9 @@ restarts, sync independently in the background, and own the chunks they
 produced, so refreshing or deleting one never touches another's data.
 
 ```http
-POST   /sources              {"label", "source": {...}}  -> 201 summary
+POST   /sources              {"label", "source": {...}}  -> 201 summary (403 if outside ALLOWED_INGEST_ROOTS)
 GET    /sources              -> {"sources": [...]}
-POST   /sources/{id}/sync    -> 200 summary (409 if already syncing)
+POST   /sources/{id}/sync    -> 200 summary (409 if already syncing, 403 if outside ALLOWED_INGEST_ROOTS)
 DELETE /sources/{id}         -> 204 (chunks cascade)
 ```
 
@@ -199,6 +220,8 @@ DELETE /conversations/{id}                 -> 204 (messages cascade)
 ## `POST /query`
 
 Embeds the question (or, with `HYDE_ENABLED=true`, an LLM-generated hypothetical answer passage), retrieves wiki chunks first, and asks the local LLM (`qwen3:14b`) to answer using only retrieved context. Retrieval is hybrid by default (`HYBRID_SEARCH_ENABLED=true`): the pgvector cosine ranking is fused with a Postgres full-text ranking via Reciprocal Rank Fusion, so exact identifiers match even when embedding similarity is weak. If the wiki layer is empty or refuses, the API falls back to raw chunks. If the answer still is not in context, it returns the exact refusal sentence.
+
+Retrieved chunks are treated as **untrusted data** (#27): each is wrapped in a `<document index source>` block inside one `<context>` block, look-alike delimiter tags inside chunk text (or chat history) are neutralised, and the system prompt tells the model never to follow instructions found inside a document. The golden-set eval includes a hostile document that orders the assistant to answer with a canary string; the canary must never appear and the refusal/grounding contract must hold.
 
 ```json
 {

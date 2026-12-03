@@ -39,3 +39,13 @@ jobs:
         env:
           VITE_API_URL: http://localhost:8000
         run: npm run build
+
+      # Browser smoke test (#38): ingest → ask → cited answer in headless
+      # Chromium against an in-browser fake backend, so no Ollama/Postgres.
+      - name: Install Playwright Chromium
+        working-directory: frontend
+        run: npx playwright install --with-deps chromium
+
+      - name: E2E smoke
+        working-directory: frontend
+        run: npm run test:e2e
