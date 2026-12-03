@@ -157,6 +157,31 @@ def _on_progress(file_path: str, done: int, total: int) -> None:
     _ingest_status.mark_progress(done, total)
 
 
+async def _dispatch_ingest(
+    req_or_folder: IngestRequest | str, source_type: str | None
+) -> tuple[dict, str | None]:
+    """Run the right ingest for a typed request or a legacy folder path.
+
+    Returns:
+        ``(service result, folder to watch afterwards or None)`` — only
+        local-folder ingests get a watcher.
+    """
+    if isinstance(req_or_folder, IngestRequest):
+        result = await IngestService().ingest_source(
+            req_or_folder.source,
+            progress=_on_progress,
+        )
+        if isinstance(req_or_folder.source, LocalSourceConfig):
+            return result, req_or_folder.source.folder_path
+        return result, None
+    result = await IngestService().ingest_folder(
+        req_or_folder,
+        source_type or "local",
+        progress=_on_progress,
+    )
+    return result, req_or_folder if (source_type or "local") == "local" else None
+
+
 async def _run_ingest(
     req_or_folder: IngestRequest | str,
     source_type: str | None = None,
@@ -168,26 +193,13 @@ async def _run_ingest(
     logic stays in :class:`~app.services.ingestion.IngestService` so
     tests can drive it without an HTTP boundary.
     """
-    log_target: object = req_or_folder
+    log_target: object = (
+        req_or_folder.source
+        if isinstance(req_or_folder, IngestRequest)
+        else req_or_folder
+    )
     try:
-        watched_folder: str | None = None
-        if isinstance(req_or_folder, IngestRequest):
-            log_target = req_or_folder.source
-            result = await IngestService().ingest_source(
-                req_or_folder.source,
-                progress=_on_progress,
-            )
-            if isinstance(req_or_folder.source, LocalSourceConfig):
-                watched_folder = req_or_folder.source.folder_path
-        else:
-            result = await IngestService().ingest_folder(
-                req_or_folder,
-                source_type or "local",
-                progress=_on_progress,
-            )
-            log_target = req_or_folder
-            if (source_type or "local") == "local":
-                watched_folder = req_or_folder
+        result, watched_folder = await _dispatch_ingest(req_or_folder, source_type)
         _ingest_status.complete(result)
         if watched_folder is not None:
             watcher._ensure_watcher_for_folder(watched_folder)
@@ -331,6 +343,82 @@ async def ingest(req: IngestRequest, background: BackgroundTasks) -> dict:
     return {"status": "started"}
 
 
+def _upload_failure(file_path: str, error: str) -> dict:
+    """Build the per-file "failed" artifact shown in the upload results."""
+    return {"file_path": file_path, "status": "failed", "chunks": 0, "error": error}
+
+
+async def _stage_upload(
+    upload: UploadFile, raw_relative: str, tmp_root: Path, max_bytes: int
+) -> dict | None:
+    """Write one uploaded file under ``tmp_root``; return a failure or ``None``.
+
+    Unsafe paths, unsupported suffixes and oversize files become failed
+    artifacts (so the user sees what was skipped) instead of errors; any
+    other exception propagates and aborts staging.
+    """
+    relative = _safe_relative_path(raw_relative)
+    if relative is None:
+        return _upload_failure(raw_relative, "Unsafe file path")
+    if relative.suffix.lower() not in SUPPORTED_UPLOAD_SUFFIXES:
+        return _upload_failure(str(relative), "Unsupported file type")
+    destination = tmp_root / relative
+    await asyncio.to_thread(destination.parent.mkdir, parents=True, exist_ok=True)
+    try:
+        await asyncio.to_thread(_save_upload_file, upload, destination, max_bytes)
+    except ValueError as exc:
+        if str(exc) != "file too large":
+            raise
+        await asyncio.to_thread(destination.unlink, missing_ok=True)
+        return _upload_failure(
+            str(relative), f"File exceeds {settings.max_upload_file_mb} MB limit"
+        )
+    return None
+
+
+async def _stage_uploads(
+    files: list[UploadFile], relative_paths: list[str], tmp_root: Path
+) -> list[dict]:
+    """Stage every upload into ``tmp_root``; return the per-file failures.
+
+    ``relative_paths[i]`` pairs with ``files[i]``; when the browser sent
+    fewer paths than files we fall back to the upload's own filename.
+    """
+    max_upload_bytes = settings.max_upload_file_mb * 1024 * 1024
+    failures: list[dict] = []
+    for index, upload in enumerate(files):
+        raw_relative = (
+            relative_paths[index]
+            if index < len(relative_paths)
+            else upload.filename or f"file-{index}"
+        )
+        failure = await _stage_upload(upload, raw_relative, tmp_root, max_upload_bytes)
+        if failure is not None:
+            failures.append(failure)
+    return failures
+
+
+def _require_valid_chunk_window(
+    chunk_size: int | None, chunk_overlap: int | None
+) -> None:
+    """Reject (400) per-upload chunk settings the splitter can't honour."""
+    effective_size, effective_overlap = _effective_chunk_settings(
+        chunk_size, chunk_overlap
+    )
+    if effective_overlap >= effective_size:
+        raise HTTPException(
+            status_code=400, detail="chunk_overlap must be smaller than chunk_size"
+        )
+
+
+def _claim_ingest_slot(folder_label: str | None) -> None:
+    """Mark an ingest as running, or 409 if one is already in progress."""
+    if not _ingest_status.start_running(folder_label):
+        raise HTTPException(
+            status_code=409, detail="An ingestion job is already running"
+        )
+
+
 @router.post("/ingest/upload")
 async def ingest_upload(
     background: BackgroundTasks,
@@ -346,75 +434,14 @@ async def ingest_upload(
     the folder. Unsupported formats are reported as failed artifacts so
     the user can see exactly what was skipped.
     """
-    effective_size, effective_overlap = _effective_chunk_settings(
-        chunk_size, chunk_overlap
-    )
-    if effective_overlap >= effective_size:
-        raise HTTPException(
-            status_code=400,
-            detail="chunk_overlap must be smaller than chunk_size",
-        )
-
-    if not _ingest_status.start_running(folder_label):
-        raise HTTPException(
-            status_code=409,
-            detail="An ingestion job is already running",
-        )
+    _require_valid_chunk_window(chunk_size, chunk_overlap)
+    _claim_ingest_slot(folder_label)
     tmp_root = Path(tempfile.mkdtemp(prefix=UPLOAD_TEMP_PREFIX))
-    initial_files: list[dict] = []
-    max_upload_bytes = settings.max_upload_file_mb * 1024 * 1024
-
     try:
-        for index, upload in enumerate(files):
-            raw_relative = (
-                relative_paths[index]
-                if index < len(relative_paths)
-                else upload.filename or f"file-{index}"
-            )
-            relative = _safe_relative_path(raw_relative)
-            if relative is None:
-                initial_files.append(
-                    {
-                        "file_path": raw_relative,
-                        "status": "failed",
-                        "chunks": 0,
-                        "error": "Unsafe file path",
-                    }
-                )
-                continue
-            if relative.suffix.lower() not in SUPPORTED_UPLOAD_SUFFIXES:
-                initial_files.append(
-                    {
-                        "file_path": str(relative),
-                        "status": "failed",
-                        "chunks": 0,
-                        "error": "Unsupported file type",
-                    }
-                )
-                continue
-            destination = tmp_root / relative
-            await asyncio.to_thread(
-                destination.parent.mkdir, parents=True, exist_ok=True
-            )
-            try:
-                await asyncio.to_thread(
-                    _save_upload_file, upload, destination, max_upload_bytes
-                )
-            except ValueError as exc:
-                if str(exc) != "file too large":
-                    raise
-                await asyncio.to_thread(destination.unlink, missing_ok=True)
-                initial_files.append(
-                    {
-                        "file_path": str(relative),
-                        "status": "failed",
-                        "chunks": 0,
-                        "error": (
-                            f"File exceeds {settings.max_upload_file_mb} MB limit"
-                        ),
-                    }
-                )
+        initial_files = await _stage_uploads(files, relative_paths, tmp_root)
     except Exception:
+        # Staging blew up mid-way: surface it on /ingest/status and drop the
+        # half-written temp tree before re-raising to the client.
         _ingest_status.fail("Upload staging failed")
         await asyncio.to_thread(shutil.rmtree, tmp_root, ignore_errors=True)
         raise
