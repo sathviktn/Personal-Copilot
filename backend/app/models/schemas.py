@@ -267,8 +267,23 @@ class GmailAuthCallbackResponse(BaseModel):
     token_path: str
 
 
+class GmailSyncStatus(BaseModel):
+    """Sync half of `GET /gmail/status` (#73): the ``gmail_sync_state`` row.
+
+    ``status`` is ``idle`` / ``syncing`` / ``error``; ``last_error`` is
+    ``"reauth_required"`` while the loop is paused for a reconnect. The
+    cursor itself is not exposed, only whether one exists.
+    """
+
+    status: str
+    history_id_present: bool
+    last_full_sync_at: datetime | None
+    last_partial_sync_at: datetime | None
+    last_error: str | None
+
+
 class GmailStatusResponse(BaseModel):
-    """Response from `GET /gmail/status` (#72).
+    """Response from `GET /gmail/status` (#72, extended by #73).
 
     ``reason`` is ``None`` when connected, else ``"not_connected"`` or
     ``"reauth_required"`` (refresh token rejected — weekly in Google's
@@ -278,6 +293,13 @@ class GmailStatusResponse(BaseModel):
     connected: bool
     reason: str | None
     token_path: str
+    sync: GmailSyncStatus
+
+
+class GmailSyncTriggerResponse(BaseModel):
+    """Response from `POST /gmail/sync` (#73): sync started in the background."""
+
+    status: str
 
 
 class WikiCompileResponse(BaseModel):

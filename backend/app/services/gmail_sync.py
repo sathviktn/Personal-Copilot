@@ -257,6 +257,10 @@ class GmailSyncService:
 
     # --- public entry points ---------------------------------------------
 
+    async def state(self) -> SyncState:
+        """Current cursor/status row, for ``/gmail/status``."""
+        return await self._store.load()
+
     async def run_sync(self) -> SyncResult:
         """Run one sync (partial if a cursor exists, else full) and record it.
 
