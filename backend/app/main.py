@@ -17,6 +17,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.api import (
     conversations,
+    gmail,
     google_drive,
     health,
     ingest,
@@ -70,6 +71,7 @@ app.include_router(ingest.router)
 app.include_router(wiki.router)
 app.include_router(watcher.router)
 app.include_router(google_drive.router)
+app.include_router(gmail.router)
 app.include_router(query.router)
 app.include_router(conversations.router)
 app.include_router(sources.router)

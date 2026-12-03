@@ -178,6 +178,12 @@ GOOGLE_CLIENT_SECRET=
 GOOGLE_REDIRECT_URI=http://localhost:8000/google-drive/auth/callback
 GOOGLE_DRIVE_TOKEN_PATH=./workspace/.google-drive-token.json   # config.py default
 
+# Gmail (Phase 3, #72; disabled by default — every /gmail/* route 404s until enabled)
+# Reuses GOOGLE_CLIENT_ID/SECRET; scope is only gmail.readonly; separate token file.
+GMAIL_ENABLED=false
+GMAIL_REDIRECT_URI=http://localhost:8000/gmail/auth/callback
+GMAIL_TOKEN_PATH=.local/gmail-token.json
+
 # App (config.py default also allows :5173/:5174 and the compose frontend on :3000)
 CORS_ORIGINS=["http://localhost:5175","http://127.0.0.1:5175"]
 LOG_LEVEL=INFO

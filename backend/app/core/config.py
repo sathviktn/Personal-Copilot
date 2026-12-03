@@ -245,6 +245,22 @@ class Settings(BaseSettings):
         validation_alias=AliasChoices("GOOGLE_DRIVE_ENABLED", "google_drive_enabled"),
     )
 
+    # Gmail (#72, Phase 3). Off by default; every /gmail/* route 404s until
+    # enabled. Reuses GOOGLE_CLIENT_ID/SECRET; separate token file and
+    # redirect URI so Drive and Gmail never share a token.
+    gmail_enabled: bool = Field(
+        default=False,
+        validation_alias=AliasChoices("GMAIL_ENABLED", "gmail_enabled"),
+    )
+    gmail_redirect_uri: str = Field(
+        default="http://localhost:8000/gmail/auth/callback",
+        validation_alias=AliasChoices("GMAIL_REDIRECT_URI", "gmail_redirect_uri"),
+    )
+    gmail_token_path: str = Field(
+        default=".local/gmail-token.json",
+        validation_alias=AliasChoices("GMAIL_TOKEN_PATH", "gmail_token_path"),
+    )
+
     # CORS origins allowed to call the local API. The default covers
     # Vite's common dev ports and the Docker Compose nginx frontend (:3000,
     # see infra/docker/docker-compose.yml) on localhost and loopback;
