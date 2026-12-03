@@ -10,10 +10,10 @@ module now provides the two primitives they all share:
   (the app is single-event-loop), but it makes the store safe even if a
   future change touches it from a thread.
 * :class:`SingletonTask` — an owner for at most one ``asyncio.Task``
-  with ensure/reschedule/cancel semantics. ``ensure`` backs the watcher
-  poll loop ("start it if it isn't running"); ``reschedule`` backs the
-  debounced wiki auto-compile ("cancel the pending one and restart the
-  timer").
+  with ensure/reschedule/cancel (and awaited ``cancel_and_wait``)
+  semantics. ``ensure`` backs the watcher poll loop ("start it if it
+  isn't running"); ``reschedule`` backs the debounced wiki auto-compile
+  ("cancel the pending one and restart the timer").
 """
 
 import asyncio
@@ -95,3 +95,18 @@ class SingletonTask:
         if self.is_running():
             assert self._task is not None  # narrowed by is_running
             self._task.cancel()
+
+    async def cancel_and_wait(self) -> None:
+        """Cancel the owned task and return only once it has fully unwound.
+
+        ``cancel()`` merely *requests* cancellation; the task notices at its
+        next ``await``. Callers that must not race the task's tail — e.g.
+        ``DELETE /gmail`` (#82) purging rows a cancelled sync might still be
+        committing — await this instead. The task's ``CancelledError`` (or
+        any error it raised while unwinding) is swallowed here: the caller
+        asked for it to stop, not for its result.
+        """
+        task = self._task
+        self.cancel()
+        if task is not None and not task.done():
+            await asyncio.gather(task, return_exceptions=True)

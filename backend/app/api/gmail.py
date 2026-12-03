@@ -17,10 +17,21 @@ own lock makes the two mutually exclusive; the route reports 409 instead
 of queueing. The sync service gets its own ``httpx`` client because the
 app-wide one has a 2 s timeout tuned for health probes, not for
 ``messages.get``.
+
+``DELETE /gmail`` (#82) is "Disconnect & delete Gmail data" (ADR-009):
+stop and *await* both sync tasks (so a cancelled sync cannot commit a fact
+after the purge), best-effort revoke the grant with Google, delete the
+token file, then purge every Gmail-derived row in one transaction. The
+poll loop stays stopped afterwards — otherwise its next tick would write a
+fresh ``gmail_sync_state`` row — and a successful OAuth callback restarts
+it, so reconnecting resumes polling without an app restart.
 """
 
 import logging
 import secrets
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from typing import Any
 
 import httpx
 from fastapi import APIRouter, HTTPException, Request, Response
@@ -32,11 +43,13 @@ from app.core.jobs import SingletonTask
 from app.models.schemas import (
     GmailAuthCallbackResponse,
     GmailAuthUrlResponse,
+    GmailDisconnectResponse,
     GmailStatusResponse,
     GmailSyncStatus,
     GmailSyncTriggerResponse,
 )
 from app.services.gmail_auth import GmailAuthError, GmailAuthService
+from app.services.gmail_data import purge_gmail_data
 from app.services.gmail_pipeline import GmailPipelineProcessor
 from app.services.gmail_sync import GmailSyncService, PostgresSyncStateStore
 
@@ -83,10 +96,14 @@ def start_sync_loop() -> None:
 
 
 async def stop_sync_loop() -> None:
-    """Cancel the loop and any manual sync, then release the HTTP client."""
+    """Stop the loop and any manual sync, then release the HTTP client.
+
+    Awaits both tasks' unwinding (not just ``cancel()``), so when this
+    returns no sync can still be mid-commit — ``DELETE /gmail`` relies on it.
+    """
     global _sync_service, _sync_http_client
-    _poll_task.cancel()
-    _manual_task.cancel()
+    await _poll_task.cancel_and_wait()
+    await _manual_task.cancel_and_wait()
     if _sync_http_client is not None:
         await _sync_http_client.aclose()
     _sync_service = None
@@ -99,18 +116,27 @@ def _require_gmail_enabled() -> None:
         raise HTTPException(status_code=404, detail="Gmail integration is disabled")
 
 
+@asynccontextmanager
+async def _google_http_client(request: Request) -> AsyncIterator[Any]:
+    """Yield the app-wide HTTP client, or a short-lived one if there is none.
+
+    The app-wide client only exists while the lifespan runs (and tests swap
+    in fakes there), so route tests and odd startups still get a client.
+    """
+    http_client = getattr(request.app.state, "http_client", None)
+    if http_client is not None:
+        yield http_client
+        return
+    async with httpx.AsyncClient(timeout=10) as transient_client:
+        yield transient_client
+
+
 async def _exchange_code(
     gmail_auth: GmailAuthService, request: Request, code: str
 ) -> None:
     """Exchange a callback code with the shared or a short-lived HTTP client."""
-    http_client = getattr(request.app.state, "http_client", None)
-    if http_client is not None:
+    async with _google_http_client(request) as http_client:
         await gmail_auth.exchange_code_for_token(code=code, http_client=http_client)
-        return
-    async with httpx.AsyncClient(timeout=10) as transient_client:
-        await gmail_auth.exchange_code_for_token(
-            code=code, http_client=transient_client
-        )
 
 
 @router.get("/gmail/auth/url", response_model=GmailAuthUrlResponse)
@@ -151,6 +177,9 @@ async def gmail_auth_callback(
         raise HTTPException(
             status_code=502, detail="Gmail token exchange failed"
         ) from exc
+    # A (re)connect resumes polling; idempotent if the loop is already up,
+    # and needed after DELETE /gmail stopped it.
+    start_sync_loop()
     return GmailAuthCallbackResponse(
         status="authenticated",
         token_saved=gmail_auth.has_token(),
@@ -164,7 +193,8 @@ async def gmail_status() -> GmailStatusResponse:
     _require_gmail_enabled()
     gmail_auth = GmailAuthService()
     status = gmail_auth.status()
-    sync_state = await _get_sync_service().state()
+    service = _get_sync_service()
+    sync_state = await service.state()
     return GmailStatusResponse(
         connected=status.connected,
         reason=status.reason,
@@ -175,6 +205,7 @@ async def gmail_status() -> GmailStatusResponse:
             last_full_sync_at=sync_state.last_full_sync_at,
             last_partial_sync_at=sync_state.last_partial_sync_at,
             last_error=sync_state.last_error,
+            is_syncing=service.is_syncing or _manual_task.is_running(),
         ),
     )
 
@@ -196,3 +227,38 @@ async def _run_manual_sync() -> None:
         await _get_sync_service().run_sync()
     except Exception:  # run_sync records sync errors itself; this guards bugs
         logger.exception("manual Gmail sync crashed")
+
+
+@router.delete("/gmail", response_model=GmailDisconnectResponse)
+async def gmail_disconnect(request: Request) -> GmailDisconnectResponse:
+    """Disconnect Gmail and delete every piece of Gmail-derived local data.
+
+    Order matters: stop syncing first (so nothing is re-written), revoke
+    while the token file still exists, then delete the file and the rows.
+    A failed revoke (offline, 4xx) is reported, never raised — local data
+    is deleted regardless (ADR-009 privacy table).
+    """
+    _require_gmail_enabled()
+    await stop_sync_loop()  # also drops the in-memory sync service
+    gmail_auth = GmailAuthService()
+    async with _google_http_client(request) as http_client:
+        revoke = await gmail_auth.revoke(http_client=http_client)
+    if revoke.error:
+        logger.warning(
+            "Gmail revoke failed; deleting local data anyway: %s", revoke.error
+        )
+    token_deleted = gmail_auth.delete_token()
+    purge = await purge_gmail_data()
+    logger.info(
+        "Gmail disconnected: revoked=%s facts=%d reminders=%d",
+        revoke.revoked,
+        purge.facts_deleted,
+        purge.reminders_deleted,
+    )
+    return GmailDisconnectResponse(
+        revoked=revoke.revoked,
+        revoke_error=revoke.error,
+        facts_deleted=purge.facts_deleted,
+        reminders_deleted=purge.reminders_deleted,
+        token_deleted=token_deleted,
+    )

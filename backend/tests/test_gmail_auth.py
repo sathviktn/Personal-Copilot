@@ -210,3 +210,96 @@ def test_gmail_client_protocol_is_small_and_documented():
     assert isinstance(
         GmailAuthService(token_path="/tmp/x.json"), GmailCredentialsProvider
     )
+
+
+# --- #82: revoke + delete the local token ---------------------------------
+
+GOOGLE_REVOKE_ENDPOINT = "https://oauth2.googleapis.com/revoke"
+FAKE_REFRESH = "r-abc"
+FAKE_ACCESS = "a-abc"
+
+
+class OfflineHttpClient:
+    """An httpx-like client whose every POST fails to connect."""
+
+    def __init__(self) -> None:
+        self.requests: list[dict] = []
+
+    async def post(self, url: str, data: dict, headers: dict):
+        import httpx
+
+        self.requests.append({"url": url, "data": data, "headers": headers})
+        raise httpx.ConnectError("offline", request=httpx.Request("POST", url))
+
+
+async def test_revoke_posts_the_refresh_token_to_google(tmp_path: Path):
+    """Revoking the refresh token kills the whole grant (access token too)."""
+    service = _service(tmp_path)
+    service.save_token({"access_token": FAKE_ACCESS, "refresh_token": FAKE_REFRESH})
+    http_client = FakeHttpClient({})
+
+    result = await service.revoke(http_client=http_client)
+
+    assert result.revoked is True
+    assert result.error is None
+    assert http_client.requests == [
+        {
+            "url": GOOGLE_REVOKE_ENDPOINT,
+            "data": {"token": FAKE_REFRESH},
+            "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+        }
+    ]
+
+
+async def test_revoke_falls_back_to_the_access_token(tmp_path: Path):
+    service = _service(tmp_path)
+    service.save_token({"access_token": FAKE_ACCESS})
+    http_client = FakeHttpClient({})
+
+    await service.revoke(http_client=http_client)
+
+    assert http_client.requests[0]["data"] == {"token": FAKE_ACCESS}
+
+
+async def test_revoke_without_a_token_file_makes_no_call(tmp_path: Path):
+    http_client = FakeHttpClient({})
+
+    result = await _service(tmp_path).revoke(http_client=http_client)
+
+    assert (result.revoked, result.error) == (False, None)
+    assert http_client.requests == []
+
+
+async def test_revoke_reports_google_rejection_without_raising(tmp_path: Path):
+    """A 400 (e.g. token already dead) is reported, never raised, never echoed."""
+    service = _service(tmp_path)
+    service.save_token({"refresh_token": FAKE_REFRESH})
+
+    result = await service.revoke(
+        http_client=FakeHttpClient({"error": "invalid_token"}, status_code=400)
+    )
+
+    assert result.revoked is False
+    assert result.error == "Google revoke endpoint returned HTTP 400"
+    assert FAKE_REFRESH not in result.error
+
+
+async def test_revoke_reports_offline_without_raising(tmp_path: Path):
+    service = _service(tmp_path)
+    service.save_token({"refresh_token": FAKE_REFRESH})
+
+    result = await service.revoke(http_client=OfflineHttpClient())
+
+    assert result.revoked is False
+    assert result.error == "ConnectError: could not reach Google to revoke"
+    assert service.has_token() is True  # revoke never touches the file
+
+
+def test_delete_token_removes_the_file_and_reports_it(tmp_path: Path):
+    service = _service(tmp_path)
+    service.save_token({"refresh_token": FAKE_REFRESH})
+
+    assert service.delete_token() is True
+    assert service.token_path.exists() is False
+    assert service.status().reason == "not_connected"
+    assert service.delete_token() is False  # idempotent

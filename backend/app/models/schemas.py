@@ -280,6 +280,10 @@ class GmailSyncStatus(BaseModel):
     last_full_sync_at: datetime | None
     last_partial_sync_at: datetime | None
     last_error: str | None
+    # #82: live "a sync is running right now" (poll loop or manual), from
+    # the in-process lock rather than the row, which can be stale after a
+    # crash mid-sync. The Gmail card disables "Sync now" while it is true.
+    is_syncing: bool = False
 
 
 class GmailStatusResponse(BaseModel):
@@ -294,6 +298,21 @@ class GmailStatusResponse(BaseModel):
     reason: str | None
     token_path: str
     sync: GmailSyncStatus
+
+
+class GmailDisconnectResponse(BaseModel):
+    """Response from `DELETE /gmail` (#82): what "Disconnect & delete" did.
+
+    Local deletion always happens; ``revoked`` / ``revoke_error`` report the
+    best-effort Google-side revocation separately so an offline disconnect
+    still succeeds and tells the user to revoke access manually.
+    """
+
+    revoked: bool
+    revoke_error: str | None
+    facts_deleted: int
+    reminders_deleted: int
+    token_deleted: bool
 
 
 class GmailSyncTriggerResponse(BaseModel):
