@@ -256,6 +256,63 @@ async def test_confirm_overdue_bill_is_due_and_flagged(client: TestClient) -> No
     assert body["overdue"] is True
 
 
+async def test_untouched_reminder_has_no_ownership_stamps(client: TestClient) -> None:
+    await seed("scheduled")
+
+    [item] = client.get("/reminders").json()["reminders"]
+
+    assert item["user_confirmed_at"] is None
+    assert item["user_edited_at"] is None
+
+
+async def test_confirm_stamps_reminder_and_fact_as_user_confirmed(
+    client: TestClient,
+) -> None:
+    """#145: the stamp is what later stops re-extraction undoing the confirm."""
+    rid = await seed("needs_review", fact={"confidence": "low"})
+
+    body = patch(client, rid, {"action": "confirm"}).json()
+
+    reminder, fact = await load(rid)
+    assert body["user_confirmed_at"] == "2026-12-03T03:00:00Z"  # planner clock
+    assert body["user_edited_at"] is None
+    assert reminder.user_confirmed_at == NOW and reminder.user_edited_at is None
+    assert fact.user_confirmed_at == NOW and fact.user_edited_at is None
+
+
+async def test_edit_stamps_reminder_and_fact_as_user_edited(
+    client: TestClient,
+) -> None:
+    rid = await seed("scheduled")
+
+    body = patch(client, rid, {"action": "edit", "amount": "199.95"}).json()
+
+    reminder, fact = await load(rid)
+    assert body["user_edited_at"] == "2026-12-03T03:00:00Z"
+    assert body["user_confirmed_at"] is None
+    assert reminder.user_edited_at == NOW and reminder.user_confirmed_at is None
+    assert fact.user_edited_at == NOW and fact.user_confirmed_at is None
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"action": "done"},
+        {"action": "dismiss"},
+        {"action": "snooze", "snooze_until": "2026-12-05T00:00:00Z"},
+    ],
+)
+async def test_other_actions_leave_ownership_stamps_alone(
+    client: TestClient, body: dict[str, Any]
+) -> None:
+    rid = await seed("scheduled")
+
+    out = patch(client, rid, body).json()
+
+    assert out["user_confirmed_at"] is None
+    assert out["user_edited_at"] is None
+
+
 async def test_edit_recomputes_remind_at_title_and_dedupe_key(
     client: TestClient,
 ) -> None:

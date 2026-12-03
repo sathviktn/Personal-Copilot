@@ -140,7 +140,12 @@ class GmailPipelineProcessor:
     async def _store(
         self, extraction_input: ExtractionInput, result: ExtractionResult
     ) -> None:
-        """Upsert the fact and plan its reminder in one transaction."""
+        """Upsert the fact and plan its reminder in one transaction.
+
+        For a re-delivered message whose reminder the user has confirmed or
+        edited (#145) both calls are deliberate no-ops: ``save_fact`` returns
+        the frozen fact's id and ``plan`` returns the reminder unchanged.
+        """
         async with self._sessions() as session:
             fact_id = await save_fact(
                 session, extraction_input, result, self.extractor.version

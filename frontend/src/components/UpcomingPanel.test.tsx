@@ -6,7 +6,9 @@
  * is visible (payee, amount, due date, autopay badge, overdue marker,
  * evidence + source, Gmail link) and on the exact `ReminderUpdateRequest`
  * each button raises, including the review flow (Confirm; Edit sends only
- * changed fields).
+ * changed fields). The *Later* group (#146) is tested as a disclosure: a
+ * collapsed button with a count that expands to the same rows and actions as
+ * Upcoming, and renders nothing at all when empty.
  *
  * The last block wires the real `useReminders` hook to the panel with
  * `remindersApi` spied, proving the buttons reach the right HTTP helper and
@@ -63,7 +65,7 @@ function reminder(overrides: Partial<Reminder> = {}): Reminder {
 
 /** Groups with everything empty unless overridden. */
 function groups(overrides: Partial<ReminderGroups> = {}): ReminderGroups {
-  return { due: [], upcoming: [], needsReview: [], ...overrides };
+  return { due: [], upcoming: [], later: [], needsReview: [], ...overrides };
 }
 
 /** Render with no-op defaults; each test overrides only what it inspects. */
@@ -462,6 +464,112 @@ describe("UpcomingPanel review flow", () => {
   });
 });
 
+describe("UpcomingPanel Later group (#146)", () => {
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  /** Two confirmed reminders beyond the 30-day horizon, already sorted. */
+  function laterGroups(): ReminderGroups {
+    return groups({
+      later: [
+        reminder({
+          id: "l1",
+          state: "scheduled",
+          payee: "Harbour Insurance",
+          due_date: "2027-01-17",
+        }),
+        reminder({
+          id: "l2",
+          state: "snoozed",
+          payee: "Rego Renewal",
+          due_date: "2027-03-03",
+        }),
+      ],
+    });
+  }
+
+  it("renders nothing for Later when the group is empty", () => {
+    renderPanel({ groups: groups({ due: [reminder()] }) });
+
+    expect(screen.queryByRole("button", { name: /^Later/ })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Later/)).not.toBeInTheDocument();
+  });
+
+  it("starts collapsed, showing only a button with the count", () => {
+    renderPanel({ groups: laterGroups() });
+
+    const toggle = screen.getByRole("button", { name: "Later (2)" });
+    expect(toggle).toBeVisible();
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("list", { name: "Later" })).not.toBeInTheDocument();
+    expect(screen.queryByText("Harbour Insurance")).not.toBeInTheDocument();
+  });
+
+  it("expands to list its items in order, and collapses again", async () => {
+    renderPanel({ groups: laterGroups() });
+    const toggle = screen.getByRole("button", { name: "Later (2)" });
+
+    await userEvent.click(toggle);
+
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    const list = screen.getByRole("list", { name: "Later" });
+    // aria-controls must point at the region the button shows and hides.
+    expect(toggle).toHaveAttribute("aria-controls", list.id);
+    const items = within(list).getAllByRole("listitem");
+    expect(items).toHaveLength(2);
+    expect(within(items[0]!).getByText("Harbour Insurance")).toBeVisible();
+    expect(within(items[1]!).getByText("Rego Renewal")).toBeVisible();
+
+    await userEvent.click(toggle);
+
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("list", { name: "Later" })).not.toBeInTheDocument();
+  });
+
+  it("gives Later items the same actions as Upcoming", async () => {
+    const props = renderPanel({ groups: laterGroups() });
+    await userEvent.click(screen.getByRole("button", { name: "Later (2)" }));
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Mark Harbour Insurance done" }),
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: "Snooze Harbour Insurance 1 day" }),
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: "Dismiss Harbour Insurance" }),
+    );
+
+    expect(props.onAct).toHaveBeenNthCalledWith(1, "l1", { action: "done" });
+    expect(props.onAct).toHaveBeenNthCalledWith(2, "l1", {
+      action: "snooze",
+      snooze_until: expect.any(String),
+    });
+    expect(props.onAct).toHaveBeenNthCalledWith(3, "l1", { action: "dismiss" });
+    // Confirmed rows, not review rows: no Confirm / Edit.
+    expect(
+      screen.queryByRole("button", { name: /^Confirm / }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Edit / })).not.toBeInTheDocument();
+  });
+
+  it("does not show the empty state when Later is the only group with items", () => {
+    renderPanel({ groups: laterGroups() });
+
+    expect(screen.queryByText(EMPTY_TEXT)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Later (2)" })).toBeVisible();
+  });
+
+  it("does not show the loading message over already-loaded Later items", () => {
+    renderPanel({ loading: true, groups: laterGroups() });
+
+    expect(screen.queryByText("Loading reminders…")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Later (2)" })).toBeVisible();
+  });
+});
+
 describe("UpcomingPanel wired to useReminders", () => {
   /** The same wiring `App.tsx` does, minus the rest of the shell. */
   function Harness() {
@@ -521,6 +629,30 @@ describe("UpcomingPanel wired to useReminders", () => {
 
     expect(update).toHaveBeenCalledWith("r1", { action: "edit", amount: "199.95" });
     expect(await screen.findByText("AUD 199.95")).toBeVisible();
+  });
+
+  it("keeps a confirmed reminder far in the future reachable and actionable (#146)", async () => {
+    // 2099 is beyond the 30-day horizon whatever the real clock says, so this
+    // row used to be in no group: the panel showed the empty state instead.
+    vi.spyOn(remindersApi, "listReminders").mockResolvedValue({
+      reminders: [reminder({ state: "scheduled", due_date: "2099-01-01" })],
+    });
+    const update = vi
+      .spyOn(remindersApi, "updateReminder")
+      .mockResolvedValue(reminder({ state: "done", due_date: "2099-01-01" }));
+    render(<Harness />);
+
+    await userEvent.click(await screen.findByRole("button", { name: "Later (1)" }));
+    expect(screen.queryByText(EMPTY_TEXT)).not.toBeInTheDocument();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Mark Southbank Energy done" }),
+    );
+
+    expect(update).toHaveBeenCalledWith("r1", { action: "done" });
+    // The last item is gone, so the Later section disappears with it.
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: /^Later/ })).not.toBeInTheDocument(),
+    );
   });
 
   it("keeps evidence and source on screen when the backend is unreachable", async () => {

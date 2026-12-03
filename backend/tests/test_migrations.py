@@ -221,3 +221,65 @@ async def test_phase1_database_gains_new_columns_and_tables(scratch_engine) -> N
     assert await _scalar(scratch_engine, "SELECT content FROM chunks") == "phase one"
     for table in ("conversations", "messages", "sources"):
         assert await _columns(scratch_engine, table), table
+
+
+_OWNERSHIP_COLUMNS = {"user_confirmed_at", "user_edited_at"}
+
+
+async def _alembic(eng: AsyncEngine, direction: str, revision: str) -> None:
+    """Run ``alembic upgrade|downgrade <revision>`` on ``eng``."""
+    from alembic import command
+
+    from app.core.database import alembic_config
+
+    def _run(sync_conn) -> None:
+        cfg = alembic_config()
+        cfg.attributes["connection"] = sync_conn
+        getattr(command, direction)(cfg, revision)
+
+    async with eng.begin() as conn:
+        await conn.run_sync(_run)
+
+
+async def test_ownership_stamps_revision_keeps_rows_and_is_reversible(
+    scratch_engine,
+) -> None:
+    """0003 (#145) adds nullable stamps to live tables without touching rows."""
+    await _alembic(scratch_engine, "upgrade", "0002_proactive_tables")
+    async with scratch_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO email_facts (id, source_message_id, source_thread_id, "
+                "sender, subject, received_at, kind, evidence, confidence, "
+                "extractor_version) VALUES (gen_random_uuid(), 'm1', 't1', 's', "
+                "'subj', now(), 'bill', 'quote', 'high', 'v')"
+            )
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO reminders (id, fact_id, dedupe_key, title, due_date, "
+                "remind_at, state) SELECT gen_random_uuid(), id, 'k', 'title', "
+                "current_date, now(), 'scheduled' FROM email_facts"
+            )
+        )
+    assert not _OWNERSHIP_COLUMNS & await _columns(scratch_engine, "reminders")
+
+    await _alembic(scratch_engine, "upgrade", "head")
+
+    for table in ("email_facts", "reminders"):
+        assert _OWNERSHIP_COLUMNS <= await _columns(scratch_engine, table), table
+        assert (
+            await _scalar(
+                scratch_engine,
+                f"SELECT count(*) FROM {table} WHERE user_confirmed_at IS NULL "  # noqa: S608
+                "AND user_edited_at IS NULL",
+            )
+            == 1
+        ), table
+    assert await _schema_drift(scratch_engine) == []
+
+    await _alembic(scratch_engine, "downgrade", "0002_proactive_tables")
+
+    for table in ("email_facts", "reminders"):
+        assert not _OWNERSHIP_COLUMNS & await _columns(scratch_engine, table), table
+        assert await _scalar(scratch_engine, f"SELECT count(*) FROM {table}") == 1  # noqa: S608

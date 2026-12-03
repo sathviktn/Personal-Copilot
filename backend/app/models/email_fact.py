@@ -22,8 +22,15 @@ Design notes:
   it via ``ON DELETE CASCADE`` (see :mod:`app.models.reminder`).
 * ``extractor_version`` records the prompt + model id so facts can be
   re-extracted when either changes.
+* **User ownership (#145).** ``user_confirmed_at`` / ``user_edited_at``
+  (from :class:`~app.models.ownership.UserOwnedMixin`) are set when the
+  user confirms or edits the reminder built on this fact. A stamped fact
+  is frozen: ``save_fact`` skips it, so a re-delivered message cannot
+  replace the user's corrections. Any future bulk re-extraction must
+  filter on ``NOT user_owned()`` for the same reason.
 
-Schema is owned by Alembic (revision ``0002_proactive_tables``).
+Schema is owned by Alembic (revisions ``0002_proactive_tables`` and
+``0003_user_ownership_stamps``).
 """
 
 from datetime import date, datetime, timezone
@@ -48,6 +55,7 @@ from sqlalchemy.dialects.postgresql import UUID as PGUUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
+from app.models.ownership import UserOwnedMixin
 
 if TYPE_CHECKING:  # circular import at runtime; string annotation below
     from app.models.reminder import ReminderRecord
@@ -61,7 +69,7 @@ def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
 
-class EmailFactRecord(Base):
+class EmailFactRecord(UserOwnedMixin, Base):
     """One validated fact (currently always ``kind='bill'``) from one email."""
 
     __tablename__ = "email_facts"

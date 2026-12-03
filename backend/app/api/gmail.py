@@ -25,6 +25,11 @@ token file, then purge every Gmail-derived row in one transaction. The
 poll loop stays stopped afterwards — otherwise its next tick would write a
 fresh ``gmail_sync_state`` row — and a successful OAuth callback restarts
 it, so reconnecting resumes polling without an app restart.
+
+Not connected (#141): the sync service is built with
+``account_linked=GmailAuthService.has_token``, so the poll loop that starts
+with the app is a no-op until a token file exists (no state row, no Gmail
+call), and ``POST /gmail/sync`` answers 409 instead of recording a failure.
 """
 
 import logging
@@ -74,18 +79,24 @@ def _get_sync_service() -> GmailSyncService:
 
     The processor is the #132 pipeline (pre-filter → extractor → planner),
     so a real install stores facts and reminders; ``CountingProcessor``
-    remains only as the test default inside ``GmailSyncService``.
+    remains only as the test default inside ``GmailSyncService``. The same
+    auth service that supplies bearer tokens also answers "is an account
+    linked?" (#141), so both read one token file.
     """
     global _sync_service, _sync_http_client
     if _sync_service is None:
         _sync_http_client = httpx.AsyncClient(timeout=GMAIL_HTTP_TIMEOUT_SECONDS)
+        gmail_auth = GmailAuthService()
         connector = GmailRestConnector(
-            credentials=GmailAuthService(), http_client=_sync_http_client
+            credentials=gmail_auth, http_client=_sync_http_client
         )
         _sync_service = GmailSyncService(
             connector=connector,
             state_store=PostgresSyncStateStore(AsyncSessionLocal),
             processor=GmailPipelineProcessor(),
+            # has_token, not status().connected: a reauth_required token is
+            # still "linked" and must keep recording that state for the UI.
+            account_linked=gmail_auth.has_token,
         )
     return _sync_service
 
@@ -212,8 +223,14 @@ async def gmail_status() -> GmailStatusResponse:
 
 @router.post("/gmail/sync", response_model=GmailSyncTriggerResponse, status_code=202)
 async def gmail_sync() -> GmailSyncTriggerResponse:
-    """Run one sync now in the background; 409 if one is already running."""
+    """Run one sync now in the background.
+
+    409 when no account is connected (#141: nothing to sync is not a sync
+    failure, so no error is recorded) or when a sync is already running.
+    """
     _require_gmail_enabled()
+    if not GmailAuthService().has_token():
+        raise HTTPException(status_code=409, detail="Gmail is not connected")
     service = _get_sync_service()
     if service.is_syncing or _manual_task.is_running():
         raise HTTPException(status_code=409, detail="Gmail sync already running")

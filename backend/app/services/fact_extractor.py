@@ -29,6 +29,16 @@ Load-bearing decisions:
   where the hash covers the system prompt and output schema. Changing the
   prompt, schema or model therefore changes the version automatically and
   stored facts can be found and re-extracted.
+* **A user-owned fact is frozen (#145).** Once the user confirms or edits
+  the reminder built on a fact (``user_confirmed_at`` / ``user_edited_at``,
+  see :mod:`app.models.ownership`), :func:`save_fact` skips the row
+  entirely: not just the four editable fields but also evidence,
+  confidence, the receipt/autopay flags and ``extractor_version``. Partial
+  updates were rejected because they produce rows nobody vouched for: a
+  new ``confidence`` or ``is_paid_receipt`` would re-open or delete the
+  reminder the user just approved, and a new ``extractor_version`` beside
+  user-typed values would claim the model produced them. The stale version
+  is the honest record of what the user saw when they took ownership.
 """
 
 import hashlib
@@ -44,6 +54,7 @@ from uuid import UUID
 from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_ollama import ChatOllama
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
+from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -326,11 +337,16 @@ async def save_fact(
 
     Re-extracting a message (new prompt, full-sync fallback) updates the
     existing row — including ``extractor_version`` — and keeps its id, so
-    reminders linked to it survive. ``none`` and rejected results store
-    nothing. The caller owns the transaction (commit/rollback).
+    reminders linked to it survive. The exception is a **user-owned** row
+    (#145): the ``WHERE`` on the conflict branch makes the update a no-op,
+    so the user's confirmed or corrected values stay exactly as they left
+    them. ``none`` and rejected results store nothing. The caller owns the
+    transaction (commit/rollback).
 
     Returns:
-        The row id, or ``None`` when nothing was stored.
+        The row id (also for a user-owned row that was left untouched, so
+        the caller still plans its reminder), or ``None`` when nothing was
+        stored.
     """
     if result.kind != "bill" or result.confidence is None:
         return None
@@ -341,8 +357,29 @@ async def save_fact(
             source=source, source_message_id=message.message_id, kind="bill", **values
         )
         .on_conflict_do_update(
-            constraint="uq_email_facts_source_message_kind", set_=values
+            constraint="uq_email_facts_source_message_kind",
+            set_=values,
+            # Evaluated against the existing row, under its row lock.
+            where=~EmailFactRecord.user_owned(),
         )
         .returning(EmailFactRecord.id)
     )
-    return (await session.execute(stmt)).scalar_one()
+    fact_id = (await session.execute(stmt)).scalar_one_or_none()
+    return fact_id or await _frozen_fact_id(session, source, message.message_id)
+
+
+async def _frozen_fact_id(
+    session: AsyncSession, source: str, message_id: str
+) -> UUID | None:
+    """Id of the user-owned fact whose conflict update was skipped.
+
+    ``ON CONFLICT DO UPDATE … WHERE false`` returns no row, but the row is
+    still there (and locked by this transaction), so read its id back.
+    """
+    return await session.scalar(
+        select(EmailFactRecord.id).where(
+            EmailFactRecord.source == source,
+            EmailFactRecord.source_message_id == message_id,
+            EmailFactRecord.kind == "bill",
+        )
+    )

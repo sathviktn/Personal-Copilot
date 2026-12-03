@@ -32,6 +32,22 @@ Load-bearing decisions:
   the #72 provider marks the state ``error`` / ``reauth_required`` and
   the poll loop simply tries again next interval; once the user
   reconnects (token exchange clears the flag) the loop resumes on its own.
+* **A 401 gets exactly one forced refresh per sync (#143).** A grant
+  revoked at Google while the cached access token is still unexpired
+  answers 401 (:class:`GmailUnauthorized`). The first one in a sync asks
+  the connector to refresh and retries that call once: a dead grant then
+  raises :class:`GmailReauthRequired` (→ ``reauth_required``, so the card
+  offers Reconnect), a transient 401 recovers, and any further 401 in the
+  same sync is an ordinary error. No loop is possible: the allowance is a
+  boolean reset only at the start of ``run_sync``.
+* **Not connected is a no-op, not an error (#141).** With no linked
+  account (no token file) a sync returns ``error="not_connected"`` before
+  the first state write and before any connector call. The poll loop
+  starts with the app, so without this gate a never-connected install
+  recorded a failure and, after "Disconnect & delete", a restart re-created
+  the ``gmail_sync_state`` row ADR-009 promises is gone. The gate is an
+  injected ``account_linked`` callable so this module still depends on the
+  connector seam only, not on the OAuth service.
 * Clock, sleep, "now" and jitter are injectable so the tests assert on
   recorded delays instead of waiting.
 
@@ -61,6 +77,7 @@ from app.connectors.gmail import (
     GmailHistoryExpired,
     GmailMessage,
     GmailRateLimited,
+    GmailUnauthorized,
 )
 from app.core.config import settings
 from app.models.gmail_sync_state import SINGLETON_ID, GmailSyncStateRecord
@@ -70,6 +87,8 @@ logger = logging.getLogger(__name__)
 
 #: Value of ``last_error`` while the loop is paused waiting for a reconnect.
 REAUTH_REQUIRED = "reauth_required"
+#: ``SyncResult.error`` when no account is linked; never written to the DB.
+NOT_CONNECTED = "not_connected"
 
 #: Google's documented backoff cap ("typically 32 or 64 seconds").
 MAX_BACKOFF_SECONDS = 64.0
@@ -206,7 +225,22 @@ class _GetThrottle:
 
 
 class GmailSyncService:
-    """Full/partial Gmail sync with throttling, backoff and a poll loop."""
+    """Full/partial Gmail sync with throttling, backoff and a poll loop.
+
+    Constructor arguments (documented here so ``__init__`` stays inside the
+    40-line ratchet):
+
+    Args:
+        connector: Mailbox source (REST today; MCP-backed later).
+        state_store: Where the cursor/status row lives.
+        processor: Receives every new message; ``None`` → counting no-op.
+        lookback_days / max_gets_per_minute / poll_interval_seconds:
+            Override the ``GMAIL_*`` settings (tests).
+        account_linked: Returns whether an account is linked at all (a
+            token file exists, usable or not). ``False`` makes a sync a
+            no-op (#141). ``None`` → always assume linked (tests).
+        clock / sleep / now / jitter: Injectable time sources for tests.
+    """
 
     def __init__(
         self,
@@ -217,21 +251,13 @@ class GmailSyncService:
         lookback_days: int | None = None,
         max_gets_per_minute: int | None = None,
         poll_interval_seconds: float | None = None,
+        account_linked: Callable[[], bool] | None = None,
         clock: Callable[[], float] = time.monotonic,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
         jitter: Callable[[], float] = random.random,
     ) -> None:
-        """Wire the sync to a connector, a state store and a processor.
-
-        Args:
-            connector: Mailbox source (REST today; MCP-backed later).
-            state_store: Where the cursor/status row lives.
-            processor: Receives every new message; ``None`` → counting no-op.
-            lookback_days / max_gets_per_minute / poll_interval_seconds:
-                Override the ``GMAIL_*`` settings (tests).
-            clock / sleep / now / jitter: Injectable time sources for tests.
-        """
+        """Wire the sync to its seams; see the class docstring for each argument."""
         self._connector = connector
         self._store = state_store
         self._processor: MessageProcessor = processor or CountingProcessor()
@@ -241,6 +267,7 @@ class GmailSyncService:
             if poll_interval_seconds is not None
             else settings.gmail_poll_interval_minutes * 60.0
         )
+        self._account_linked = account_linked
         self._sleep = sleep
         self._now = now
         self._jitter = jitter
@@ -248,6 +275,8 @@ class GmailSyncService:
             max_gets_per_minute or settings.gmail_max_gets_per_minute, clock, sleep
         )
         self._lock = asyncio.Lock()
+        # True once this sync has used its single forced refresh (#143).
+        self._refresh_spent = False
 
     @property
     def is_syncing(self) -> bool:
@@ -265,13 +294,21 @@ class GmailSyncService:
 
         Never raises for sync failures: they land in the state row as
         ``status="error"`` / ``last_error`` and in the returned result.
+        With no linked account the sync is skipped entirely: nothing is
+        written and nothing is fetched (#141).
 
         Raises:
             GmailSyncBusy: another sync is already running.
         """
         if self._lock.locked():
             raise GmailSyncBusy("a Gmail sync is already running")
+        if self._account_linked is not None and not self._account_linked():
+            # Checked before the first save: "not connected" is not a sync
+            # failure, and the state row must not exist before a connect.
+            logger.debug("Gmail sync skipped: no account connected")
+            return SyncResult("partial", 0, None, NOT_CONNECTED)
         async with self._lock:
+            self._refresh_spent = False  # one forced refresh per sync (#143)
             state = await self._store.load()
             await self._store.save(replace(state, status="syncing"))
             try:
@@ -384,11 +421,24 @@ class GmailSyncService:
             raise
 
     async def _with_backoff(self, call: Callable[[], Awaitable[Any]]) -> Any:
-        """Retry ``call`` on :class:`GmailRateLimited` with exponential backoff."""
+        """Run one connector call under the retry policy.
+
+        :class:`GmailRateLimited` → exponential backoff, up to
+        ``MAX_RATE_LIMIT_RETRIES``. :class:`GmailUnauthorized` → one forced
+        credential refresh and one retry, at most once per sync (#143); a
+        second 401 propagates. A refresh that raises
+        :class:`GmailReauthRequired` propagates to ``run_sync``.
+        """
         attempt = 0
         while True:
             try:
                 return await call()
+            except GmailUnauthorized:
+                if self._refresh_spent:
+                    raise
+                self._refresh_spent = True
+                logger.info("Gmail answered 401; forcing one token refresh")
+                await self._connector.refresh_credentials()
             except GmailRateLimited:
                 attempt += 1
                 if attempt > MAX_RATE_LIMIT_RETRIES:
@@ -407,7 +457,13 @@ def _describe_error(exc: Exception) -> str:
     """
     if isinstance(exc, _ProcessorFailed):
         return str(exc)
-    if isinstance(exc, (httpx.HTTPError, GmailRateLimited, GmailHistoryExpired)):
+    connector_errors = (
+        httpx.HTTPError,
+        GmailRateLimited,
+        GmailHistoryExpired,
+        GmailUnauthorized,
+    )
+    if isinstance(exc, connector_errors):
         return f"{type(exc).__name__}: {exc}"[:300]
     return f"{type(exc).__name__} during Gmail sync"
 
@@ -417,6 +473,7 @@ class _ProcessorFailed(RuntimeError):
 
 
 __all__ = [
+    "NOT_CONNECTED",
     "REAUTH_REQUIRED",
     "CountingProcessor",
     "GmailSyncBusy",

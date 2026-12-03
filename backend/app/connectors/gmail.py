@@ -25,6 +25,12 @@ Design notes:
   / ``RESOURCE_EXHAUSTED`` and any 429 → :class:`GmailRateLimited` →
   exponential backoff. Every other HTTP error surfaces as the ordinary
   ``httpx.HTTPStatusError`` (a permission-denied 403 must not be retried).
+* **401 is reported, not handled (#143).** A 401 means Gmail rejected the
+  bearer token, typically because the grant was revoked while the cached
+  token still looked unexpired. The connector raises
+  :class:`GmailUnauthorized` and offers :meth:`refresh_credentials`; the
+  sync service decides *whether* to refresh and retry (once per sync), so
+  the retry budget lives next to the other retry policy, not here.
 * **Bodies.** The ``text/plain`` part wins; an HTML-only message is
   stripped to visible text by :func:`strip_html`. Attachments are ignored
   (PDF bills are the #84 stretch).
@@ -60,6 +66,15 @@ class GmailHistoryExpired(GmailConnectorError):
 
 class GmailRateLimited(GmailConnectorError):
     """Gmail asked us to back off (403 rate-limit reason or 429)."""
+
+
+class GmailUnauthorized(GmailConnectorError):
+    """Gmail answered 401: it no longer accepts the access token we sent.
+
+    Happens when the user revokes the app at Google while the cached token
+    still looks unexpired locally (#143). The sync reacts with one forced
+    refresh; the message never contains the token.
+    """
 
 
 @dataclass(frozen=True)
@@ -105,6 +120,17 @@ class GmailConnector(Protocol):
 
         Raises:
             GmailHistoryExpired: the cursor is outside Gmail's history window.
+        """
+        ...
+
+    async def refresh_credentials(self) -> None:
+        """Replace the credentials after a :class:`GmailUnauthorized` (#143).
+
+        Every read method may raise :class:`GmailUnauthorized`; the caller
+        invokes this at most once per sync and then retries the read.
+
+        Raises:
+            GmailReauthRequired: the grant is dead; the user must reconnect.
         """
         ...
 
@@ -167,6 +193,15 @@ class GmailRestConnector:
             if not page_token:
                 return HistoryPage(message_ids=tuple(seen), history_id=history_id)
 
+    async def refresh_credentials(self) -> None:
+        """Force a token refresh through the #72 seam; the token is not kept here.
+
+        ``invalid_grant`` surfaces as :class:`GmailReauthRequired` (and is
+        persisted by the provider). The next ``_get_json`` asks the provider
+        again and so picks up the refreshed token.
+        """
+        await self._credentials.get_access_token(self._http, force_refresh=True)
+
     async def _get_json(
         self, url: str, params: dict[str, Any], *, history: bool = False
     ) -> dict[str, Any]:
@@ -176,6 +211,10 @@ class GmailRestConnector:
             url, headers={"Authorization": f"Bearer {token}"}, params=params
         )
         status = int(response.status_code)
+        if status == 401:
+            # Fixed text on purpose: nothing from the request (which carries
+            # the bearer token) may reach logs or the sync-state row.
+            raise GmailUnauthorized("Gmail rejected the access token (HTTP 401)")
         if history and status == 404:
             raise GmailHistoryExpired("stored historyId is outside Gmail's history")
         if status == 429 or (status == 403 and _is_rate_limit(response)):

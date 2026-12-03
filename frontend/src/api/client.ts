@@ -492,7 +492,7 @@ export const api = {
   /** Fetch the Gmail OAuth URL (also the Reconnect flow after weekly expiry). */
   gmailAuthUrl: () => request<GmailAuthUrlResponse>("/gmail/auth/url"),
 
-  /** Start one Gmail sync in the background; 409 if one is already running. */
+  /** Start one Gmail sync in the background; 409 if one is already running or no account is connected. */
   gmailSyncNow: () =>
     request<GmailSyncTriggerResponse>("/gmail/sync", { method: "POST" }),
 

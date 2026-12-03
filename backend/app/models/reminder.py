@@ -19,8 +19,17 @@ Design notes:
   deleting Gmail-derived facts removes reminders in the same statement.
 * ``remind_at`` is computed in ``Australia/Melbourne`` and stored as UTC
   (``timestamptz``), consistent with every other timestamp.
+* **User ownership (#145).** ``user_confirmed_at`` / ``user_edited_at``
+  (from :class:`~app.models.ownership.UserOwnedMixin`) record that the
+  user confirmed or edited this reminder. The planner never rewrites,
+  demotes or deletes a stamped row, so a re-delivered or duplicate email
+  cannot send it back to ``needs_review``. This is separate from the
+  user-owned *states* (``done | dismissed | snoozed``): a confirmed
+  reminder is still ``scheduled``/``due`` and still flipped by the
+  scheduler tick.
 
-Schema is owned by Alembic (revision ``0002_proactive_tables``).
+Schema is owned by Alembic (revisions ``0002_proactive_tables`` and
+``0003_user_ownership_stamps``).
 """
 
 from datetime import date, datetime, timezone
@@ -43,6 +52,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
 from app.models.email_fact import EmailFactRecord
+from app.models.ownership import UserOwnedMixin
 
 #: Allowed values for ``ReminderRecord.state``.
 REMINDER_STATES: tuple[str, ...] = (
@@ -60,7 +70,7 @@ def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
 
-class ReminderRecord(Base):
+class ReminderRecord(UserOwnedMixin, Base):
     """One reminder in the Upcoming panel, planned from an ``EmailFactRecord``."""
 
     __tablename__ = "reminders"
