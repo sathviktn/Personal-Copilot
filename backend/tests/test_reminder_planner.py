@@ -465,6 +465,111 @@ async def test_amount_change_replaces_stale_reminder(plan_session) -> None:
 
 
 # ---------------------------------------------------------------------------
+# User ownership (#145): a confirmed or edited reminder is not the planner's
+# ---------------------------------------------------------------------------
+
+OWNERSHIP_STAMPS = ["user_confirmed_at", "user_edited_at"]
+
+
+@pytest.mark.parametrize("stamp", OWNERSHIP_STAMPS)
+async def test_replanning_never_demotes_a_user_owned_reminder(
+    plan_session, stamp: str
+) -> None:
+    """The fact is still low-confidence, but the user has vouched for it."""
+    (fact_id,) = await store(plan_session, make_fact("own-low", confidence="low"))
+    p = planner()
+    reminder = await p.plan(plan_session, fact_id)
+    assert reminder is not None and reminder.state == "needs_review"
+    reminder.state = "scheduled"  # what the API's confirm does
+    setattr(reminder, stamp, NOW)
+    await plan_session.commit()
+
+    again = await p.plan(plan_session, fact_id)
+    await plan_session.commit()
+
+    assert again is not None and again.id == reminder.id
+    assert again.state == "scheduled"
+
+
+@pytest.mark.parametrize("stamp", OWNERSHIP_STAMPS)
+async def test_duplicate_fact_does_not_rewrite_a_user_owned_reminder(
+    plan_session, stamp: str
+) -> None:
+    """A second email with the same four values hits the same dedupe key;
+    on a user-owned row that conflict must change nothing at all."""
+    first_id, dup_id = await store(
+        plan_session,
+        make_fact("own-first"),
+        make_fact("own-dup", confidence="low", is_autopay=True),
+    )
+    p = planner()
+    reminder = await p.plan(plan_session, first_id)
+    assert reminder is not None
+    setattr(reminder, stamp, NOW)
+    await plan_session.commit()
+    title, remind_at, updated_at = (
+        reminder.title,
+        reminder.remind_at,
+        reminder.updated_at,
+    )
+
+    again = await p.plan(plan_session, dup_id)
+    await plan_session.commit()
+
+    assert again is not None and again.id == reminder.id
+    assert again.state == "scheduled"  # not needs_review from the low dup
+    assert again.title == title  # no "(autopay)" label from the dup
+    assert again.remind_at == remind_at
+    assert again.updated_at == updated_at
+    assert len(await reminders_for(plan_session, first_id, dup_id)) == 1
+
+
+async def test_changed_fact_never_replaces_a_user_owned_reminder(
+    plan_session,
+) -> None:
+    """Defence in depth: even if a fact changed under a user-owned reminder
+    (``save_fact`` prevents it), the planner neither deletes the reminder
+    nor plants a second one beside it."""
+    (fact_id,) = await store(plan_session, make_fact("own-changed"))
+    p = planner()
+    reminder = await p.plan(plan_session, fact_id)
+    assert reminder is not None
+    reminder.user_confirmed_at = NOW
+    fact = await plan_session.get(EmailFactRecord, fact_id)
+    assert fact is not None
+    fact.amount = Decimal("190.00")
+    await plan_session.commit()
+    title = reminder.title
+
+    again = await p.plan(plan_session, fact_id)
+    await plan_session.commit()
+
+    assert again is not None and again.id == reminder.id
+    assert again.title == title
+    assert [r.id for r in await reminders_for(plan_session, fact_id)] == [reminder.id]
+
+
+async def test_user_owned_reminder_survives_its_fact_becoming_a_receipt(
+    plan_session,
+) -> None:
+    (fact_id,) = await store(plan_session, make_fact("own-receipt"))
+    p = planner()
+    reminder = await p.plan(plan_session, fact_id)
+    assert reminder is not None
+    reminder.user_edited_at = NOW
+    fact = await plan_session.get(EmailFactRecord, fact_id)
+    assert fact is not None
+    fact.is_paid_receipt = True
+    await plan_session.commit()
+
+    again = await p.plan(plan_session, fact_id)
+    await plan_session.commit()
+
+    assert again is not None and again.id == reminder.id
+    assert len(await reminders_for(plan_session, fact_id)) == 1
+
+
+# ---------------------------------------------------------------------------
 # Public timing/identity helpers shared with the Reminders API (#79)
 # ---------------------------------------------------------------------------
 

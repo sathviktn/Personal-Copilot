@@ -25,6 +25,21 @@ Load-bearing decisions:
   same fact created under its old key, then upserts under the new one, so a
   corrected bill replaces its stale reminder instead of sitting beside it.
   Rows created by *other* facts are left alone.
+* **A user-owned reminder is not the planner's any more (#145).** When the
+  user confirms or edits a reminder the API stamps it
+  (``user_confirmed_at`` / ``user_edited_at``, see
+  :mod:`app.models.ownership`). From then on the planner changes nothing
+  on that row: no demotion to ``needs_review``, no refreshed title or
+  ``remind_at``, no delete-and-replace. Two code paths enforce it, because
+  a stamped row can be reached two ways. Planning the reminder's *own*
+  fact again (the same message re-delivered by a full sync) returns the
+  row before any decision is made. Planning a *different* fact that
+  dedupes onto it (a final notice for the same bill) reaches the upsert,
+  whose ``DO UPDATE … WHERE`` skips stamped rows inside the same
+  statement that would have overwritten them. ``scheduled → due`` still
+  happens: that flip belongs to the scheduler tick, not to planning.
+  This is a different axis from the user-owned *states* above, where a
+  duplicate may still refresh the fields of a ``done`` row.
 
 The caller owns the transaction: ``plan`` flushes but never commits, so the
 pipeline processor (#132) can save the fact and plan its reminder atomically.
@@ -39,7 +54,7 @@ from decimal import Decimal
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import case, delete, func
+from sqlalchemy import ColumnElement, case, delete, func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -147,10 +162,15 @@ class ReminderPlanner:
             The reminder row, or ``None`` when the fact doesn't exist or is a
             paid receipt (receipts never produce a reminder; any reminder this
             fact made before re-extraction flipped it to a receipt is removed).
+            A reminder the user has confirmed or edited is returned unchanged.
         """
         fact = await session.get(EmailFactRecord, fact_id)
         if fact is None:
             return None
+        owned = await self._user_owned_reminder(session, fact.id)
+        if owned is not None:
+            logger.info("reminder %s is user-owned; not re-planned", owned.id)
+            return owned
         if fact.is_paid_receipt:
             await self._drop_stale(session, fact.id, keep_key=None)
             return None
@@ -161,6 +181,21 @@ class ReminderPlanner:
             "planned reminder %s for fact %s: %s", reminder_id, fact.id, decision.state
         )
         return await session.get(ReminderRecord, reminder_id, populate_existing=True)
+
+    async def _user_owned_reminder(
+        self, session: AsyncSession, fact_id: UUID
+    ) -> ReminderRecord | None:
+        """The reminder of this fact that the user confirmed or edited, if any.
+
+        Checked before the receipt and stale-key branches so neither can
+        delete a row the user owns, whatever happened to the fact since.
+        """
+        stmt = (
+            select(ReminderRecord)
+            .where(ReminderRecord.fact_id == fact_id, ReminderRecord.user_owned())
+            .execution_options(populate_existing=True)
+        )
+        return (await session.execute(stmt)).scalars().first()
 
     def _decide(self, fact: EmailFactRecord) -> _Plan:
         """Pick key, dates and state for a (non-receipt) fact."""
@@ -220,6 +255,8 @@ class ReminderPlanner:
         Done in SQL rather than read-then-write so two emails for the same bill
         planned concurrently can't both insert. ``fact_id`` is not updated, so
         the reminder keeps citing the first email; user-owned states survive.
+        A row the user confirmed or edited is skipped by the ``WHERE`` (#145),
+        which Postgres evaluates on the conflicting row while it is locked.
         """
         stmt = insert(ReminderRecord).values(
             fact_id=fact_id,
@@ -230,10 +267,6 @@ class ReminderPlanner:
             state=p.state,
             overdue=p.overdue,
         )
-        keep_user_state = case(
-            (ReminderRecord.state.in_(USER_OWNED_STATES), ReminderRecord.state),
-            else_=stmt.excluded.state,
-        )
         upsert = stmt.on_conflict_do_update(
             constraint="uq_reminders_dedupe_key",
             set_={
@@ -241,11 +274,25 @@ class ReminderPlanner:
                 "due_date": stmt.excluded.due_date,
                 "remind_at": stmt.excluded.remind_at,
                 "overdue": stmt.excluded.overdue,
-                "state": keep_user_state,
+                "state": _keep_user_state(stmt.excluded.state),
                 "updated_at": func.now(),  # Core upsert skips the ORM onupdate
             },
+            where=~ReminderRecord.user_owned(),
         ).returning(ReminderRecord.id)
-        return (await session.execute(upsert)).scalar_one()
+        reminder_id = (await session.execute(upsert)).scalar_one_or_none()
+        if reminder_id is not None:
+            return reminder_id
+        # A skipped conflict returns no row: the user-owned reminder stands.
+        by_key = select(ReminderRecord.id).where(ReminderRecord.dedupe_key == p.key)
+        return (await session.execute(by_key)).scalar_one()
+
+
+def _keep_user_state(planned: ColumnElement[str]) -> ColumnElement[str]:
+    """SQL ``CASE``: keep ``done``/``dismissed``/``snoozed``, else take ``planned``."""
+    return case(
+        (ReminderRecord.state.in_(USER_OWNED_STATES), ReminderRecord.state),
+        else_=planned,
+    )
 
 
 def fact_dedupe_key(fact: EmailFactRecord) -> str:
