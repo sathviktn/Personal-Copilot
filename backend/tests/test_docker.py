@@ -11,6 +11,8 @@ import json
 import re
 from pathlib import Path
 
+import yaml
+
 BACKEND_DOCKERFILE = Path(__file__).resolve().parents[1] / "Dockerfile"
 
 
@@ -63,30 +65,65 @@ IMAGE_FILES = [
 ]
 
 
+def _dockerfile_refs(path: Path) -> list[str]:
+    """Image refs from FROM / COPY --from= lines, skipping build-stage aliases."""
+    stages: set[str] = set()
+    refs: list[str] = []
+    for raw in path.read_text().splitlines():
+        tokens = raw.split("#", 1)[0].split()
+        if not tokens:
+            continue
+        keyword = tokens[0].upper()
+        if keyword == "FROM":
+            args = [t for t in tokens[1:] if not t.startswith("--")]
+            if not args:
+                continue
+            refs.append(args[0])
+            if len(args) >= 3 and args[1].upper() == "AS":
+                stages.add(args[2].lower())
+        elif keyword == "COPY":
+            for token in tokens[1:]:
+                if token.startswith("--from="):
+                    source = token.split("=", 1)[1]
+                    if source.lower() not in stages and not source.isdigit():
+                        refs.append(source)
+    return refs
+
+
 def _image_refs() -> list[tuple[str, str]]:
-    """(file, image ref) for every FROM / COPY --from= / compose image: entry."""
-    pattern = re.compile(
-        r"^\s*(?:FROM\s+(?:--platform=\S+\s+)?|COPY\s+--from=|image:\s*)([^\s/]*[./][^\s]+|[a-z0-9-]+:[^\s]+)",
-        re.MULTILINE,
-    )
+    """(file, image ref) for every image the Dockerfiles and compose use."""
     refs = []
     for path in IMAGE_FILES:
-        for ref in pattern.findall(path.read_text()):
-            if ":" in ref or "/" in ref:  # skip build-stage aliases like `build`
-                refs.append((path.name, ref))
+        if path.suffix in {".yml", ".yaml"}:
+            services = (yaml.safe_load(path.read_text()) or {}).get("services", {})
+            found = [str(svc["image"]) for svc in services.values() if "image" in svc]
+        else:
+            found = _dockerfile_refs(path)
+        refs.extend((path.name, ref.strip("\"'")) for ref in found)
     return refs
+
+
+def _tag(ref: str) -> str:
+    """The tag of ``registry/repo:tag`` (``""`` if none; digests count as pinned)."""
+    if "@sha256:" in ref:
+        return "digest"
+    last = ref.rsplit("/", 1)[-1]
+    return last.rsplit(":", 1)[1] if ":" in last else ""
 
 
 def test_no_image_uses_latest_or_an_implicit_tag() -> None:
     """``:latest`` (or no tag) makes builds non-reproducible (#20)."""
-    for name, ref in _image_refs():
-        tag = ref.rsplit(":", 1)[1] if ":" in ref.rsplit("/", 1)[-1] else ""
+    refs = _image_refs()
+    assert len(refs) >= 4, refs  # python, uv, node, nginx, pgvector
+    for name, ref in refs:
+        assert "$" not in ref, f"{name}: {ref} is a variable, not a pinned image"
+        tag = _tag(ref)
         assert tag and tag != "latest", f"{name}: {ref} has no pinned tag"
 
 
 def test_uv_and_nginx_are_pinned_to_exact_versions() -> None:
     """Tool and server images use exact versions so Dependabot bumps are explicit."""
-    refs = dict((ref.split(":")[0], ref.split(":")[1]) for _, ref in _image_refs())
+    refs = {ref.rsplit(":", 1)[0]: _tag(ref) for _, ref in _image_refs()}
     assert re.fullmatch(r"\d+\.\d+\.\d+", refs["ghcr.io/astral-sh/uv"])
     nginx = re.fullmatch(r"(\d+)\.(\d+)\.\d+-alpine", refs["nginx"])
     assert nginx, refs["nginx"]
