@@ -16,9 +16,10 @@ live in the same table while future optimisations can skip unchanged files.
 import asyncio
 import hashlib
 import logging
-from collections.abc import Callable, Iterable
+from collections.abc import Awaitable, Callable, Iterable, Sequence
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import TypeVar
 from uuid import UUID
 
 from langchain_core.documents import Document
@@ -41,6 +42,9 @@ logger = logging.getLogger(__name__)
 # and ``files_done`` is 1..files_total.
 ProgressCallback = Callable[[str, int, int], None]
 EMBEDDING_BATCH_SIZE = 32
+
+# Item type for _gather_with_progress (a Path or a (file_path, chunks) pair).
+T = TypeVar("T")
 
 
 def _sanitize_chunk_text(text: str) -> str:
@@ -67,42 +71,72 @@ def chunk_documents(
     Returns:
         A flat list of enriched chunk ``Document`` objects.
     """
+    splitter = _make_splitter(chunk_size, chunk_overlap)
+    indexed_at = datetime.now(timezone.utc)
+    chunks: list[Document] = []
+    for src, docs_for_file in _group_by_source(documents).items():
+        chunks.extend(
+            _chunk_file(
+                splitter, src, docs_for_file, indexed_at, source_type, namespace
+            )
+        )
+    return chunks
+
+
+def _make_splitter(
+    chunk_size: int | None, chunk_overlap: int | None
+) -> RecursiveCharacterTextSplitter:
+    """Build the splitter, falling back to configured sizes; reject bad windows."""
     effective_size = chunk_size if chunk_size is not None else settings.chunk_size
     effective_overlap = (
         chunk_overlap if chunk_overlap is not None else settings.chunk_overlap
     )
     if effective_overlap >= effective_size:
         raise ValueError("chunk_overlap must be smaller than chunk_size")
-
-    splitter = RecursiveCharacterTextSplitter(
+    return RecursiveCharacterTextSplitter(
         chunk_size=effective_size,
         chunk_overlap=effective_overlap,
     )
-    indexed_at = datetime.now(timezone.utc)
 
+
+def _group_by_source(documents: Iterable[Document]) -> dict[str, list[Document]]:
+    """Group loader output by ``metadata["source"]``, preserving order.
+
+    PDF loaders emit one document per page; grouping lets ``chunk_index``
+    run continuously across a file's pages and restart per file.
+    """
     by_file: dict[str, list[Document]] = {}
     for doc in documents:
         src = doc.metadata.get("source", "unknown")
         by_file.setdefault(src, []).append(doc)
+    return by_file
 
+
+def _chunk_file(
+    splitter: RecursiveCharacterTextSplitter,
+    src: str,
+    docs_for_file: list[Document],
+    indexed_at: datetime,
+    source_type: str,
+    namespace: str,
+) -> list[Document]:
+    """Split one file's documents and stamp per-chunk metadata."""
+    file_hash = _hash_documents(docs_for_file)
     chunks: list[Document] = []
-    for src, docs_for_file in by_file.items():
-        idx = 0
-        file_hash = _hash_documents(docs_for_file)
-        for doc in docs_for_file:
-            page = doc.metadata.get("page")
-            page_number = page + 1 if isinstance(page, int) else 1
-            for chunk in splitter.split_documents([doc]):
-                chunk.page_content = _sanitize_chunk_text(chunk.page_content)
-                chunk.metadata["file_path"] = src
-                chunk.metadata["page_number"] = page_number
-                chunk.metadata["chunk_index"] = idx
-                chunk.metadata["indexed_at"] = indexed_at
-                chunk.metadata["source_type"] = source_type
-                chunk.metadata["namespace"] = namespace
-                chunk.metadata["file_hash"] = file_hash
-                chunks.append(chunk)
-                idx += 1
+    for doc in docs_for_file:
+        page = doc.metadata.get("page")
+        # Loaders use 0-based ``page``; citations show 1-based page numbers.
+        page_number = page + 1 if isinstance(page, int) else 1
+        for chunk in splitter.split_documents([doc]):
+            chunk.page_content = _sanitize_chunk_text(chunk.page_content)
+            chunk.metadata["file_path"] = src
+            chunk.metadata["page_number"] = page_number
+            chunk.metadata["chunk_index"] = len(chunks)
+            chunk.metadata["indexed_at"] = indexed_at
+            chunk.metadata["source_type"] = source_type
+            chunk.metadata["namespace"] = namespace
+            chunk.metadata["file_hash"] = file_hash
+            chunks.append(chunk)
     return chunks
 
 
@@ -137,6 +171,67 @@ async def _embed_chunks_batched(
         )
         vectors.extend(batch_vectors)
     return vectors
+
+
+async def _bootstrap_schema() -> None:
+    """Upgrade the schema before writing.
+
+    Service-level tests and scripts call ingestion outside the FastAPI
+    lifespan, so ingestion bootstraps/upgrades the local schema itself.
+    Imported lazily so this module stays importable without a database.
+    """
+    from app.core.database import init_db
+
+    await init_db()
+
+
+async def _gather_with_progress(
+    items: Sequence[T],
+    worker: Callable[[T], Awaitable[dict]],
+    progress: ProgressCallback | None,
+    total: int,
+) -> list[dict]:
+    """Run ``worker`` over ``items`` with bounded concurrency and progress.
+
+    At most ``INGEST_CONCURRENCY`` workers run at once. After each one
+    finishes, ``progress(result["file_path"], done, total)`` fires with a
+    monotonically increasing ``done`` (safe without a lock: the increment
+    and read happen with no ``await`` between them on one event loop).
+    """
+    semaphore = asyncio.Semaphore(settings.ingest_concurrency)
+    completed = 0
+
+    async def run(item: T) -> dict:
+        nonlocal completed
+        async with semaphore:
+            result = await worker(item)
+        completed += 1
+        if progress is not None:
+            progress(result["file_path"], completed, total)
+        return result
+
+    return list(await asyncio.gather(*(run(item) for item in items)))
+
+
+def _file_result(file_path: str, chunks: int = 0, error: str | None = None) -> dict:
+    """Per-file outcome row: ``ingested`` unless an ``error`` is given."""
+    return {
+        "file_path": file_path,
+        "status": "failed" if error is not None else "ingested",
+        "chunks": chunks,
+        "error": error,
+    }
+
+
+def _summarize_file_results(file_results: list[dict]) -> dict:
+    """Fold per-file results into the service's ``{status, documents, ...}``."""
+    ingested = [item for item in file_results if item["status"] == "ingested"]
+    return {
+        "status": "ok" if len(ingested) == len(file_results) else "partial",
+        "documents": len(ingested),
+        "chunks": sum(item["chunks"] for item in ingested),
+        "files": file_results,
+    }
 
 
 class IngestService:
@@ -181,20 +276,10 @@ class IngestService:
                 source_id=source_id,
             )
             logger.info("ingested file %s with %s chunks", relative_path, len(chunks))
-            return {
-                "file_path": relative_path,
-                "status": "ingested",
-                "chunks": len(chunks),
-                "error": None,
-            }
+            return _file_result(relative_path, chunks=len(chunks))
         except Exception as exc:
             logger.exception("failed to ingest file %s", relative_path)
-            return {
-                "file_path": relative_path,
-                "status": "failed",
-                "chunks": 0,
-                "error": str(exc),
-            }
+            return _file_result(relative_path, error=str(exc))
 
     async def _replace_file_chunks(
         self,
@@ -302,48 +387,25 @@ class IngestService:
         if not files:
             return {"status": "ok", "documents": 0, "chunks": 0, "files": []}
 
-        # Service-level tests and scripts can call ingestion outside the
-        # FastAPI lifespan, so bootstrap/upgrade the local schema here too.
-        from app.core.database import init_db
-
-        await init_db()
+        await _bootstrap_schema()
         embeddings = get_embeddings()
-        semaphore = asyncio.Semaphore(settings.ingest_concurrency)
-        counter_lock = asyncio.Lock()
-        completed_count = 0
 
-        async def ingest_with_limit(file_path: Path) -> dict:
-            """Ingest one file while respecting the folder-level concurrency cap."""
-            nonlocal completed_count
-            async with semaphore:
-                result = await self._ingest_file(
-                    file_path=file_path,
-                    connector=connector,
-                    embeddings=embeddings,
-                    source_type=source_type,
-                    namespace=namespace,
-                    chunk_size=chunk_size,
-                    chunk_overlap=chunk_overlap,
-                    source_id=source_id,
-                )
-            async with counter_lock:
-                completed_count += 1
-                done_idx = completed_count
-            if progress is not None:
-                progress(result["file_path"], done_idx, total_files)
-            return result
+        async def ingest_one(file_path: Path) -> dict:
+            return await self._ingest_file(
+                file_path=file_path,
+                connector=connector,
+                embeddings=embeddings,
+                source_type=source_type,
+                namespace=namespace,
+                chunk_size=chunk_size,
+                chunk_overlap=chunk_overlap,
+                source_id=source_id,
+            )
 
-        file_results = await asyncio.gather(
-            *(ingest_with_limit(file_path) for file_path in files)
+        file_results = await _gather_with_progress(
+            files, ingest_one, progress, total_files
         )
-        ingested = [item for item in file_results if item["status"] == "ingested"]
-        status = "ok" if len(ingested) == len(file_results) else "partial"
-        return {
-            "status": status,
-            "documents": len(ingested),
-            "chunks": sum(item["chunks"] for item in ingested),
-            "files": file_results,
-        }
+        return _summarize_file_results(file_results)
 
     async def ingest_source(
         self,
@@ -399,64 +461,40 @@ class IngestService:
         if not chunks:
             return {"status": "ok", "documents": 0, "chunks": 0, "files": []}
 
-        from app.core.database import init_db
-
-        await init_db()
+        await _bootstrap_schema()
         embeddings = get_embeddings()
-        semaphore = asyncio.Semaphore(settings.ingest_concurrency)
-        counter_lock = asyncio.Lock()
-        completed_count = 0
 
-        async def ingest_prepared_file(
-            file_path: str,
-            file_chunks: list[Document],
-        ) -> dict:
-            """Embed and persist one already-chunked file with bounded concurrency."""
-            nonlocal completed_count
-            try:
-                async with semaphore:
-                    vectors = await _embed_chunks_batched(file_chunks, embeddings)
-                    await self._replace_file_chunks(
-                        relative_path=file_path,
-                        namespace=namespace,
-                        source_type=file_chunks[0].metadata["source_type"],
-                        chunks=file_chunks,
-                        vectors=vectors,
-                        source_id=source_id,
-                    )
-                result = {
-                    "file_path": file_path,
-                    "status": "ingested",
-                    "chunks": len(file_chunks),
-                    "error": None,
-                }
-            except Exception as exc:
-                logger.exception("failed to ingest prepared chunks for %s", file_path)
-                result = {
-                    "file_path": file_path,
-                    "status": "failed",
-                    "chunks": 0,
-                    "error": str(exc),
-                }
-            async with counter_lock:
-                completed_count += 1
-                done_idx = completed_count
-            if progress is not None:
-                progress(file_path, done_idx, total_files)
-            return result
-
-        file_results = await asyncio.gather(
-            *(
-                ingest_prepared_file(file_path, file_chunks)
-                for file_path, file_chunks in by_file.items()
+        async def ingest_one(item: tuple[str, list[Document]]) -> dict:
+            file_path, file_chunks = item
+            return await self._ingest_prepared_file(
+                file_path, file_chunks, embeddings, namespace, source_id
             )
-        )
 
-        ingested = [item for item in file_results if item["status"] == "ingested"]
-        status = "ok" if len(ingested) == len(file_results) else "partial"
-        return {
-            "status": status,
-            "documents": len(ingested),
-            "chunks": sum(item["chunks"] for item in ingested),
-            "files": file_results,
-        }
+        file_results = await _gather_with_progress(
+            list(by_file.items()), ingest_one, progress, total_files
+        )
+        return _summarize_file_results(file_results)
+
+    async def _ingest_prepared_file(
+        self,
+        file_path: str,
+        file_chunks: list[Document],
+        embeddings: OllamaEmbeddings,
+        namespace: str,
+        source_id: UUID | None,
+    ) -> dict:
+        """Embed and persist one already-chunked file; report, never raise."""
+        try:
+            vectors = await _embed_chunks_batched(file_chunks, embeddings)
+            await self._replace_file_chunks(
+                relative_path=file_path,
+                namespace=namespace,
+                source_type=file_chunks[0].metadata["source_type"],
+                chunks=file_chunks,
+                vectors=vectors,
+                source_id=source_id,
+            )
+        except Exception as exc:
+            logger.exception("failed to ingest prepared chunks for %s", file_path)
+            return _file_result(file_path, error=str(exc))
+        return _file_result(file_path, chunks=len(file_chunks))
