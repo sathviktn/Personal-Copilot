@@ -20,6 +20,15 @@ Load-bearing decisions:
   ``overdue`` with the planner's public helpers. An edit that turns this
   bill into one that already has a reminder hits ``uq_reminders_dedupe_key``
   and becomes a 409 instead of a duplicate.
+* **Confirm and edit take ownership (#145).** Both stamp the reminder
+  *and* its fact (``user_confirmed_at`` / ``user_edited_at``, see
+  :mod:`app.models.ownership`) in the same transaction as the change
+  itself. Those stamps are what stop a later re-extraction of the same
+  email, or a duplicate notice for the same bill, from overwriting the
+  correction or sending the reminder back to ``needs_review``. The time
+  comes from the planner's clock, like every other "now" in this module.
+  ``done``/``dismiss``/``snooze`` set no stamp: the state they write is
+  already user-owned in the planner.
 * **Row lock.** PATCH reads with ``SELECT … FOR UPDATE`` so the 60-second
   scheduler tick cannot flip the row between our state check and our write.
 
@@ -120,6 +129,8 @@ def _to_out(reminder: ReminderRecord, fact: EmailFactRecord) -> ReminderOut:
         received_at=fact.received_at,
         gmail_message_id=fact.source_message_id,
         gmail_thread_id=fact.source_thread_id,
+        user_confirmed_at=reminder.user_confirmed_at,
+        user_edited_at=reminder.user_edited_at,
         created_at=reminder.created_at,
         updated_at=reminder.updated_at,
     )
@@ -197,6 +208,7 @@ def _confirm(
         )
     reminder.due_date = fact.due_date
     _retime(reminder, planner.timing_for(fact.due_date), set_state=True)
+    reminder.user_confirmed_at = fact.user_confirmed_at = planner.clock()
 
 
 def _edit(
@@ -214,6 +226,9 @@ def _edit(
         value = getattr(edit, field)
         if value is not None:
             setattr(fact, field, value)
+    # From here the fact holds user-typed values: freeze it and the reminder
+    # against re-extraction (#145).
+    reminder.user_edited_at = fact.user_edited_at = planner.clock()
     reminder.title = fact_title(fact)
     reminder.dedupe_key = fact_dedupe_key(fact)
     if fact.due_date is not None:

@@ -387,6 +387,10 @@ class ReminderOut(BaseModel):
     ``received_at``, Gmail ids) come from the reminder's ``email_facts`` row;
     the rest are the reminder's own columns. ``amount`` is a decimal *string*
     (``"184.20"``) so money is never rounded through a JSON float.
+
+    ``user_confirmed_at`` / ``user_edited_at`` (#145) are ``null`` until the
+    user confirms or edits the reminder; once either is set, re-extraction
+    of the email no longer changes it.
     """
 
     id: UUID
@@ -408,6 +412,8 @@ class ReminderOut(BaseModel):
     received_at: datetime
     gmail_message_id: str
     gmail_thread_id: str
+    user_confirmed_at: datetime | None = None
+    user_edited_at: datetime | None = None
     created_at: datetime
     updated_at: datetime
 
