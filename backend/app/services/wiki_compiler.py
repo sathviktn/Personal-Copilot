@@ -107,6 +107,10 @@ class OllamaWikiLLM:
             model=settings.llm_model,
             base_url=settings.ollama_base_url,
             temperature=0,
+            # Compile makes one call per source file, so hidden thinking
+            # multiplies; the prompt's /no_think marker alone is ignored
+            # by current Ollama (#155).
+            reasoning=False,
         )
         response = await llm.ainvoke(prompt)
         return str(response.content).strip()

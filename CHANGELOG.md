@@ -34,6 +34,9 @@ extraction eval, but not yet run end to end against a live Gmail account (#153).
 - Phase 3 work now branches from `phase-3`; `CLAUDE.md` reflects the new modules, settings and test counts (#83).
 
 ### Fixed
+Found by the core end-to-end pass on the real app:
+- **Chat answers are about ten times faster.** `qwen3` was still writing a hidden chain of thought before every answer, because current Ollama ignores the `/no_think` prompt marker. The chat answerer, HyDE and the wiki compiler now disable thinking through the API (`ChatOllama(reasoning=False)`), as the bill extractor already did. Measured on the reference machine: a warm one-sentence answer went from 17–27 s to 1.5–5 s (#155).
+
 Found by the M5 docs audit (#83) and fixed before release:
 - Gmail sync no longer records an error before any account is connected: with no token file the poll loop is a no-op (no `gmail_sync_state` row, no Gmail call), `POST /gmail/sync` answers `409 Gmail is not connected`, and the Gmail card shows "Not connected" with no failure line. After Disconnect & delete the table stays empty across restarts (#141).
 - A Gmail grant revoked at Google while the cached access token is still valid now shows **Reconnect Gmail**: a 401 from the Gmail API triggers one forced token refresh per sync, and `invalid_grant` on that refresh sets `reauth_required` (#143).

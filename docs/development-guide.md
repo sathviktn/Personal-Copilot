@@ -15,7 +15,7 @@ How to run the Personal Copilot test suite, lint checks, dev server, and Phase 2
 | `chunk_overlap` | `50` | Characters of overlap between adjacent chunks |
 | `ollama_base_url` | `http://localhost:11434` | Local Ollama daemon — **minimum version 0.23** (tested; check with `ollama --version` or `ollama_version` in `GET /health`) |
 | `embed_model` | `nomic-embed-text` | Pulled via `ollama pull nomic-embed-text` (768-dim) |
-| `llm_model` | `qwen3:14b` | Pulled via `ollama pull qwen3:14b` — use `/no_think` for fast replies |
+| `llm_model` | `qwen3:14b` | Pulled via `ollama pull qwen3:14b`. A reasoning model: every call site passes `reasoning=False` (Ollama's `think` parameter) so it answers directly; the `/no_think` prompt marker alone is ignored by current Ollama and costs ~20 s per answer (#155) |
 | `postgres_dsn` | `postgresql://copilot:copilot@localhost:5432/copilot` | Docker-compose default |
 | `hybrid_search_enabled` | `true` | Fuse pgvector + Postgres full-text rankings with RRF |
 | `rrf_k` | `60` | RRF constant (Cormack et al., SIGIR 2009) |

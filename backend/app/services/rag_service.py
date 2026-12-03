@@ -12,6 +12,13 @@ writes a short hypothetical answer passage and *that* is embedded,
 bridging the question↔document vocabulary gap. Generation failures
 degrade silently to plain question embedding — HyDE is an enhancement,
 never a dependency.
+
+Model "thinking" is switched off at the API, not in the prompt (#155).
+``qwen3`` is a reasoning model and writes a hidden chain of thought before
+its answer unless the Ollama ``think`` parameter is false, which
+``ChatOllama`` exposes as ``reasoning=False``. The ``/no_think`` marker in
+the prompts is kept for older Ollama builds but current ones ignore it; on
+the reference machine that cost about 20 s per answer.
 """
 
 import html
@@ -235,6 +242,7 @@ class OllamaHyde:
             # nothing over the question when the model is unsure.
             temperature=0.3,
             num_ctx=2048,
+            reasoning=False,  # no hidden chain of thought (#155)
         )
         response = await llm.ainvoke(
             [
@@ -298,6 +306,9 @@ class OllamaAnswerer:
             base_url=settings.ollama_base_url,
             temperature=0,
             num_ctx=mode_cfg["num_ctx"],
+            # The API switch, not the prompt's /no_think marker, is what
+            # stops qwen3 thinking: ~2 s instead of ~25 s per answer (#155).
+            reasoning=False,
         )
         response = await llm.ainvoke(
             [
