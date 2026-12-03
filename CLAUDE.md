@@ -31,16 +31,16 @@ Inspired by two approaches combined:
 
 | Layer | Technology | Reason |
 |---|---|---|
-| Backend | Python 3.11, FastAPI | Industry standard for AI APIs; async; fast |
-| Package manager | uv | 100x faster than pip; modern standard |
-| Orchestration | LangChain v0.3+ (split packages) | RAG chains, loaders, retrievers |
-| Embeddings | Nomic Embed v2 via Ollama (MLX) | Free, local, private, top MTEB quality on M5 |
-| Vector DB | PostgreSQL + pgvector | One DB for everything; SQL joins; typed metadata columns |
-| LLM | qwen3:14b via Ollama (local, free) | Best instruction-following + reasoning at 24GB; 128K context; $0 cost |
-| Testing | Pytest + a small DeepEval golden set | TDD + lightweight LLM-as-judge eval |
-| Frontend | React + TypeScript + Vite | Production-grade; industry standard in AU |
+| Backend | Python 3.11 (`backend/.python-version`), FastAPI, async SQLAlchemy 2 + asyncpg | Industry standard for AI APIs; async; fast |
+| Package manager | uv (backend), npm (frontend) | `uv.lock` / `package-lock.json` are committed |
+| Orchestration | LangChain 1.x, used narrowly: `langchain-core` (Document, messages), `langchain-ollama` (ChatOllama, OllamaEmbeddings), `langchain-text-splitters`, `langchain-community` (PDF/text loaders only) | Loaders + splitters + Ollama clients only; retrieval is hand-written SQL, never LangChain's `PGVector` (ADR-003) |
+| Embeddings | `nomic-embed-text` (v1.5, 768-dim) via Ollama | Free, local, private; `vector(768)` column is tied to this model |
+| Vector DB | PostgreSQL 16 + pgvector (`pgvector/pgvector:pg16`) | One DB for chunks, conversations, sources; full-text + vector in one place |
+| LLM | qwen3:14b via Ollama (local, free) | Instruction-following + reasoning at 24GB; $0 cost |
+| Testing | Pytest (+ pytest-asyncio, 90% coverage gate) + a small DeepEval golden set; Vitest + Testing Library on the frontend | TDD + lightweight LLM-as-judge eval |
+| Frontend | React 19 + TypeScript + Vite + Tailwind 4 | Production-grade; industry standard in AU |
 | Infra | Docker Compose (ARM64-aware, Ollama on host) | Single-command local stack; no K8s/Terraform (see ADR-007) |
-| CI/CD | GitHub Actions | Auto on every push; free for public repos |
+| CI/CD | GitHub Actions (`ci-backend.yml`, `ci-frontend.yml`) | Runs on push/PR when `backend/**` or `frontend/**` changes |
 
 ***
 
@@ -64,20 +64,26 @@ Never skip this order. If asked to "just build it quickly," still write the test
 ```
 personal-copilot/
 ├── CLAUDE.md                        ← This file (single source of truth for agents)
+├── AGENTS.md                        ← 5-line pointer to CLAUDE.md for Codex (ADR-007) — don't duplicate content there
 ├── README.md
-├── CHANGELOG.md
+├── CHANGELOG.md                     ← Keep a Changelog; app version lives in `APP_VERSION` (core/config.py)
+├── Makefile                         ← lint, test, reset-db, dev-be, dev-fe, dev-postgres, compose-up
 ├── .env                             ← Never commit (gitignored)
 ├── .env.example                     ← Commit this (no real values)
 ├── .github/workflows/
 │   ├── ci-backend.yml               ← ruff + mypy + pytest (pgvector service; Ollama tests skip)
-│   ├── ci-frontend.yml              ← lint + typecheck + vitest + build
-│   └── pr-review.yml                ← label-triggered AI review
+│   └── ci-frontend.yml              ← lint + typecheck + vitest + build
+│                                       (pr-review.yml is a local-only experiment and is gitignored)
+├── scripts/
+│   ├── dev-backend.sh               ← checks Ollama, starts Postgres, uv sync, ruff, pytest, then uvicorn
+│   └── dev-frontend.sh              ← npm install, lint, typecheck, build, then vite
 ├── backend/
-│   ├── pyproject.toml               ← uv managed
+│   ├── pyproject.toml               ← uv managed; ruff/mypy/pytest config lives here
+│   ├── Dockerfile                   ← python:3.11-slim, ARM64
 │   ├── app/
 │   │   ├── main.py                  ← app factory, lifespan, CORS, router wiring
 │   │   ├── api/                     ← one route module per feature area
-│   │   │   ├── health.py, query.py, ingest.py, wiki.py,
+│   │   │   ├── health.py, query.py, ingest.py, wiki.py, sources.py,
 │   │   │   ├── watcher.py, google_drive.py, conversations.py
 │   │   ├── core/
 │   │   │   ├── config.py            ← Pydantic Settings (loads .env)
@@ -98,15 +104,21 @@ personal-copilot/
 │   │   └── models/
 │   │       ├── chunk.py             ← ChunkRecord ORM (vector(768), namespace, file_hash)
 │   │       ├── conversation.py      ← conversation + message ORM
+│   │       ├── source.py            ← durable `sources` rows (local folder / Drive) for the Sources panel
 │   │       └── schemas.py           ← Pydantic request/response models
-│   └── tests/                       ← 200+ tests; require_db / require_ollama skip-gates
+│   └── tests/                       ← 248 tests + 9 eval cases; require_db / require_ollama skip-gates;
+│                                       tests/eval/ = golden set (`-m eval`)
 ├── frontend/
+│   ├── Dockerfile                   ← node build → nginx (ARM64); served on :3000 by compose
+│   ├── vite.config.ts               ← dev server :5175 (strictPort) + proxy list for every backend route prefix
 │   └── src/
 │       ├── App.tsx                  ← thin shell
-│       ├── hooks/                   ← feature hooks (chat, ingest, wiki/watcher, health)
-│       ├── components/              ← ChatMessage, SourceCard, IngestPanel, Phase2Controls, SettingsPage
+│       ├── hooks/                   ← useChat, useSources, useGoogleDrive, useHealth, useSettings, useToasts
+│       ├── components/              ← ChatView, ChatMessage, Sidebar, SourcesPanel, IngestPanel,
+│       │                               Phase2Controls, SettingsPage, GoogleDriveModal, ToastStack, …
+│       ├── *.test.ts(x)             ← Vitest + Testing Library, colocated with source
 │       └── api/client.ts            ← typed fetch wrapper
-├── infra/docker/                    ← docker-compose.yml + Dockerfiles (ARM64)
+├── infra/docker/                    ← docker-compose.yml only (Dockerfiles live in backend/ and frontend/)
 ├── docs/
 │   ├── architecture.md, api.md, connectors.md, development-guide.md,
 │   ├── ingestion-pipeline.md, wiki-compiler.md, research.md
@@ -154,12 +166,16 @@ GOOGLE_DRIVE_ENABLED=false
 GOOGLE_CLIENT_ID=
 GOOGLE_CLIENT_SECRET=
 GOOGLE_REDIRECT_URI=http://localhost:8000/google-drive/auth/callback
-GOOGLE_DRIVE_TOKEN_PATH=.local/google-drive-token.json
+GOOGLE_DRIVE_TOKEN_PATH=./workspace/.google-drive-token.json   # config.py default
 
-# App
+# App (config.py default also allows :5173/:5174; add http://localhost:3000 for the compose frontend)
 CORS_ORIGINS=["http://localhost:5175","http://127.0.0.1:5175"]
 LOG_LEVEL=INFO
 ```
+
+Settings are case-insensitive and use `AliasChoices`, so repo-friendly names bind to internal field
+names (`EMBEDDING_MODEL` → `embed_model`, `DATABASE_URL` → `postgres_dsn`). The test suite forces
+`DATABASE_URL` to `TEST_DATABASE_URL` in `tests/conftest.py` so tests never touch the dev corpus.
 
 ***
 
@@ -272,22 +288,53 @@ Kubernetes is not a phase — at most a small optional portfolio demo later.
 
 ## How to Run (Quick Reference)
 
+Prerequisites: Docker, `uv`, Node (CI uses 20), Ollama on the host with `nomic-embed-text` and
+`qwen3:14b` pulled. Ollama always runs on the host, never in Compose.
+
 ```bash
-# Start everything
-docker compose -f infra/docker/docker-compose.yml up
+# Install
+cd backend && uv sync          # never pip
+cd frontend && npm ci
 
-# Backend only (dev mode)
-cd backend && uv run uvicorn app.main:app --reload
+# Services
+ollama serve                                                    # or: make dev-ollama
+docker compose -f infra/docker/docker-compose.yml up postgres -d   # or: make dev-postgres
 
-# Run tests
-cd backend && uv run pytest tests/ -v
+# Dev servers (separate terminals; `make dev-be` / `make dev-fe` also lint + test before starting)
+cd backend && uv run uvicorn app.main:app --reload   # http://localhost:8000  (or: make dev-be)
+cd frontend && npm run dev                           # http://localhost:5175  (or: make dev-fe)
 
-# Lint
+# Full stack in Docker (frontend on http://localhost:3000, backend :8000)
+docker compose -f infra/docker/docker-compose.yml up --build    # or: make compose-up
+
+# Backend checks (same as CI)
 cd backend && uv run ruff check .
+cd backend && uv run mypy app/ --ignore-missing-imports
+cd backend && uv run pytest tests/ -m "not eval" -v   # ~2 min; needs Postgres; Ollama tests skip if it's down; 90% coverage gate
+                                             # NOTE: plain `pytest tests/` also runs the 20–45 min eval when Ollama is up
+cd backend && uv run pytest tests/test_parser.py -v   # single file
+cd backend && uv run pytest -m eval -v       # golden-set eval — slow (20–45+ min), needs Ollama + Postgres
 
-# Frontend dev
-cd frontend && npm run dev
+# Frontend checks (same as CI)
+cd frontend && npm run lint && npm run typecheck && npm run test && npm run build
+
+# Reset the local dev DB after schema changes (there is no migration tool)
+make reset-db
 ```
+
+Tests use `TEST_DATABASE_URL` (default `postgresql://copilot:copilot@localhost:5432/copilot_test`);
+the `copilot_test` database is created automatically on first run.
+
+***
+
+## Git Workflow
+
+- **Trunk:** `main` is stale (Phase 1). Active work lives on `phase-2` (v0.5.0); `develop` contains a
+  reverted Phase 2 merge and should not be used. Until `phase-2` is merged to `main`, branch from `phase-2`.
+- **One issue per branch**, named `<issue-number>-short-name` (e.g. `29-alembic-migrations`).
+- **Commits** follow Conventional Commits and reference the issue (e.g. `feat: add alembic baseline migration (#29)`).
+- **PRs** say `Closes #N` in the description so the issue closes on merge.
+- Never commit `.env`, `workspace/`, or `.claude/settings.local.json`.
 
 ***
 
@@ -307,7 +354,7 @@ Shipped:
 - Conversation persistence in PostgreSQL (`conversations`/`messages` tables, full CRUD) — chats survive refresh
 - Golden-set RAG evaluation under `tests/eval/` (`pytest -m eval`): deterministic refusal-contract cases + DeepEval faithfulness judged by the local Ollama model
 - ADR-006 (wiki layer), ADR-007 (descoping), docs/research.md; empty `infra/k8s/`/`infra/terraform/` removed; AGENTS.md reduced to a pointer at this file
-- 220+ backend tests green (ruff + mypy clean)
+- 248 backend tests green, 93% coverage (ruff + mypy clean) — re-verified 2026-12-02; see `docs/AUDIT.md` for the full takeover audit and known runtime issues
 
 Also shipped since:
 - Frontend consolidation (`App.tsx` 1,159 → ~155 lines; feature hooks under `src/hooks/`), frontend wiring for conversation persistence (load/hydrate/create-lazily/mirror turns), and a delete-conversation UI
