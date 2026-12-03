@@ -47,7 +47,9 @@ ignore_missing_imports = true
 [tool.pytest.ini_options]
 # `-m "not eval"`: the golden-set eval (tests/eval, 20-45 min of local LLM calls)
 # only runs when asked for with `pytest -m eval`; a CLI `-m` overrides this one.
-addopts = "-m 'not eval' --cov=app --cov-report=term-missing --cov-fail-under=90"
+# `-p no:deepeval`: DeepEval's auto-loaded pytest plugin initialises its telemetry
+# before conftest can opt out; the eval doesn't need the plugin (#17).
+addopts = "-m 'not eval' -p no:deepeval --cov=app --cov-report=term-missing --cov-fail-under=90"
 markers = [
     "eval: slow LLM-judged golden-set evaluation (needs Ollama; run with -m eval)",
 ]

@@ -27,8 +27,9 @@ os.environ["DATABASE_URL"] = TEST_DATABASE_URL
 
 # Local-first applies to the test suite too: DeepEval (golden-set judge)
 # sends anonymous usage telemetry unless opted out, and must read this
-# before it is first imported. ``setdefault`` lets a developer override it.
-os.environ.setdefault("DEEPEVAL_TELEMETRY_OPT_OUT", "1")
+# before it is first imported (its pytest plugin is disabled in addopts for
+# the same reason). Not overridable: tests must never phone home.
+os.environ["DEEPEVAL_TELEMETRY_OPT_OUT"] = "1"
 
 
 def _maintenance_database_dsn(database_url: str) -> str:

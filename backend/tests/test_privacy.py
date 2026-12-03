@@ -23,3 +23,13 @@ def test_deepeval_settings_report_telemetry_disabled() -> None:
     from deepeval.config.settings import get_settings
 
     assert get_settings().DEEPEVAL_TELEMETRY_OPT_OUT is True
+
+
+def test_deepeval_pytest_plugin_is_not_loaded(pytestconfig) -> None:
+    """DeepEval's pytest11 plugin imports ``deepeval.telemetry`` at startup —
+    *before* conftest runs — so the env opt-out alone would be too late.
+
+    ``addopts`` disables it (``-p no:deepeval``); the golden-set eval calls
+    ``metric.measure()`` directly and doesn't need the plugin.
+    """
+    assert not pytestconfig.pluginmanager.has_plugin("deepeval")
