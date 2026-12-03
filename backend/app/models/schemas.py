@@ -99,17 +99,29 @@ class QueryRequest(BaseModel):
 
 
 class QuerySource(BaseModel):
-    """One citation entry in a query response.
+    """One cited file in a query response.
 
-    Phase 2 includes the namespace and optional row metadata so the UI
-    can distinguish wiki citations from raw document citations.
+    Since #157 a source is a *file*, not a chunk: retrieved chunks are
+    grouped per file by ``app.services.citations``, weak files are dropped,
+    and wiki pages are mapped back to the user's original document. The
+    row fields describe the file's best-scoring passage.
     """
 
+    # The user's document path. For a wiki-routed answer this is the raw
+    # file the wiki page was compiled from; ``wiki/...`` only appears when
+    # a page has no single origin (the corpus index) and nothing else is cited.
     file_path: str
+    # Retrieval namespace of the best passage: ``raw`` or ``wiki``.
     namespace: str = "raw"
+    # Location of the best passage in ``file_path``. ``None`` when that
+    # passage came from a wiki page, whose numbering is not the user's file's.
     page_number: int | None = None
     chunk_index: int | None = None
+    # Cosine similarity of the best passage, in [-1, 1].
     score: float | None = None
+    # How many retrieved passages came from this file. Default 1 keeps
+    # sources persisted before #157 valid.
+    passages: int = Field(default=1, ge=1)
 
 
 class QueryResponse(BaseModel):
@@ -119,7 +131,7 @@ class QueryResponse(BaseModel):
     # retrieved context didn't contain the answer.
     answer: str
 
-    # Cited sources in retrieval order (most relevant first).
+    # Cited files in retrieval order; one entry per file (#157).
     sources: list[QuerySource]
 
 

@@ -22,6 +22,35 @@ import type { QuerySource } from "../api/client";
 import type { ThemeMode } from "./SettingsPage";
 import { SourceCard } from "./SourceCard";
 
+/** The citation fields the grid reads. */
+type CitedSource = Pick<QuerySource, "file_path" | "score" | "passages">;
+
+/**
+ * Merge sources that name the same file into one card.
+ *
+ * The backend already returns one source per file (#157); this exists for
+ * conversations saved before that, which stored one source per chunk.
+ * First-seen order is kept (the backend's retrieval order), the best
+ * score wins, and passage counts add up (a missing count means one).
+ */
+function mergeSourcesByFile(sources: CitedSource[]): CitedSource[] {
+  const byPath = new Map<string, CitedSource>();
+  for (const source of sources) {
+    const existing = byPath.get(source.file_path);
+    if (!existing) {
+      byPath.set(source.file_path, source);
+      continue;
+    }
+    const best =
+      (source.score ?? -Infinity) > (existing.score ?? -Infinity) ? source : existing;
+    byPath.set(source.file_path, {
+      ...best,
+      passages: (existing.passages ?? 1) + (source.passages ?? 1),
+    });
+  }
+  return [...byPath.values()];
+}
+
 /** Props for {@link ChatMessage}. */
 interface ChatMessageProps {
   /** Who said it. Controls layout (left/right) and avatar visibility. */
@@ -32,7 +61,7 @@ interface ChatMessageProps {
    * Citations to render under the assistant message. Ignored for user
    * messages. Empty arrays render no card grid (no empty container).
    */
-  sources?: Pick<QuerySource, "file_path" | "score">[];
+  sources?: CitedSource[];
   /** Active app theme. */
   theme?: ThemeMode;
 }
@@ -82,11 +111,11 @@ export function ChatMessage({
         </div>
         {sources && sources.length > 0 && (
           // One column on phones, two columns from the `sm` breakpoint
-          // up. Keying by `file_path + index` because two retrieved
-          // chunks can share a file_path.
+          // up. After the merge each file appears once, so `file_path`
+          // is a unique key.
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-            {sources.map((s, i) => (
-              <SourceCard key={`${s.file_path}-${i}`} source={s} theme={theme} />
+            {mergeSourcesByFile(sources).map((s) => (
+              <SourceCard key={s.file_path} source={s} theme={theme} />
             ))}
           </div>
         )}

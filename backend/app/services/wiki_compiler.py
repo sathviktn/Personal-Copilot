@@ -49,6 +49,34 @@ Document text:
 # LLM-synthesized content is never "high" confidence — see module docstring.
 WIKI_PAGE_CONFIDENCE = "medium"
 
+# Every wiki page path is ``wiki/<raw source path>``. The ``chunks`` table
+# keeps typed columns only (no metadata blob, ADR-003), so this prefix is
+# the durable record of which user document a page was compiled from;
+# citations map it back with :func:`origin_of_wiki_path` (#157).
+WIKI_PATH_PREFIX = "wiki/"
+WIKI_INDEX_PATH = f"{WIKI_PATH_PREFIX}index.md"
+
+
+def wiki_page_path(raw_source: str) -> str:
+    """Return the stored path of the wiki page compiled from ``raw_source``."""
+    return f"{WIKI_PATH_PREFIX}{raw_source}"
+
+
+def origin_of_wiki_path(file_path: str) -> str | None:
+    """Return the raw document a wiki page was compiled from, if it has one.
+
+    Args:
+        file_path: A stored chunk path such as ``wiki/projects/atlas.md``.
+
+    Returns:
+        The original path (``projects/atlas.md``), or ``None`` for the
+        corpus index (built from every page, so no single origin) and for
+        paths that are not wiki pages at all.
+    """
+    if file_path == WIKI_INDEX_PATH or not file_path.startswith(WIKI_PATH_PREFIX):
+        return None
+    return file_path[len(WIKI_PATH_PREFIX) :] or None
+
 
 def okf_id(raw_source: str) -> str:
     """Derive a stable OKF entry id from a source path.
@@ -148,8 +176,8 @@ class WikiCompiler:
             return Document(
                 page_content=_okf_page(file_path, markdown, WIKI_PAGE_CONFIDENCE),
                 metadata={
-                    "source": f"wiki/{file_path}",
-                    "file_path": f"wiki/{file_path}",
+                    "source": wiki_page_path(file_path),
+                    "file_path": wiki_page_path(file_path),
                     "source_type": "wiki",
                     "namespace": "wiki",
                     "raw_source": file_path,
@@ -195,8 +223,8 @@ class WikiCompiler:
         return Document(
             page_content=_okf_page("index.md", content, confidence="high"),
             metadata={
-                "source": "wiki/index.md",
-                "file_path": "wiki/index.md",
+                "source": WIKI_INDEX_PATH,
+                "file_path": WIKI_INDEX_PATH,
                 "source_type": "wiki",
                 "namespace": "wiki",
             },

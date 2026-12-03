@@ -365,11 +365,20 @@ Retrieved chunks are treated as **untrusted data** (#27): each is wrapped in a `
       "namespace": "raw",
       "page_number": 1,
       "chunk_index": 0,
-      "score": 0.82
+      "score": 0.82,
+      "passages": 2
     }
   ]
 }
 ```
+
+`sources` lists cited **files**, not chunks (#157); the model still reads every retrieved chunk. The rule (`app/services/citations.py`):
+
+1. Each chunk cites its file. A wiki chunk cites the raw document its page was compiled from (`wiki/<path>` → `<path>`), with `namespace: "wiki"` and `page_number`/`chunk_index` set to `null` (they would index the generated page, not your file).
+2. One entry per file: the best passage's `score` and location, and `passages` = how many retrieved chunks came from it.
+3. Kept in retrieval order (hybrid RRF rank, current-chat uploads first); not re-sorted by `score`.
+4. The wiki corpus index (`wiki/index.md`, no single origin) is cited only when no original document is.
+5. After the top file, a file is dropped when its score is below `RETRIEVAL_MIN_SCORE` (0.5) or more than `CITATION_SCORE_MARGIN` (0.15) under the best score among cited files. The first file is always kept; a refusal has no sources.
 
 | Field | Type | Default | Constraints |
 |---|---|---|---|
