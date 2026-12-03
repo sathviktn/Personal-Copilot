@@ -237,6 +237,20 @@ LLM errors propagate so the history cursor does not advance.
   closed). "Firing" in M5 is a state change only; the UI polls. M7 (#42)
   will hang OS notifications off the same transition.
 
+  Shipped in #78 as `app/services/reminder_scheduler.py`. The transition
+  is one function, `fire_due_reminders(session, now) -> int`: two
+  set-based `UPDATE`s served by the `(state, remind_at)` index, caller
+  owns the transaction, `now` must be timezone-aware. It is the only
+  place a reminder becomes `due` and the hook M7 attaches to. A
+  `snoozed` row with no `snooze_until` is never touched, nor are
+  `needs_review`, `done`, `dismissed` or `due`. `ReminderScheduler`
+  wraps it: each tick opens its own session and commits, the first tick
+  runs before the first sleep, a failing tick is logged and skipped, and
+  cancellation propagates. The app lifespan starts and stops the loop
+  alongside the Gmail poll loop, only when `GMAIL_ENABLED=true`
+  (reminders exist only via Gmail in M5). Cadence is
+  `REMINDER_SCHEDULER_INTERVAL_SECONDS` (default 60).
+
 ### 6. API
 
 | Method | Path | Purpose |

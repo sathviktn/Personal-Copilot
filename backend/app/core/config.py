@@ -323,6 +323,19 @@ class Settings(BaseSettings):
         validation_alias=AliasChoices("REMINDER_TIMEZONE", "reminder_timezone"),
     )
 
+    # Reminder scheduler (#78): how often the loop flips ``scheduled → due``
+    # and ``snoozed → due``. 60 s keeps "fires at 09:00" accurate to the
+    # minute at negligible cost (one indexed UPDATE per tick). The first
+    # tick runs immediately at startup regardless of this value.
+    reminder_scheduler_interval_seconds: int = Field(
+        default=60,
+        ge=1,
+        validation_alias=AliasChoices(
+            "REMINDER_SCHEDULER_INTERVAL_SECONDS",
+            "reminder_scheduler_interval_seconds",
+        ),
+    )
+
     # CORS origins allowed to call the local API. The default covers
     # Vite's common dev ports and the Docker Compose nginx frontend (:3000,
     # see infra/docker/docker-compose.yml) on localhost and loopback;

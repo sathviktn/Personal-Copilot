@@ -29,6 +29,7 @@ from app.api import (
 from app.api.ingest import _cleanup_orphan_upload_dirs
 from app.core.config import APP_VERSION, settings
 from app.core.database import engine, init_db
+from app.services import reminder_scheduler
 
 logger = logging.getLogger(__name__)
 
@@ -52,9 +53,13 @@ async def lifespan(app: FastAPI):
     # route 404s otherwise, and no Google call is ever made.
     if settings.gmail_enabled:
         gmail.start_sync_loop()
+        # Reminder scheduler (#78): reminders only exist via Gmail in M5, so
+        # the firing loop shares Gmail's opt-in switch.
+        reminder_scheduler.start_scheduler_loop()
     try:
         yield
     finally:
+        reminder_scheduler.stop_scheduler_loop()
         await gmail.stop_sync_loop()
         await app.state.http_client.aclose()
         await engine.dispose()
