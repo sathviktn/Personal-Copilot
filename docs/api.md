@@ -14,9 +14,12 @@ Liveness + dependency probe. Always returns `200`; the body's bool fields say wh
   "status": "ok",
   "version": "0.5.0",
   "ollama": true,
+  "ollama_version": "0.23.2",
   "db": true
 }
 ```
+
+`ollama_version` comes from Ollama's `/api/version` and is `null` when Ollama is unreachable. The minimum supported Ollama is **0.23**.
 
 ## `POST /ingest`
 
