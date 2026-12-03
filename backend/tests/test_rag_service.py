@@ -186,3 +186,54 @@ async def test_rag_service_falls_back_to_raw_when_wiki_refuses() -> None:
     assert response.answer == "Sat builds local AI."
     assert response.sources[0].namespace == "raw"
     assert service.retriever.calls == ["wiki", "raw"]
+
+
+async def test_raw_refusal_returns_no_sources() -> None:
+    """A refusal must not carry citations, even when chunks were retrieved (#13).
+
+    Reproduces the live audit case: an off-topic question pulled one weakly
+    related chunk (score above RETRIEVAL_MIN_SCORE), the model correctly
+    refused, but the response still listed that chunk as a source — so the
+    UI rendered a SourceCard under "I don't have that information".
+    """
+    from app.services.rag_service import REFUSAL, RagService
+
+    raw_doc = Document(
+        page_content="Project Falcon launches in March.",
+        metadata={"file_path": "work/project-falcon.md", "namespace": "raw"},
+    )
+    service = RagService(
+        retriever=FakeRetriever({"raw": [raw_doc]}),
+        answerer=FakeAnswerer([f"{REFUSAL}\n"]),  # models often add whitespace
+        refusal=REFUSAL,
+    )
+
+    response = await service.query("What is the capital of France?", top_k=5)
+
+    assert response.answer == REFUSAL
+    assert response.sources == []
+
+
+async def test_wiki_and_raw_refusal_returns_no_sources() -> None:
+    """When both layers refuse, the final answer is a clean, uncited refusal."""
+    from app.services.rag_service import REFUSAL, RagService
+
+    wiki_doc = Document(
+        page_content="Wiki index",
+        metadata={"file_path": "wiki/index.md", "namespace": "wiki"},
+    )
+    raw_doc = Document(
+        page_content="Unrelated notes",
+        metadata={"file_path": "notes/misc.md", "namespace": "raw"},
+    )
+    service = RagService(
+        retriever=FakeRetriever({"wiki": [wiki_doc], "raw": [raw_doc]}),
+        answerer=FakeAnswerer([REFUSAL, REFUSAL]),
+        refusal=REFUSAL,
+    )
+
+    response = await service.query("Who won the 1998 World Cup?", top_k=5)
+
+    assert response.answer == REFUSAL
+    assert response.sources == []
+    assert service.retriever.calls == ["wiki", "raw"]

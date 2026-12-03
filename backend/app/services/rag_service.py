@@ -367,6 +367,10 @@ class RagService:
         raw_answer = await self.answerer.answer(
             question, raw_docs, mode=mode, conversation_context=conversation_context
         )
+        # A refusal must not cite the chunks that failed to answer it; otherwise
+        # the UI shows a SourceCard under "I don't have that information" (#13).
+        if raw_answer.strip() == self.refusal:
+            return QueryResponse(answer=self.refusal, sources=[])
         return QueryResponse(
             answer=raw_answer,
             sources=_sources_from_documents(raw_docs),
