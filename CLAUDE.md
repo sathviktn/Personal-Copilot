@@ -91,6 +91,7 @@ personal-copilot/
 │   │   │   ├── config.py            ← Pydantic Settings (loads .env)
 │   │   │   ├── database.py          ← async SQLAlchemy + pgvector bootstrap
 │   │   │   ├── jobs.py              ← shared background-task state pattern
+│   │   │   ├── path_policy.py       ← ingest folder allowlist (ALLOWED_INGEST_ROOTS, symlink-safe)
 │   │   │   └── reset_db.py          ← `make reset-db` helper (drop all + re-migrate)
 │   │   ├── migrations/              ← Alembic env + versions (inside app/ so Docker ships it; ADR-008)
 │   │   ├── services/
@@ -148,6 +149,7 @@ TEST_DATABASE_URL=postgresql://copilot:copilot@localhost:5432/copilot_test
 
 # Ingestion (CHUNK_SIZE/OVERLAP are CHARACTERS, not tokens)
 DOCS_FOLDER=./workspace
+ALLOWED_INGEST_ROOTS=[]      # JSON list; empty = DOCS_FOLDER + $HOME. /ingest + /sources 403 outside it (symlinks resolved)
 CHUNK_SIZE=400
 CHUNK_OVERLAP=50
 MAX_UPLOAD_FILE_MB=10
