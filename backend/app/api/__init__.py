@@ -14,6 +14,8 @@ state that family needs (built on :mod:`app.core.jobs` primitives):
 * ``conversations`` — chat history CRUD
 * ``sources`` — durable local-folder / Drive sources and their sync jobs
 * ``reminders`` — list bill reminders and apply user actions (#79)
+* ``admin`` — system API: inspect, clear, reset (#161; 404 unless
+  ``ADMIN_API_ENABLED``, then token-gated)
 
 ``app.main`` wires every router onto the FastAPI app. Cross-module calls
 (ingest → watcher/wiki, watcher → wiki) go through module attributes so
