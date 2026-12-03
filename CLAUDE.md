@@ -106,6 +106,7 @@ personal-copilot/
 │   │   │   ├── fact_extractor.py    ← qwen3 JSON-schema bill extraction + email_facts upsert (#76)
 │   │   │   ├── fact_validators.py   ← pure validators → stored high/low confidence (#76)
 │   │   │   ├── reminder_planner.py  ← fact → one deduped reminder; Melbourne-time remind_at (#77)
+│   │   │   ├── gmail_pipeline.py    ← MessageProcessor: prefilter → extractor → save_fact + planner (#132)
 │   │   │   └── reminder_scheduler.py ← SingletonTask loop; fire_due_reminders() = M7 notification hook (#78)
 │   │   ├── connectors/
 │   │   │   ├── base.py              ← SourceConnector Protocols + factory

@@ -32,6 +32,14 @@ hand-rolled state machines with one pattern used three ways: the ingest
 progress store, the wiki compiler's running/pending state, and the
 watcher's poll loop.
 
+The proactive layer (Phase 3, M5) adds `app/api/gmail.py` on the same
+pattern: `SingletonTask`s own the Gmail poll loop and the manual sync.
+The service chain behind it is `services/gmail_sync.py` (cursor-based
+sync) → `services/gmail_pipeline.py` (**#132**, the per-message
+processor: `bill_prefilter` → `fact_extractor` → `reminder_planner` in one
+transaction) → `services/reminder_scheduler.py` (flips reminders to
+`due`). See `docs/proactive-assistant.md` and ADR-009.
+
 ## Load-Bearing Decisions
 
 - **Privacy first:** documents, embeddings, vector search, and generation all run locally by default.

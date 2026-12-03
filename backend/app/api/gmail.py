@@ -37,6 +37,7 @@ from app.models.schemas import (
     GmailSyncTriggerResponse,
 )
 from app.services.gmail_auth import GmailAuthError, GmailAuthService
+from app.services.gmail_pipeline import GmailPipelineProcessor
 from app.services.gmail_sync import GmailSyncService, PostgresSyncStateStore
 
 logger = logging.getLogger(__name__)
@@ -56,7 +57,12 @@ _manual_task = SingletonTask()  # one POST /gmail/sync run at a time
 
 
 def _get_sync_service() -> GmailSyncService:
-    """Build the process-wide sync service on first use (REST connector + Postgres)."""
+    """Build the process-wide sync service on first use (REST connector + Postgres).
+
+    The processor is the #132 pipeline (pre-filter → extractor → planner),
+    so a real install stores facts and reminders; ``CountingProcessor``
+    remains only as the test default inside ``GmailSyncService``.
+    """
     global _sync_service, _sync_http_client
     if _sync_service is None:
         _sync_http_client = httpx.AsyncClient(timeout=GMAIL_HTTP_TIMEOUT_SECONDS)
@@ -66,6 +72,7 @@ def _get_sync_service() -> GmailSyncService:
         _sync_service = GmailSyncService(
             connector=connector,
             state_store=PostgresSyncStateStore(AsyncSessionLocal),
+            processor=GmailPipelineProcessor(),
         )
     return _sync_service
 
