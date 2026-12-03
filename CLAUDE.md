@@ -289,7 +289,7 @@ Kubernetes is not a phase — at most a small optional portfolio demo later.
 
 ## How to Run (Quick Reference)
 
-Prerequisites: Docker, `uv`, Node (CI uses 20), Ollama on the host with `nomic-embed-text` and
+Prerequisites: Docker, `uv`, Node 26 LTS (`frontend/.nvmrc`; CI and the Docker build read it), Ollama on the host with `nomic-embed-text` and
 `qwen3:14b` pulled. Ollama always runs on the host, never in Compose.
 
 ```bash
