@@ -365,16 +365,59 @@ Retrieved chunks are treated as **untrusted data** (#27): each is wrapped in a `
       "namespace": "raw",
       "page_number": 1,
       "chunk_index": 0,
-      "score": 0.82
+      "score": 0.82,
+      "passages": 2
     }
   ]
 }
 ```
 
+`sources` lists cited **files**, not chunks (#157); the model still reads every retrieved chunk. The rule (`app/services/citations.py`):
+
+1. Each chunk cites its file. A wiki chunk cites the raw document its page was compiled from (`wiki/<path>` → `<path>`), with `namespace: "wiki"` and `page_number`/`chunk_index` set to `null` (they would index the generated page, not your file).
+2. One entry per file: the best passage's `score` and location, and `passages` = how many retrieved chunks came from it.
+3. Kept in retrieval order (hybrid RRF rank, current-chat uploads first); not re-sorted by `score`.
+4. The wiki corpus index (`wiki/index.md`, no single origin) is cited only when no original document is.
+5. After the top file, a file is dropped when its score is below `RETRIEVAL_MIN_SCORE` (0.5) or more than `CITATION_SCORE_MARGIN` (0.15) under the best score among cited files. The first file is always kept; a refusal has no sources.
+
 | Field | Type | Default | Constraints |
 |---|---|---|---|
 | `question` | string | required | |
 | `top_k` | int | `5` | `1 <= top_k <= 50` |
+
+## Admin / System Endpoints (disabled by default)
+
+For testing and operations: inspect what the app holds, clear one kind of data, or reset everything. **Nothing in the UI calls these.** Interactive docs for every endpoint (grouped by tag, with an **Authorize** button for the admin token) are at `/docs`; the machine-readable schema is `/openapi.json`.
+
+**Access, in this order:**
+
+| Condition | Answer |
+|---|---|
+| `ADMIN_API_ENABLED=false` (default), or `ADMIN_API_TOKEN` shorter than 24 characters | `404` on every `/admin/*` route |
+| Enabled, `X-Admin-Token` header missing or wrong | `401 {"detail": "Invalid admin token"}` |
+| Enabled, header equals `ADMIN_API_TOKEN` | the route runs |
+
+| Method | Path | Does | Returns |
+|---|---|---|---|
+| `GET` | `/admin/stats` | Count everything | `conversations`, `messages`, `sources`, `chunks` and `files` per namespace (`raw`, `wiki`), `email_facts`, `reminders`, `jobs` (`ingest`, `wiki`, `watcher` states) |
+| `GET` | `/admin/config` | Effective settings | every setting as the server sees it; secrets, tokens and the DSN password shown as `***` |
+| `GET` | `/admin/files?namespace=raw\|wiki` | Indexed files | `files[]` of `{file_path, namespace, chunks}` |
+| `GET` | `/admin/chunks?file_path=&namespace=&limit=` | Read indexed text | `chunks[]` in reading order (`limit` 1–500, default 50); never the embedding. Use `namespace=wiki` with a `wiki/...` path to read a compiled page |
+| `DELETE` | `/admin/conversations` | Clear all chat history | `{conversations, messages}` removed |
+| `DELETE` | `/admin/index?namespace=raw\|wiki\|all` | Clear the index (`namespace` required) | `{chunks, sources}` removed; `all` also forgets the sources |
+| `DELETE` | `/admin/reminders` | Clear bill facts, reminders and the Gmail sync cursor | `{email_facts, reminders}` removed; the Gmail token file is kept |
+| `POST` | `/admin/reset` | Everything above in one transaction | counts for all six; `409` while an ingest, wiki compile or source sync is running |
+
+A reset deletes data, not schema: no restart is needed and the next request works. OAuth token files are never touched (use `DELETE /gmail` to disconnect Gmail).
+
+```bash
+# Enable (backend environment), then restart the backend:
+#   ADMIN_API_ENABLED=true
+#   ADMIN_API_TOKEN=<24+ characters, e.g. the output of: openssl rand -hex 24>
+curl -H "X-Admin-Token: $ADMIN_API_TOKEN" http://localhost:8000/admin/stats
+curl -X POST -H "X-Admin-Token: $ADMIN_API_TOKEN" http://localhost:8000/admin/reset
+curl -X DELETE -H "X-Admin-Token: $ADMIN_API_TOKEN" "http://localhost:8000/admin/index?namespace=wiki"
+```
 
 ## Related
 - [Architecture](architecture.md)

@@ -99,17 +99,29 @@ class QueryRequest(BaseModel):
 
 
 class QuerySource(BaseModel):
-    """One citation entry in a query response.
+    """One cited file in a query response.
 
-    Phase 2 includes the namespace and optional row metadata so the UI
-    can distinguish wiki citations from raw document citations.
+    Since #157 a source is a *file*, not a chunk: retrieved chunks are
+    grouped per file by ``app.services.citations``, weak files are dropped,
+    and wiki pages are mapped back to the user's original document. The
+    row fields describe the file's best-scoring passage.
     """
 
+    # The user's document path. For a wiki-routed answer this is the raw
+    # file the wiki page was compiled from; ``wiki/...`` only appears when
+    # a page has no single origin (the corpus index) and nothing else is cited.
     file_path: str
+    # Retrieval namespace of the best passage: ``raw`` or ``wiki``.
     namespace: str = "raw"
+    # Location of the best passage in ``file_path``. ``None`` when that
+    # passage came from a wiki page, whose numbering is not the user's file's.
     page_number: int | None = None
     chunk_index: int | None = None
+    # Cosine similarity of the best passage, in [-1, 1].
     score: float | None = None
+    # How many retrieved passages came from this file. Default 1 keeps
+    # sources persisted before #157 valid.
+    passages: int = Field(default=1, ge=1)
 
 
 class QueryResponse(BaseModel):
@@ -119,7 +131,7 @@ class QueryResponse(BaseModel):
     # retrieved context didn't contain the answer.
     answer: str
 
-    # Cited sources in retrieval order (most relevant first).
+    # Cited files in retrieval order; one entry per file (#157).
     sources: list[QuerySource]
 
 
@@ -514,3 +526,92 @@ ReminderUpdateRequest = Annotated[
     | ReminderSnoozeAction,
     Field(discriminator="action"),
 ]
+
+
+# ---------------------------------------------------------------------------
+# Admin / system API (#161)
+#
+# Response models for ``/admin/*`` (see ``app/api/admin.py``). Kept as their
+# own block so the system API's contract is readable in one place and is
+# never mistaken for something the frontend consumes.
+# ---------------------------------------------------------------------------
+
+
+class AdminStatsResponse(BaseModel):
+    """Body of ``GET /admin/stats``: what this install currently holds."""
+
+    conversations: int
+    messages: int
+    sources: int
+    # Keyed by chunk namespace (``raw`` = the user's documents, ``wiki`` =
+    # compiled pages); both keys are always present, zero when empty.
+    chunks: dict[str, int]
+    files: dict[str, int]
+    email_facts: int
+    reminders: int
+    # Live state of the background jobs: ``ingest``, ``wiki``, ``watcher``.
+    jobs: dict[str, str]
+
+
+class AdminIndexedFile(BaseModel):
+    """One searchable file (or compiled wiki page) and its chunk count."""
+
+    file_path: str
+    namespace: str
+    chunks: int
+
+
+class AdminFilesResponse(BaseModel):
+    """Body of ``GET /admin/files``."""
+
+    files: list[AdminIndexedFile]
+
+
+class AdminChunk(BaseModel):
+    """One indexed chunk: its text and metadata, never its embedding."""
+
+    file_path: str
+    namespace: str
+    page_number: int
+    chunk_index: int
+    source_type: str
+    indexed_at: datetime
+    content: str
+
+
+class AdminChunksResponse(BaseModel):
+    """Body of ``GET /admin/chunks``, in reading order."""
+
+    chunks: list[AdminChunk]
+
+
+class AdminClearConversationsResponse(BaseModel):
+    """Rows removed by ``DELETE /admin/conversations``."""
+
+    conversations: int
+    messages: int
+
+
+class AdminClearIndexResponse(BaseModel):
+    """Rows removed by ``DELETE /admin/index``; ``sources`` is 0 unless ``all``."""
+
+    chunks: int
+    sources: int
+
+
+class AdminClearRemindersResponse(BaseModel):
+    """Rows removed by ``DELETE /admin/reminders``."""
+
+    email_facts: int
+    reminders: int
+
+
+class AdminResetResponse(BaseModel):
+    """Rows removed by ``POST /admin/reset``, across every data table."""
+
+    conversations: int
+    messages: int
+    chunks: int
+    sources: int
+    email_facts: int
+    reminders: int

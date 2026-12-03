@@ -1,9 +1,11 @@
 /**
- * Citation card for a single retrieved chunk.
+ * Citation card for one cited file.
  *
  * Renders the file's basename prominently with the full relative path
- * underneath and an optional "N% match" badge derived from the cosine
- * similarity score. The card is shown under assistant messages by
+ * underneath, an optional "N% match" badge derived from the best
+ * passage's cosine similarity, and "N passages" when the answer drew on
+ * more than one passage of the file (#157: one card per file, not per
+ * chunk). The card is shown under assistant messages by
  * `ChatMessage` so the user can trace every answer back to the
  * specific file it was grounded in.
  *
@@ -19,8 +21,8 @@ import type { ThemeMode } from "./SettingsPage";
 
 /** Props for {@link SourceCard}. */
 interface SourceCardProps {
-  /** The source row to render. Only `file_path` and `score` are read. */
-  source: Pick<QuerySource, "file_path" | "score">;
+  /** The source row to render. Only `file_path`, `score` and `passages` are read. */
+  source: Pick<QuerySource, "file_path" | "score" | "passages">;
   /**
    * Optional click handler. When provided, the card upgrades to an
    * interactive `<button>` and shows hover affordances.
@@ -66,6 +68,11 @@ export function SourceCard({
     typeof source.score === "number"
       ? `${Math.round(source.score * 100)}% match`
       : null;
+  // A count of 1 (or a pre-#157 source with no count) says nothing new.
+  const passages =
+    typeof source.passages === "number" && source.passages > 1
+      ? `${source.passages} passages`
+      : null;
 
   const interactive = typeof onClick === "function";
   // Base style applied to both button and div variants.
@@ -94,6 +101,11 @@ export function SourceCard({
       <div className={dark ? "mt-0.5 truncate text-xs text-neutral-400" : "mt-0.5 truncate text-xs text-neutral-500"}>
         {source.file_path}
       </div>
+      {passages && (
+        <div className={dark ? "mt-0.5 text-xs text-neutral-500" : "mt-0.5 text-xs text-neutral-400"}>
+          {passages}
+        </div>
+      )}
     </>
   );
 
