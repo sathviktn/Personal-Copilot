@@ -1,0 +1,21 @@
+{
+  "id": "no-due-date-invoice",
+  "category": "no_due_date",
+  "from": "hello@gardenrescue.example.com.au",
+  "subject": "Invoice for lawn service — 1 December",
+  "received_at": "2026-12-01T16:30:00+11:00",
+  "body_text": "Hi Casey,\n\nThanks for having us around today.\n\nLawn mowing and edging: $95.00\nTotal: $95.00\nPayable on receipt — bank details below.\n\nGarden Rescue",
+  "notes": "No explicit due date → due_date null → needs_review (low).",
+  "expected": {
+    "kind": "bill",
+    "payee": "Garden Rescue",
+    "amount": "95.00",
+    "currency": "AUD",
+    "due_date": null,
+    "is_autopay": false,
+    "is_paid_receipt": false,
+    "evidence": "Total: $95.00\nPayable on receipt",
+    "confidence": "low",
+    "dedupe_group": null
+  }
+}

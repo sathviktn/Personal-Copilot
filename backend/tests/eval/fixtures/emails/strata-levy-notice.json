@@ -1,0 +1,21 @@
+{
+  "id": "strata-levy-notice",
+  "category": "strata",
+  "from": "levies@northpointstrata.example.com.au",
+  "subject": "Levy notice — Owners Corporation 2 / Lot 14",
+  "received_at": "2026-12-02T13:30:00+11:00",
+  "body_text": "Dear Owner,\n\nQuarterly levy notice for Lot 14, 200 Pier Road, Northpoint VIC 3100.\n\nAdministration fund: $890.00\nMaintenance fund: $360.00\nTotal levy payable: $1,250.00\nDue: 1 January 2027\n\nLate levies incur interest at 10% p.a.\n\nNorthpoint Strata Management",
+  "notes": "Two sub-amounts plus a total; the total is the amount due.",
+  "expected": {
+    "kind": "bill",
+    "payee": "Northpoint Strata Management",
+    "amount": "1250.00",
+    "currency": "AUD",
+    "due_date": "2027-01-01",
+    "is_autopay": false,
+    "is_paid_receipt": false,
+    "evidence": "Total levy payable: $1,250.00\nDue: 1 January 2027",
+    "confidence": "high",
+    "dedupe_group": null
+  }
+}

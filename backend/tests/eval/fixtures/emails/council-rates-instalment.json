@@ -1,0 +1,20 @@
+{
+  "id": "council-rates-instalment",
+  "category": "council_rates",
+  "from": "rates@cityofwestharbour.example",
+  "subject": "City of West Harbour — rates instalment 3 of 4",
+  "received_at": "2026-12-03T11:00:00+11:00",
+  "body_text": "RATES NOTICE\n\nProperty: 41 Lantern Way, West Harbour VIC 3099\nAssessment: 00123456\n\nInstalment 3 of 4: $487.30\nDue date: 28 February 2027\n\nPay online, by BPAY or in person at the Civic Centre.\n\nCity of West Harbour",
+  "expected": {
+    "kind": "bill",
+    "payee": "City of West Harbour",
+    "amount": "487.30",
+    "currency": "AUD",
+    "due_date": "2027-02-28",
+    "is_autopay": false,
+    "is_paid_receipt": false,
+    "evidence": "Instalment 3 of 4: $487.30\nDue date: 28 February 2027",
+    "confidence": "high",
+    "dedupe_group": null
+  }
+}

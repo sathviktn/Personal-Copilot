@@ -1,0 +1,20 @@
+{
+  "id": "foreign-currency-nzd",
+  "category": "foreign_currency",
+  "from": "accounts@kiwistorage.example",
+  "subject": "Kiwi Storage — December storage fee",
+  "received_at": "2026-12-01T12:00:00+13:00",
+  "body_text": "Kia ora,\n\nYour December fee for unit B12 is NZ$75.50, due 7 December 2026.\n\nKiwi Storage Ltd",
+  "expected": {
+    "kind": "bill",
+    "payee": "Kiwi Storage",
+    "amount": "75.50",
+    "currency": "NZD",
+    "due_date": "2026-12-07",
+    "is_autopay": false,
+    "is_paid_receipt": false,
+    "evidence": "Your December fee for unit B12 is NZ$75.50, due 7 December 2026.",
+    "confidence": "high",
+    "dedupe_group": null
+  }
+}

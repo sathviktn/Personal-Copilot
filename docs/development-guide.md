@@ -47,6 +47,13 @@ cd backend && uv run pytest tests/eval/test_golden_set_fast.py -v
 # is a real hardware-speed cost of local-only judging, not a bug.
 cd backend && uv run pytest -m eval -v
 
+# Bill-extraction golden set (proactive layer, 30 synthetic emails).
+# Fast gates run by default with the rest of tests/eval (~4 s, no Ollama);
+# the real qwen3:14b tier is one LLM call per email, ~5 minutes, no Postgres needed.
+# Latest recorded numbers: docs/proactive-assistant.md, "Evaluation results".
+cd backend && uv run pytest tests/eval -q
+cd backend && uv run pytest tests/eval/test_extraction_real.py -m eval -q
+
 # Single file
 cd backend && uv run pytest tests/test_parser.py -v
 

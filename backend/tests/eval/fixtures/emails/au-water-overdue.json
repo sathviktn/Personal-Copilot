@@ -1,0 +1,21 @@
+{
+  "id": "au-water-overdue",
+  "category": "past_due",
+  "from": "noreply@yarraflowwater.example.com.au",
+  "subject": "Overdue: Yarraflow Water account",
+  "received_at": "2026-12-02T15:40:00+11:00",
+  "body_text": "Hello,\n\nYour payment of $212.10 was due on 20 November 2026 and is now overdue.\n\nPlease pay $212.10 as soon as possible to avoid a late payment fee.\n\nYarraflow Water",
+  "notes": "Due date is in the past but within the 30-day window, so it stays a (high) bill — the planner decides what to do with past-due reminders.",
+  "expected": {
+    "kind": "bill",
+    "payee": "Yarraflow Water",
+    "amount": "212.10",
+    "currency": "AUD",
+    "due_date": "2026-11-20",
+    "is_autopay": false,
+    "is_paid_receipt": false,
+    "evidence": "Your payment of $212.10 was due on 20 November 2026 and is now overdue.",
+    "confidence": "high",
+    "dedupe_group": null
+  }
+}

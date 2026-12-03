@@ -1,0 +1,11 @@
+{
+  "id": "marketing-sale-ends-friday",
+  "category": "marketing_prices",
+  "from": "deals@gadgetgrove.example.com.au",
+  "subject": "$99 headphones — sale ends Friday!",
+  "received_at": "2026-12-02T07:45:00+11:00",
+  "body_text": "Don't miss out!\n\nNoise-cancelling headphones now $99 (was $199).\nOffer ends Friday 5 December 2026.\n\nShop now at gadgetgrove.example.com.au\n\nUnsubscribe",
+  "expected": {
+    "kind": "none"
+  }
+}

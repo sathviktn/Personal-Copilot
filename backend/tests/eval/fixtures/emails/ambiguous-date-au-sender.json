@@ -1,0 +1,21 @@
+{
+  "id": "ambiguous-date-au-sender",
+  "category": "ambiguous_dmy_mdy",
+  "from": "accounts@fernleafphysio.example.com.au",
+  "subject": "Invoice 2211 — Fernleaf Physio",
+  "received_at": "2026-12-03T14:00:00+11:00",
+  "body_text": "Hi Riley,\n\nThanks for visiting Fernleaf Physio.\n\nInvoice 2211\nAmount: $120.00\nDue: 03/04/2027\n\nPlease pay by bank transfer to the account on the attached invoice.\n\nFernleaf Physio",
+  "notes": "03/04/2027 is 3 April day-first; sender is clearly AU (.com.au), so confidence stays high.",
+  "expected": {
+    "kind": "bill",
+    "payee": "Fernleaf Physio",
+    "amount": "120.00",
+    "currency": "AUD",
+    "due_date": "2027-04-03",
+    "is_autopay": false,
+    "is_paid_receipt": false,
+    "evidence": "Amount: $120.00\nDue: 03/04/2027",
+    "confidence": "high",
+    "dedupe_group": null
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "id": "receipt-electricity-paid",
+  "category": "payment_receipt",
+  "from": "billing@southbankenergy.example.com.au",
+  "subject": "Thanks for your payment of $184.20",
+  "received_at": "2026-12-16T10:12:00+11:00",
+  "body_text": "Hi Jordan,\n\nWe've received your payment of $184.20 for account 4471-220-918 on 16 December 2026.\n\nReceipt number: R-77120031\n\nNo further action is required.\n\nSouthbank Energy",
+  "notes": "Paid receipt for the Southbank bill: stored as a fact, never a reminder.",
+  "expected": {
+    "kind": "bill",
+    "payee": "Southbank Energy",
+    "amount": "184.20",
+    "currency": "AUD",
+    "due_date": null,
+    "is_autopay": false,
+    "is_paid_receipt": true,
+    "evidence": "We've received your payment of $184.20 for account 4471-220-918 on 16 December 2026.",
+    "confidence": "low",
+    "dedupe_group": null
+  }
+}

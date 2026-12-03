@@ -1,0 +1,20 @@
+{
+  "id": "foreign-currency-gbp",
+  "category": "foreign_currency",
+  "from": "membership@londonreadersguild.example",
+  "subject": "Membership renewal invoice",
+  "received_at": "2026-12-01T09:00:00+00:00",
+  "body_text": "Dear member,\n\nYour annual Readers Guild membership is due for renewal.\n\nAmount: £120.00\nPlease pay by 10 January 2027.\n\nLondon Readers Guild",
+  "expected": {
+    "kind": "bill",
+    "payee": "London Readers Guild",
+    "amount": "120.00",
+    "currency": "GBP",
+    "due_date": "2027-01-10",
+    "is_autopay": false,
+    "is_paid_receipt": false,
+    "evidence": "Amount: £120.00\nPlease pay by 10 January 2027.",
+    "confidence": "high",
+    "dedupe_group": null
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "id": "marketing-plan-upgrade-offer",
+  "category": "marketing_prices",
+  "from": "offers@ridgelinemobile.example.com.au",
+  "subject": "Upgrade to 100GB for just $10 more a month",
+  "received_at": "2026-12-03T12:00:00+11:00",
+  "body_text": "Hi Sam,\n\nGet 100GB of data for $69.00/month — only $10 more than your current plan.\nOffer available until 31 December 2026.\n\nUpgrade in the Ridgeline app.\n\nRidgeline Mobile",
+  "notes": "From a real biller's domain with an amount and a date — but it's an offer, not a bill.",
+  "expected": {
+    "kind": "none"
+  }
+}

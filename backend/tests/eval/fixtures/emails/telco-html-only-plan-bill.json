@@ -1,0 +1,21 @@
+{
+  "id": "telco-html-only-plan-bill",
+  "category": "html_only",
+  "from": "billing@skyline-broadband.example.com.au",
+  "subject": "Skyline Broadband invoice INV-20261201-7742",
+  "received_at": "2026-12-01T07:00:00+11:00",
+  "body_text": null,
+  "body_html": "<div><p>Invoice INV-20261201-7742</p><p>Skyline Broadband 100/20 plan &mdash; December 2026</p><p>Total: <span>$79.00</span></p><p>Payment due <span>14 December 2026</span></p></div>",
+  "expected": {
+    "kind": "bill",
+    "payee": "Skyline Broadband",
+    "amount": "79.00",
+    "currency": "AUD",
+    "due_date": "2026-12-14",
+    "is_autopay": false,
+    "is_paid_receipt": false,
+    "evidence": "Total: $79.00\nPayment due 14 December 2026",
+    "confidence": "high",
+    "dedupe_group": null
+  }
+}

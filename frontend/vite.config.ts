@@ -19,11 +19,13 @@ export default defineConfig({
       "/health": backendTarget,
       "/ingest": backendTarget,
       "/google-drive": backendTarget,
+      "/gmail": backendTarget,
       "/wiki": backendTarget,
       "/watcher": backendTarget,
       "/query": backendTarget,
       "/conversations": backendTarget,
       "/sources": backendTarget,
+      "/reminders": backendTarget,
     },
   },
   test: {

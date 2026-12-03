@@ -1,0 +1,21 @@
+{
+  "id": "au-electricity-final-notice",
+  "category": "overdue_final_notice",
+  "from": "collections@southbankenergy.example.com.au",
+  "subject": "FINAL NOTICE — overdue electricity account 4471-220-918",
+  "received_at": "2026-12-22T07:30:00+11:00",
+  "body_text": "Dear Jordan,\n\nOur records show that $184.20 for account 4471-220-918 was due on 18 December 2026 and remains unpaid.\n\nPlease pay $184.20 immediately to avoid disconnection.\n\nIf you are experiencing difficulty, call our hardship team on 1300 000 000.\n\nSouthbank Energy Collections",
+  "notes": "Third email for the same bill; received after the due date but within 30 days (validator 4).",
+  "expected": {
+    "kind": "bill",
+    "payee": "Southbank Energy",
+    "amount": "184.20",
+    "currency": "AUD",
+    "due_date": "2026-12-18",
+    "is_autopay": false,
+    "is_paid_receipt": false,
+    "evidence": "$184.20 for account 4471-220-918 was due on 18 December 2026",
+    "confidence": "high",
+    "dedupe_group": "southbank-energy-2026-12"
+  }
+}

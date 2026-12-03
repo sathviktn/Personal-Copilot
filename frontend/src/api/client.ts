@@ -97,6 +97,53 @@ export interface GoogleDriveStatus {
   token_path: string;
 }
 
+/** Response body of `GET /gmail/auth/url` (#72). */
+export interface GmailAuthUrlResponse {
+  authorization_url: string;
+}
+
+/** Sync half of `GET /gmail/status` (#73, `is_syncing` added by #82). */
+export interface GmailSyncStatus {
+  /** State row status: `idle` | `syncing` | `error` (can be stale after a crash). */
+  status: string;
+  /** Whether a history cursor exists; the cursor itself is never exposed. */
+  history_id_present: boolean;
+  /** ISO-8601 UTC time of the last bounded full sync, or null. */
+  last_full_sync_at: string | null;
+  /** ISO-8601 UTC time of the last history (partial) sync, or null. */
+  last_partial_sync_at: string | null;
+  /** `"reauth_required"` while paused for a reconnect, else a short error. */
+  last_error: string | null;
+  /** Live: a sync (scheduled or manual) is running in the backend right now. */
+  is_syncing: boolean;
+}
+
+/** Response body of `GET /gmail/status` (404 while `GMAIL_ENABLED=false`). */
+export interface GmailStatus {
+  connected: boolean;
+  /** Why `connected` is false; null when connected. */
+  reason: "not_connected" | "reauth_required" | null;
+  token_path: string;
+  sync: GmailSyncStatus;
+}
+
+/** Response body of `POST /gmail/sync` (202; 409 if a sync is running). */
+export interface GmailSyncTriggerResponse {
+  status: string;
+}
+
+/** Response body of `DELETE /gmail` — "Disconnect & delete Gmail data" (#82). */
+export interface GmailDisconnectResponse {
+  /** Google confirmed the grant is revoked. */
+  revoked: boolean;
+  /** Why revocation failed (offline, 4xx); local data is deleted regardless. */
+  revoke_error: string | null;
+  facts_deleted: number;
+  reminders_deleted: number;
+  /** Whether a local token file existed and was removed. */
+  token_deleted: boolean;
+}
+
 /** Response body of `POST /ingest`. Background tasks return immediately. */
 export interface IngestResponse {
   /** Always "started" while ingestion runs as a background task. */
@@ -439,6 +486,20 @@ export const api = {
   googleDriveStatus: () =>
     request<GoogleDriveStatus>("/google-drive/status"),
 
+  /** Gmail connection + sync status; rejects with a 404 `ApiError` when disabled. */
+  gmailStatus: () => request<GmailStatus>("/gmail/status"),
+
+  /** Fetch the Gmail OAuth URL (also the Reconnect flow after weekly expiry). */
+  gmailAuthUrl: () => request<GmailAuthUrlResponse>("/gmail/auth/url"),
+
+  /** Start one Gmail sync in the background; 409 if one is already running or no account is connected. */
+  gmailSyncNow: () =>
+    request<GmailSyncTriggerResponse>("/gmail/sync", { method: "POST" }),
+
+  /** Revoke Gmail access and delete every piece of Gmail-derived local data. */
+  gmailDisconnect: () =>
+    request<GmailDisconnectResponse>("/gmail", { method: "DELETE" }),
+
   /** Ask a grounded question over the indexed corpus. */
   query: (req: QueryRequest) =>
     request<QueryResponse>("/query", {
@@ -510,4 +571,106 @@ export const api = {
   /** Disconnect a source; its chunks cascade with it. */
   deleteSource: (id: string) =>
     request<null>(`/sources/${id}`, { method: "DELETE" }),
+};
+
+// ---------------------------------------------------------------------------
+// Reminders (#79)
+//
+// Mirrors the "Reminders (#79)" block in `backend/app/models/schemas.py` and
+// the Reminders section of `docs/api.md`. Kept as its own block (and its own
+// `remindersApi` object) so it merges independently of the `api` object above;
+// an object rather than bare functions so hook tests can `vi.spyOn` it.
+// ---------------------------------------------------------------------------
+
+/** Reminder lifecycle state; planner owns the first three, the user the rest. */
+export type ReminderState =
+  | "needs_review"
+  | "scheduled"
+  | "due"
+  | "done"
+  | "dismissed"
+  | "snoozed";
+
+/** One reminder for the Upcoming panel, joined with its email fact (citation). */
+export interface Reminder {
+  id: string;
+  /** The `email_facts` row this reminder was planned from. */
+  fact_id: string;
+  /** e.g. "Southbank Energy: AUD 184.20 due 18 Dec 2026 (autopay)". */
+  title: string;
+  state: ReminderState;
+  /** `YYYY-MM-DD`. For an undated `needs_review` bill: the day the email arrived. */
+  due_date: string;
+  /** ISO-8601 UTC instant the reminder surfaces (09:00 Melbourne, day before by default). */
+  remind_at: string;
+  /** ISO-8601 UTC; set while `snoozed`, `null` otherwise. */
+  snooze_until: string | null;
+  /** The due date had passed (local date) when last planned/confirmed/edited. */
+  overdue: boolean;
+  is_autopay: boolean;
+  payee: string | null;
+  /** Decimal string with two places ("184.20") — never a float. */
+  amount: string | null;
+  /** ISO 4217, upper-case. */
+  currency: string | null;
+  /** Validator band: "low" facts start in `needs_review`. */
+  confidence: "high" | "low";
+  /** Verbatim sentence from the email that grounds the amount/date. */
+  evidence: string;
+  sender: string;
+  subject: string;
+  /** ISO-8601 UTC. */
+  received_at: string;
+  /** Gmail ids, for an "open in Gmail" link. */
+  gmail_message_id: string;
+  gmail_thread_id: string;
+  created_at: string;
+  updated_at: string;
+}
+
+/** Response of `GET /reminders`, ordered by `remind_at`. */
+export interface ReminderListResponse {
+  reminders: Reminder[];
+}
+
+/**
+ * Body of `PATCH /reminders/{id}`, discriminated on `action`.
+ *
+ * `edit` fields are optional but at least one is required; `snooze_until`
+ * must include a UTC offset and be in the future (else 422). Invalid state
+ * transitions come back as a 409 `ApiError` whose message is readable.
+ */
+export type ReminderUpdateRequest =
+  | { action: "confirm" }
+  | {
+      action: "edit";
+      payee?: string;
+      /** Decimal string, e.g. "199.95". */
+      amount?: string;
+      currency?: string;
+      /** `YYYY-MM-DD`. */
+      due_date?: string;
+    }
+  | { action: "done" }
+  | { action: "dismiss" }
+  | { action: "snooze"; snooze_until: string };
+
+/** Typed helpers for the Reminders endpoints. */
+export const remindersApi = {
+  /** List reminders; no `states` = everything except `dismissed`. */
+  listReminders: (states: ReminderState[] = []) => {
+    const params = new URLSearchParams();
+    for (const state of states) params.append("state", state);
+    const query = params.toString();
+    return request<ReminderListResponse>(
+      query ? `/reminders?${query}` : "/reminders",
+    );
+  },
+
+  /** Apply one action (confirm/edit/done/dismiss/snooze); returns the updated row. */
+  updateReminder: (id: string, req: ReminderUpdateRequest) =>
+    request<Reminder>(`/reminders/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify(req),
+    }),
 };

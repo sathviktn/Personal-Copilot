@@ -1,0 +1,21 @@
+{
+  "id": "us-format-date-saas",
+  "category": "us_format_date",
+  "from": "billing@cloudcrate.example.com",
+  "subject": "CloudCrate invoice #88213 due 12/15/2026",
+  "received_at": "2026-12-01T22:00:00-08:00",
+  "body_text": "Hello,\n\nYour CloudCrate Team plan invoice is ready.\n\nAmount due: USD 29.00\nDue date: 12/15/2026\n\nThanks for using CloudCrate.",
+  "notes": "12/15 is only valid month-first, so the date is unambiguous despite the numeric format.",
+  "expected": {
+    "kind": "bill",
+    "payee": "CloudCrate",
+    "amount": "29.00",
+    "currency": "USD",
+    "due_date": "2026-12-15",
+    "is_autopay": false,
+    "is_paid_receipt": false,
+    "evidence": "Amount due: USD 29.00\nDue date: 12/15/2026",
+    "confidence": "high",
+    "dedupe_group": null
+  }
+}

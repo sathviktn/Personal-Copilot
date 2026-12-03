@@ -2,11 +2,12 @@
  * Left rail of the three-pane shell.
  *
  * Purely presentational: app title, theme toggle, dependency `HealthDot`,
- * new-chat / Google Drive actions, the conversation list, the settings
- * toggle, and the Phase 2 wiki/watcher controls. All state lives in the
+ * new-chat / Google Drive actions, the conversation list, the Upcoming /
+ * Sources / Settings view switch, and the Phase 2 wiki/watcher controls. All state lives in the
  * shell's hooks; this component only raises callbacks.
  */
 import {
+  CalendarClock,
   FolderCog,
   Moon,
   Plus,
@@ -34,7 +35,7 @@ export interface SidebarProps {
   /** Id of the selected conversation. */
   activeId: string;
   /** Which main pane is showing — highlights list items and settings. */
-  view: "chat" | "settings" | "sources";
+  view: "chat" | "settings" | "sources" | "upcoming";
   /** Whether the Google Drive feature is compiled in. */
   googleDriveEnabled: boolean;
   onToggleTheme: () => void;
@@ -45,6 +46,9 @@ export interface SidebarProps {
   onDeleteConversation: (id: string) => void;
   onToggleSettings: () => void;
   onToggleSources: () => void;
+  onToggleUpcoming: () => void;
+  /** Reminders waiting on the user (due + needs review); badge hidden at 0. */
+  attentionCount: number;
 }
 
 /** Left rail: branding, health, chat list, settings, Phase 2 controls. */
@@ -62,6 +66,8 @@ export function Sidebar({
   onDeleteConversation,
   onToggleSettings,
   onToggleSources,
+  onToggleUpcoming,
+  attentionCount,
 }: SidebarProps) {
   const dark = isDarkTheme(theme);
 
@@ -170,6 +176,34 @@ export function Sidebar({
       </nav>
 
       <div className={dark ? "border-t border-neutral-800 p-3" : "border-t border-neutral-200 p-3"}>
+        <button
+          type="button"
+          onClick={onToggleUpcoming}
+          // The count goes in the accessible name too, so it isn't a
+          // sighted-only signal.
+          aria-label={
+            attentionCount > 0
+              ? `Upcoming, ${attentionCount} need attention`
+              : "Upcoming"
+          }
+          className={
+            view === "upcoming"
+              ? dark
+                ? "mb-1 flex w-full items-center gap-2 rounded-md bg-neutral-800 px-3 py-2 text-sm font-medium text-neutral-100"
+                : "mb-1 flex w-full items-center gap-2 rounded-md bg-neutral-100 px-3 py-2 text-sm font-medium text-neutral-900"
+              : dark
+                ? "mb-1 flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm text-neutral-400 hover:bg-neutral-800 hover:text-neutral-100"
+                : "mb-1 flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm text-neutral-600 hover:bg-neutral-100 hover:text-neutral-900"
+          }
+        >
+          <CalendarClock size={16} />
+          Upcoming
+          {attentionCount > 0 && (
+            <span className="ml-auto rounded-full bg-emerald-600 px-2 py-0.5 text-[11px] font-medium text-white">
+              {attentionCount}
+            </span>
+          )}
+        </button>
         <button
           type="button"
           onClick={onToggleSources}

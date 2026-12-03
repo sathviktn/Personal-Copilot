@@ -22,10 +22,12 @@ Two non-obvious design choices live here:
 """
 
 import tomllib
+from datetime import time
 from pathlib import Path
 from typing import Self
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import AliasChoices, Field, model_validator
+from pydantic import AliasChoices, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -245,6 +247,95 @@ class Settings(BaseSettings):
         validation_alias=AliasChoices("GOOGLE_DRIVE_ENABLED", "google_drive_enabled"),
     )
 
+    # Gmail (#72, Phase 3). Off by default; every /gmail/* route 404s until
+    # enabled. Reuses GOOGLE_CLIENT_ID/SECRET; separate token file and
+    # redirect URI so Drive and Gmail never share a token.
+    gmail_enabled: bool = Field(
+        default=False,
+        validation_alias=AliasChoices("GMAIL_ENABLED", "gmail_enabled"),
+    )
+    gmail_redirect_uri: str = Field(
+        default="http://localhost:8000/gmail/auth/callback",
+        validation_alias=AliasChoices("GMAIL_REDIRECT_URI", "gmail_redirect_uri"),
+    )
+    gmail_token_path: str = Field(
+        default=".local/gmail-token.json",
+        validation_alias=AliasChoices("GMAIL_TOKEN_PATH", "gmail_token_path"),
+    )
+
+    # Gmail sync (#73, docs/proactive-assistant.md §2). The first full sync
+    # is bounded to a lookback window (decision 3: 60 days); after that the
+    # loop polls ``users.history.list`` every N minutes. ``messages.get``
+    # with ``format=full`` costs 60 quota units against a 6,000/user/minute
+    # budget, so the full sync is throttled well under that (90 × 60 = 5,400).
+    gmail_initial_lookback_days: int = Field(
+        default=60,
+        ge=1,
+        validation_alias=AliasChoices(
+            "GMAIL_INITIAL_LOOKBACK_DAYS", "gmail_initial_lookback_days"
+        ),
+    )
+    gmail_poll_interval_minutes: int = Field(
+        default=15,
+        ge=1,
+        validation_alias=AliasChoices(
+            "GMAIL_POLL_INTERVAL_MINUTES", "gmail_poll_interval_minutes"
+        ),
+    )
+    gmail_max_gets_per_minute: int = Field(
+        default=90,
+        ge=1,
+        validation_alias=AliasChoices(
+            "GMAIL_MAX_GETS_PER_MINUTE", "gmail_max_gets_per_minute"
+        ),
+    )
+
+    # Bill extraction (#76). The model's self-reported confidence is
+    # advisory: a fact is stored as "high" (→ scheduled reminder) only when
+    # every deterministic validator passes AND the model reports at least
+    # this much. Below it the fact lands in "needs review". The extractor
+    # version is derived (model + prompt/schema hash), not configured.
+    extractor_min_model_confidence: float = Field(
+        default=0.7,
+        ge=0.0,
+        le=1.0,
+        validation_alias=AliasChoices(
+            "EXTRACTOR_MIN_MODEL_CONFIDENCE", "extractor_min_model_confidence"
+        ),
+    )
+
+    # Reminder timing (#77, decision 4 in docs/proactive-assistant.md): ONE
+    # global setting — remind ``REMINDER_LEAD_DAYS`` before the due date at
+    # ``REMINDER_TIME_OF_DAY`` wall-clock time in ``REMINDER_TIMEZONE``. The
+    # planner converts that local instant to UTC with ``zoneinfo`` so DST
+    # transitions are handled. Per-reminder overrides are out of scope (M5).
+    reminder_lead_days: int = Field(
+        default=1,
+        ge=0,
+        validation_alias=AliasChoices("REMINDER_LEAD_DAYS", "reminder_lead_days"),
+    )
+    reminder_time_of_day: time = Field(
+        default=time(9, 0),
+        validation_alias=AliasChoices("REMINDER_TIME_OF_DAY", "reminder_time_of_day"),
+    )
+    reminder_timezone: str = Field(
+        default="Australia/Melbourne",
+        validation_alias=AliasChoices("REMINDER_TIMEZONE", "reminder_timezone"),
+    )
+
+    # Reminder scheduler (#78): how often the loop flips ``scheduled → due``
+    # and ``snoozed → due``. 60 s keeps "fires at 09:00" accurate to the
+    # minute at negligible cost (one indexed UPDATE per tick). The first
+    # tick runs immediately at startup regardless of this value.
+    reminder_scheduler_interval_seconds: int = Field(
+        default=60,
+        ge=1,
+        validation_alias=AliasChoices(
+            "REMINDER_SCHEDULER_INTERVAL_SECONDS",
+            "reminder_scheduler_interval_seconds",
+        ),
+    )
+
     # CORS origins allowed to call the local API. The default covers
     # Vite's common dev ports and the Docker Compose nginx frontend (:3000,
     # see infra/docker/docker-compose.yml) on localhost and loopback;
@@ -262,6 +353,16 @@ class Settings(BaseSettings):
         ],
         validation_alias=AliasChoices("CORS_ORIGINS", "cors_origins"),
     )
+
+    @field_validator("reminder_timezone")
+    @classmethod
+    def _validate_reminder_timezone(cls, value: str) -> str:
+        """Fail at startup on an unknown IANA zone, not at the first reminder."""
+        try:
+            ZoneInfo(value)
+        except (ZoneInfoNotFoundError, ValueError) as exc:
+            raise ValueError(f"unknown IANA timezone: {value!r}") from exc
+        return value
 
     @model_validator(mode="after")
     def _validate_chunk_window(self) -> Self:

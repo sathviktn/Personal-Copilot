@@ -2,9 +2,14 @@
  * Full-pane settings page.
  *
  * Rendered in the centre pane when the user clicks the gear icon in the
- * sidebar. Currently exposes ingestion tuning (chunk size and overlap);
- * future settings (theme, LLM model, embedding model) can be added as
- * additional sections without changing the page shell.
+ * sidebar. Exposes ingestion tuning (chunk size and overlap), the theme,
+ * and an Integrations section holding the Gmail card (#82). Future
+ * settings (LLM model, embedding model) can be added as additional
+ * sections without changing the page shell.
+ *
+ * The Gmail card acts immediately (connect, sync, disconnect) rather than
+ * through the Save button: those are server-side actions, not local
+ * preferences, so they never mark the form dirty.
  *
  * Values are persisted to localStorage under the key
  * ``"copilot_settings"`` so they survive page reloads. The parent
@@ -14,6 +19,8 @@
  */
 import { useState } from "react";
 import { ArrowLeft, Moon, Settings, Sun } from "lucide-react";
+import type { GmailToast } from "../hooks/useGmail";
+import { GmailCard } from "./GmailCard";
 
 /** Supported UI theme modes. */
 export type ThemeMode = "light" | "dark";
@@ -35,6 +42,8 @@ interface SettingsPageProps {
   onSave: (next: AppSettings) => void;
   /** Called when the user clicks Back. Parent switches view to "chat". */
   onClose: () => void;
+  /** Shell toast callback, used by the Gmail card to report outcomes. */
+  onToast: GmailToast;
 }
 
 /**
@@ -140,7 +149,7 @@ function parseBoundedNumber(raw: string, fallback: number, min: number, max: num
 }
 
 /** Settings page shell with section layout and Save / Back controls. */
-export function SettingsPage({ settings, onSave, onClose }: SettingsPageProps) {
+export function SettingsPage({ settings, onSave, onClose, onToast }: SettingsPageProps) {
   const dark = settings.theme === "dark";
   const [draft, setDraft] = useState({
     chunkSize: String(settings.chunkSize),
@@ -255,6 +264,19 @@ export function SettingsPage({ settings, onSave, onClose }: SettingsPageProps) {
                 onChange={(v) => setDraft((d) => ({ ...d, chunkOverlap: v }))}
               />
             </div>
+          </section>
+
+          {/* Integrations section (#82): acts immediately, not via Save. */}
+          <section className="space-y-6">
+            <div>
+              <h2 className={dark ? "text-sm font-semibold uppercase tracking-wide text-neutral-400" : "text-sm font-semibold uppercase tracking-wide text-neutral-500"}>
+                Integrations
+              </h2>
+              <p className={dark ? "mt-1 text-xs text-neutral-500" : "mt-1 text-xs text-neutral-400"}>
+                Actions here apply right away.
+              </p>
+            </div>
+            <GmailCard dark={dark} onToast={onToast} />
           </section>
 
         </div>
