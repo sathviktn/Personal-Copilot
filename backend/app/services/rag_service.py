@@ -31,7 +31,8 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_ollama import ChatOllama
 
 from app.core.config import settings
-from app.models.schemas import QueryResponse, QuerySource
+from app.models.schemas import QueryResponse
+from app.services.citations import citations_from_documents
 from app.services.retrieval import RetrievalService
 
 REFUSAL = "I don't have that information in your documents."
@@ -386,7 +387,9 @@ class RagService:
         )
         if _is_refusal(answer, self.refusal):
             return None
-        return QueryResponse(answer=answer, sources=_sources_from_documents(docs))
+        # Every chunk was context; only the files that clear the citation
+        # rule are shown, one card each (#157).
+        return QueryResponse(answer=answer, sources=citations_from_documents(docs))
 
     async def _artifact_docs(
         self, retrieval_query: str, top_k: int, artifact_files: list[str]
@@ -464,17 +467,3 @@ class RagService:
         return await self._answer_from_raw(
             question, retrieval_query, top_k, mode, conversation_context
         )
-
-
-def _sources_from_documents(docs: list[Document]) -> list[QuerySource]:
-    """Map retrieved documents into API citation objects."""
-    return [
-        QuerySource(
-            file_path=doc.metadata.get("file_path", "unknown"),
-            namespace=doc.metadata.get("namespace", "raw"),
-            page_number=doc.metadata.get("page_number"),
-            chunk_index=doc.metadata.get("chunk_index"),
-            score=doc.metadata.get("score"),
-        )
-        for doc in docs
-    ]
