@@ -113,6 +113,17 @@ class QueryResponse(BaseModel):
     sources: list[QuerySource]
 
 
+class BackgroundErrorInfo(BaseModel):
+    """Most recent background-job failure captured since startup (#32)."""
+
+    # Logger name of the failing module, e.g. ``app.api.ingest``.
+    source: str
+    # ``"<log message>: <ExcType>: <exc message>"``, truncated to 300 chars.
+    message: str
+    # When it was logged (UTC, ISO-8601 on the wire).
+    at: datetime
+
+
 class HealthResponse(BaseModel):
     """Body of ``GET /health``.
 
@@ -120,6 +131,13 @@ class HealthResponse(BaseModel):
     each dependency. ``status`` is always ``"ok"`` if the API process
     is responding at all (this endpoint never raises). ``ollama_version``
     is the server's ``/api/version`` string, or ``None`` when unreachable.
+
+    Degraded-state fields (#32): ``hybrid_search`` is ``"degraded"`` when
+    the last full-text leg failed (queries silently fell back to
+    vector-only), ``"disabled"`` when turned off by config.
+    ``last_background_error`` is the latest ingest/sync/watcher/wiki
+    failure since startup. ``degraded`` is the single flag the UI uses:
+    hybrid degraded, or a background error within the last 15 minutes.
     """
 
     status: str
@@ -127,6 +145,10 @@ class HealthResponse(BaseModel):
     ollama: bool
     ollama_version: str | None = None
     db: bool
+    hybrid_search: Literal["ok", "degraded", "disabled"] = "ok"
+    hybrid_search_error: str | None = None
+    last_background_error: BackgroundErrorInfo | None = None
+    degraded: bool = False
 
 
 class SourceCreateRequest(BaseModel):
