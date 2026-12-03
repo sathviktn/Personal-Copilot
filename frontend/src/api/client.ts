@@ -268,13 +268,18 @@ export interface MessageCreateRequest {
  * field if one was present.
  */
 export class ApiError extends Error {
-  constructor(
-    message: string,
-    readonly status: number,
-    readonly body: unknown,
-  ) {
+  /** HTTP status code of the failed response. */
+  readonly status: number;
+  /** Parsed response body (JSON, `{detail: text}`, or `null`). */
+  readonly body: unknown;
+
+  // Explicit fields instead of constructor parameter properties: the latter
+  // aren't erasable syntax and `erasableSyntaxOnly` rejects them (#90).
+  constructor(message: string, status: number, body: unknown) {
     super(message);
     this.name = "ApiError";
+    this.status = status;
+    this.body = body;
   }
 }
 

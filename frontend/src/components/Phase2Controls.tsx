@@ -217,7 +217,7 @@ export function Phase2Controls({ theme = "light" }: { theme?: ThemeMode }) {
         </p>
         {(error || wiki?.error || watcher?.error) && (
           <p className="text-red-700">
-            {compactStatus(error ?? wiki?.error ?? watcher?.error, "")}
+            {compactStatus(error ?? wiki?.error ?? watcher?.error ?? null, "")}
           </p>
         )}
       </div>

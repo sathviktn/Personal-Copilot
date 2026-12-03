@@ -11,9 +11,9 @@ and [`docs/development-guide.md`](../docs/development-guide.md).
 | `npm ci` | Install exact dependencies from `package-lock.json` (Node version in `.nvmrc`) |
 | `npm run dev` | Vite dev server on http://localhost:5175, proxying API routes to the backend on :8000 |
 | `npm run lint` | ESLint over `src/`, `e2e/`, and `playwright.config.ts` |
-| `npm run typecheck` | `tsc --noEmit` |
+| `npm run typecheck` | `tsc --noEmit` against `tsconfig.app.json` (src) and `tsconfig.node.json` (configs + e2e) |
 | `npm run test` | Vitest unit/component tests (jsdom) with a v8 coverage table |
-| `npm run build` | Type-check, then build the production bundle to `dist/` |
+| `npm run build` | `npm run typecheck`, then build the production bundle to `dist/` |
 | `npm run test:e2e:install` | One-time: download Playwright's Chromium |
 | `npm run test:e2e` | Playwright browser smoke test (see below) |
 
