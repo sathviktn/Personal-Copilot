@@ -7,6 +7,7 @@ starting with networking disabled — lives in the PR verification because
 it needs Docker, which CI's pytest job doesn't have.
 """
 
+import json
 from pathlib import Path
 
 BACKEND_DOCKERFILE = Path(__file__).resolve().parents[1] / "Dockerfile"
@@ -36,5 +37,18 @@ def test_runtime_command_does_not_resync_dev_dependencies() -> None:
     so startup needs no network and ships no test tooling.
     """
     (cmd,) = _instructions("CMD")
-    assert "uvicorn" in cmd
-    assert '"uv", "run"' not in cmd or "--no-dev" in cmd or "--no-sync" in cmd
+    argv = _exec_form(cmd)
+    assert argv[0] == "uvicorn", f"server must start from the venv, got {argv!r}"
+
+
+def _exec_form(cmd: str) -> list[str]:
+    """Parse ``CMD ["a", "b"]`` into ``["a", "b"]``; fail on shell form.
+
+    Shell form (``CMD uv run uvicorn ...``) would hide a ``uv run`` behind
+    ``/bin/sh -c``, so it is rejected outright rather than string-matched.
+    """
+    payload = cmd[len("CMD") :].strip()
+    assert payload.startswith("["), f"CMD must use exec form, got {cmd!r}"
+    argv = json.loads(payload)
+    assert isinstance(argv, list) and all(isinstance(a, str) for a in argv)
+    return argv
