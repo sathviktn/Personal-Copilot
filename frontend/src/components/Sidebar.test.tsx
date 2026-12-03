@@ -55,6 +55,8 @@ function renderSidebar(overrides: Partial<SidebarProps> = {}) {
     onDeleteConversation: vi.fn(),
     onToggleSettings: vi.fn(),
     onToggleSources: vi.fn(),
+    onToggleUpcoming: vi.fn(),
+    attentionCount: 0,
     ...overrides,
   };
   render(<Sidebar {...props} />);
@@ -116,6 +118,27 @@ describe("Sidebar", () => {
     expect(props.onNewChat).toHaveBeenCalledTimes(1);
     expect(props.onToggleSources).toHaveBeenCalledTimes(1);
     expect(props.onToggleSettings).toHaveBeenCalledTimes(1);
+  });
+
+  it("raises the upcoming callback", async () => {
+    const props = renderSidebar();
+
+    await userEvent.click(screen.getByRole("button", { name: "Upcoming" }));
+
+    expect(props.onToggleUpcoming).toHaveBeenCalledTimes(1);
+  });
+
+  it("badges Upcoming with the number of reminders needing attention", () => {
+    renderSidebar({ attentionCount: 3 });
+    // The count is part of the accessible name, not just a painted number.
+    const button = screen.getByRole("button", {
+      name: "Upcoming, 3 need attention",
+    });
+    expect(button).toHaveTextContent("3");
+
+    cleanup();
+    renderSidebar({ attentionCount: 0 });
+    expect(screen.getByRole("button", { name: "Upcoming" })).not.toHaveTextContent("0");
   });
 
   it("labels the theme toggle by the theme it switches to", async () => {

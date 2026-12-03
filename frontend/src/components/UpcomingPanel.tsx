@@ -70,8 +70,9 @@ function paletteFor(dark: boolean): Palette {
     ? {
         muted: "text-neutral-500",
         card: "rounded-lg border border-neutral-800 bg-neutral-900 p-3",
+        // `color-scheme: dark` makes the native date picker icon light too.
         input:
-          "w-full rounded-md border border-neutral-700 bg-neutral-950 px-2 py-1.5 text-sm text-neutral-100",
+          "w-full rounded-md border border-neutral-700 bg-neutral-950 px-2 py-1.5 text-sm text-neutral-100 [color-scheme:dark]",
         button:
           "flex items-center gap-1 rounded-md border border-neutral-700 px-2 py-1 text-xs text-neutral-200 hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-50",
         quote:
