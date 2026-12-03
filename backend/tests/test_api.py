@@ -550,14 +550,14 @@ async def test_watcher_loop_marks_status_error_on_poll_failure(
     """Polling failures should stop reporting the watcher as running."""
     from app.services.watcher import WatcherService
 
-    async def fail_ingest(_: Path) -> None:
+    async def fail_ingest(_: list[Path]) -> None:
         raise RuntimeError("database unavailable")
 
     note = tmp_path / "notes.md"
     note.write_text("# Before", encoding="utf-8")
     watcher = WatcherService(
         folder_path=tmp_path,
-        on_change=fail_ingest,
+        on_batch=fail_ingest,
         debounce_seconds=0,
     )
     watcher.start()
@@ -926,7 +926,7 @@ async def test_watcher_change_ingests_only_changed_file(
         lambda debounce_seconds=None: scheduled_wiki.append(debounce_seconds or 0),
     )
 
-    await watcher_api._watcher_ingest(changed_file, folder_path=tmp_path)
+    await watcher_api._watcher_ingest([changed_file], folder_path=tmp_path)
 
     assert ingested_paths == [changed_file]
     assert len(scheduled_wiki) == 1
@@ -953,7 +953,7 @@ async def test_watcher_change_deletes_removed_file_chunks(
         lambda debounce_seconds=None: scheduled_wiki.append(debounce_seconds or 0),
     )
 
-    await watcher_api._watcher_ingest(deleted_file, folder_path=tmp_path)
+    await watcher_api._watcher_ingest([deleted_file], folder_path=tmp_path)
 
     assert deleted_paths == [(tmp_path, deleted_file, "raw")]
     assert len(scheduled_wiki) == 1
@@ -982,10 +982,51 @@ async def test_watcher_change_failure_does_not_stop_polling(
         lambda debounce_seconds=None: scheduled_wiki.append(debounce_seconds or 0),
     )
 
-    await watcher_api._watcher_ingest(changed_file, folder_path=tmp_path)
+    await watcher_api._watcher_ingest([changed_file], folder_path=tmp_path)
 
     assert scheduled_wiki == []
     assert "temporary file failure" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_watcher_batch_processes_every_path_and_schedules_wiki_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#36: one batch = one job; a bad file doesn't stop the rest; one wiki run."""
+    kept = [tmp_path / f"n{i}.md" for i in range(3)]
+    for f in kept:
+        f.write_text("x", encoding="utf-8")
+    broken = tmp_path / "broken.md"
+    broken.write_text("x", encoding="utf-8")
+    gone = tmp_path / "gone.md"  # never written: treated as deleted
+    scheduled_wiki: list[float] = []
+    calls: list[tuple[str, Path]] = []
+    services: list[object] = []
+
+    class FakeIngestService:
+        def __init__(self) -> None:
+            services.append(self)
+
+        async def ingest_local_path(self, folder_path, file_path, namespace="raw"):
+            if file_path == broken:
+                raise RuntimeError("bad file")
+            calls.append(("ingest", file_path))
+
+        async def delete_local_path(self, folder_path, file_path, namespace="raw"):
+            calls.append(("delete", file_path))
+
+    monkeypatch.setattr(watcher_api, "IngestService", FakeIngestService)
+    monkeypatch.setattr(
+        wiki_api,
+        "_schedule_wiki_compile",
+        lambda debounce_seconds=None: scheduled_wiki.append(debounce_seconds or 0),
+    )
+
+    await watcher_api._watcher_ingest([*kept, broken, gone], folder_path=tmp_path)
+
+    assert calls == [("ingest", f) for f in kept] + [("delete", gone)]
+    assert len(services) == 1  # one service for the whole batch
+    assert len(scheduled_wiki) == 1
 
 
 @pytest.mark.asyncio

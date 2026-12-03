@@ -41,7 +41,7 @@ Inspired by two approaches combined:
 | Testing | Pytest (+ pytest-asyncio, 90% coverage gate) + a small DeepEval golden set; Vitest + Testing Library on the frontend | TDD + lightweight LLM-as-judge eval |
 | Frontend | React 19 + TypeScript + Vite + Tailwind 4 | Production-grade; industry standard in AU |
 | Infra | Docker Compose (ARM64-aware, Ollama on host) | Single-command local stack; no K8s/Terraform (see ADR-007) |
-| CI/CD | GitHub Actions (`ci-backend.yml`, `ci-frontend.yml`) | Runs on push/PR when `backend/**` or `frontend/**` changes |
+| CI/CD | GitHub Actions (`ci-backend.yml`, `ci-frontend.yml`, `security.yml`) | CI runs on push/PR when `backend/**` or `frontend/**` changes; security scans run on every push/PR + weekly |
 
 ***
 
@@ -73,7 +73,8 @@ personal-copilot/
 ├── .env.example                     ← Commit this (no real values)
 ├── .github/workflows/
 │   ├── ci-backend.yml               ← ruff + mypy + pytest (pgvector service; Ollama tests skip)
-│   └── ci-frontend.yml              ← lint + typecheck + vitest + build
+│   ├── ci-frontend.yml              ← lint + typecheck + vitest + build
+│   └── security.yml                 ← pip-audit (uv.lock) + npm audit (high) + gitleaks (full history); every push/PR + weekly
 │                                       (pr-review.yml is a local-only experiment and is gitignored)
 ├── scripts/
 │   ├── dev-backend.sh               ← checks Ollama, starts Postgres, uv sync, ruff, pytest, then uvicorn

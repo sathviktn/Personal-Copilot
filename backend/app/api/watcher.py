@@ -6,8 +6,9 @@ safety rule that keeps watching focused on user documents: external
 folders and this repo's gitignored ``workspace/`` are allowed, the
 application source tree is not.
 
-Watcher-detected changes re-ingest a single file and then request the
-debounced wiki auto-compile via :mod:`app.api.wiki` (opt-in through
+Watcher-detected changes arrive as one settled batch per bulk edit (see
+:class:`WatcherService`); each file is re-ingested or deleted, then ONE
+debounced wiki auto-compile is requested via :mod:`app.api.wiki` (opt-in through
 ``WIKI_AUTO_COMPILE_ENABLED``).
 """
 
@@ -67,9 +68,10 @@ def _require_watchable_folder(folder_path: Path) -> Path:
     return resolved_folder
 
 
-async def _watcher_ingest(path: Path, folder_path: Path) -> None:
-    """Re-index or delete one changed local file, then schedule wiki refresh."""
-    ingest_service = IngestService()
+async def _sync_one_path(
+    ingest_service: IngestService, path: Path, folder_path: Path
+) -> bool:
+    """Re-index or delete one changed file; return False (logged) on failure."""
     try:
         path_exists = await asyncio.to_thread(path.exists)
         if path_exists:
@@ -82,9 +84,28 @@ async def _watcher_ingest(path: Path, folder_path: Path) -> None:
                 folder_path=folder_path,
                 file_path=path,
             )
-        wiki._schedule_wiki_compile()
     except Exception:
         logger.exception("watcher failed to process path %s", path)
+        return False
+    return True
+
+
+async def _watcher_ingest(paths: list[Path], folder_path: Path) -> None:
+    """Process one settled batch of changed files, then request one wiki refresh.
+
+    Files run sequentially so a bulk change doesn't flood the local
+    embedding model; one failing file is logged and skipped without
+    dropping the rest. The wiki is scheduled once per batch, and only if
+    at least one file actually changed the index (#36).
+    """
+    ingest_service = IngestService()
+    succeeded = False
+    for path in paths:
+        succeeded = await _sync_one_path(ingest_service, path, folder_path) or (
+            succeeded
+        )
+    if succeeded:
+        wiki._schedule_wiki_compile()
 
 
 def _ensure_watcher_for_folder(folder_path: str | Path) -> None:
@@ -98,7 +119,7 @@ def _ensure_watcher_for_folder(folder_path: str | Path) -> None:
     if _watcher is None or _watcher_folder_path != watched_path:
         _watcher = WatcherService(
             folder_path=watched_path,
-            on_change=lambda path: _watcher_ingest(path, watched_path),
+            on_batch=lambda paths: _watcher_ingest(paths, watched_path),
         )
         _watcher_folder_path = watched_path
     _watcher.start()
@@ -124,7 +145,7 @@ def _default_watcher() -> WatcherService:
     docs_folder = _require_watchable_folder(Path(settings.docs_folder))
     return WatcherService(
         folder_path=docs_folder,
-        on_change=lambda path: _watcher_ingest(path, docs_folder),
+        on_batch=lambda paths: _watcher_ingest(paths, docs_folder),
     )
 
 
