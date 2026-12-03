@@ -12,8 +12,8 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import App from "./App";
-import { api } from "./api/client";
-import type { QueryResponse } from "./api/client";
+import { api, remindersApi } from "./api/client";
+import type { QueryResponse, Reminder } from "./api/client";
 import { applyConversationUpdate } from "./conversationState";
 
 function installLocalStorageStub() {
@@ -49,6 +49,10 @@ describe("App conversation async updates", () => {
       title: "New chat",
       updated_at: "2026-07-20T00:00:00Z",
       message_count: 0,
+    });
+    // The Upcoming panel's hook polls from the shell; empty by default.
+    vi.spyOn(remindersApi, "listReminders").mockResolvedValue({
+      reminders: [],
     });
     vi.spyOn(api, "appendMessage").mockResolvedValue({
       id: "msg-test-id",
@@ -192,5 +196,51 @@ describe("App conversation async updates", () => {
     expect(document.documentElement.dataset.theme).toBe("dark");
     expect(localStorage.getItem("copilot_settings")).toContain('"theme":"dark"');
     expect(screen.getByRole("button", { name: /switch to light theme/i })).toBeInTheDocument();
+  });
+
+  it("opens the Upcoming panel from the sidebar and closes back to chat", async () => {
+    const due: Reminder = {
+      id: "r1",
+      fact_id: "f1",
+      title: "Southbank Energy: AUD 184.20 due 18 Dec 2026",
+      state: "due",
+      due_date: "2026-12-18",
+      remind_at: "2026-12-16T22:00:00Z",
+      snooze_until: null,
+      overdue: false,
+      is_autopay: true,
+      payee: "Southbank Energy",
+      amount: "184.20",
+      currency: "AUD",
+      confidence: "high",
+      evidence: "Your bill of $184.20 is due on 18 December 2026.",
+      sender: "billing@southbank.example",
+      subject: "Your December bill",
+      received_at: "2026-12-01T03:15:00Z",
+      gmail_message_id: "18c0ffee",
+      gmail_thread_id: "18c0ffee",
+      created_at: "2026-12-01T03:20:00Z",
+      updated_at: "2026-12-01T03:20:00Z",
+    };
+    vi.spyOn(remindersApi, "listReminders").mockResolvedValue({
+      reminders: [due],
+    });
+
+    render(<App />);
+    const user = userEvent.setup();
+
+    // The hook loads from the shell, so the badge is there before opening.
+    await user.click(
+      await screen.findByRole("button", { name: "Upcoming, 1 need attention" }),
+    );
+
+    expect(screen.getByRole("heading", { name: "Due (1)" })).toBeVisible();
+    expect(screen.getByText("Southbank Energy")).toBeVisible();
+    expect(screen.getByText("autopay")).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: "Close upcoming" }));
+    expect(
+      screen.getByText("Ask anything about your documents"),
+    ).toBeInTheDocument();
   });
 });

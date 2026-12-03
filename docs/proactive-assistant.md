@@ -298,6 +298,24 @@ there) and recomputes the reminder's title, dedupe key, `remind_at` and
 - Settings page gets a Gmail card: connect, last sync, "Disconnect &
   delete Gmail data" (confirm dialog).
 
+**Upcoming panel — implemented in #80.** `hooks/useReminders.ts` loads
+`GET /reminders` on mount and every 60 s from the app shell (so the sidebar's
+**Upcoming** button can badge *due + needs your check*), and
+`components/UpcomingPanel.tsx` renders the three groups with counts. Grouping
+is the pure `groupReminders`: *Due* = state `due`, overdue first; *Upcoming* =
+`scheduled` or `snoozed` with a due date no later than 30 days out (no lower
+bound, so a snoozed overdue bill stays visible); *Needs your check* =
+`needs_review`; `done`/`dismissed` are hidden. Every item shows payee, amount +
+currency, the due date as a local calendar day, **autopay** and **overdue**
+badges, the evidence quote and sender / subject / received date — all from the
+already-loaded row, so a failed poll shows an error but keeps the citations on
+screen. Confirmed items offer Done / Snooze 1 day (`snooze_until` = now + 24 h,
+UTC) / Dismiss; review items offer Confirm / Edit / Dismiss and no Snooze,
+matching the API's transition table. Edit is an inline form that sends only
+the fields that changed (`reminderDisplay.ts::buildEditRequest`). Actions are
+not optimistic: the panel waits for the PATCH and swaps in the row the server
+returns; a 409/422 becomes an error toast and a re-fetch.
+
 ## Schema sketch (Alembic, depends on #29)
 
 Created by one Alembic revision on top of the #29 baseline — **not** by

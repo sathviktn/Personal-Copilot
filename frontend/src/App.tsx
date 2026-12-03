@@ -4,15 +4,17 @@
  * Phase 1 now uses a three-pane assistant layout:
  *
  *   - Left rail (`Sidebar`): new chat button, conversation list, health,
- *     and the Sources/Settings view switch.
- *   - Center (`ChatView` / `SettingsPage` / `SourcesPanel`): transcript +
- *     composer, settings, or the multi-source dashboard.
+ *     and the Upcoming/Sources/Settings view switch.
+ *   - Center (`ChatView` / `SettingsPage` / `SourcesPanel` /
+ *     `UpcomingPanel`): transcript + composer, settings, the multi-source
+ *     dashboard, or the bill-reminder panel (#80).
  *   - Right rail (`ArtifactPanel`): ingest control and artifacts from
  *     folders selected in the active conversation.
  *
  * The shell is deliberately thin: feature state lives in the hooks under
  * `src/hooks/` (`useChat`, `useHealth`, `useSettings`, `useGoogleDrive`,
- * `useSources`, `useToasts`) and the panes are presentational components.
+ * `useSources`, `useReminders`, `useToasts`) and the panes are
+ * presentational components.
  * App only owns cross-cutting UI glue — the view switch, the two
  * upload-menu popovers (which both the chat pane and the Drive flow need
  * to close), and the shared `IngestPanel` imperative handle.
@@ -34,9 +36,11 @@ import { SettingsPage } from "./components/SettingsPage";
 import { Sidebar } from "./components/Sidebar";
 import { SourcesPanel } from "./components/SourcesPanel";
 import { ToastStack } from "./components/ToastStack";
+import { UpcomingPanel } from "./components/UpcomingPanel";
 import { useChat } from "./hooks/useChat";
 import { GOOGLE_DRIVE_ENABLED, useGoogleDrive } from "./hooks/useGoogleDrive";
 import { useHealth } from "./hooks/useHealth";
+import { useReminders } from "./hooks/useReminders";
 import { useSettings } from "./hooks/useSettings";
 import { useSources } from "./hooks/useSources";
 import { useToasts } from "./hooks/useToasts";
@@ -46,7 +50,9 @@ import { useToasts } from "./hooks/useToasts";
  * view switch, upload-menu popovers, and the shared IngestPanel handle.
  */
 function App() {
-  const [view, setView] = useState<"chat" | "settings" | "sources">("chat");
+  const [view, setView] = useState<
+    "chat" | "settings" | "sources" | "upcoming"
+  >("chat");
   const [ingestMenuOpen, setIngestMenuOpen] = useState(false);
   const [emptyUploadMenuOpen, setEmptyUploadMenuOpen] = useState(false);
   const ingestPanelRef = useRef<IngestPanelHandle | null>(null);
@@ -56,6 +62,9 @@ function App() {
   const chat = useChat();
   const toasts = useToasts();
   const sources = useSources(toasts.pushToast);
+  // Polls from the shell (not from the panel) so the sidebar badge stays
+  // current while the user is in chat.
+  const reminders = useReminders(toasts.pushToast);
   const drive = useGoogleDrive(ingestPanelRef, () => {
     // A Drive upload starts from the modal; close any menus behind it.
     setIngestMenuOpen(false);
@@ -102,6 +111,10 @@ function App() {
         onDeleteConversation={(id) => void chat.deleteConversation(id)}
         onToggleSettings={() => setView(view === "settings" ? "chat" : "settings")}
         onToggleSources={() => setView(view === "sources" ? "chat" : "sources")}
+        onToggleUpcoming={() => setView(view === "upcoming" ? "chat" : "upcoming")}
+        attentionCount={
+          reminders.groups.due.length + reminders.groups.needsReview.length
+        }
       />
 
       <main className={dark ? "flex min-w-0 flex-1 flex-col bg-neutral-950" : "flex min-w-0 flex-1 flex-col bg-white"}>
@@ -123,6 +136,16 @@ function App() {
             onAdd={sources.addSource}
             onSync={(id) => void sources.syncSource(id)}
             onDelete={(id) => void sources.deleteSource(id)}
+            onClose={() => setView("chat")}
+          />
+        )}
+        {view === "upcoming" && (
+          <UpcomingPanel
+            groups={reminders.groups}
+            loading={reminders.loading}
+            error={reminders.error}
+            theme={settings.theme}
+            onAct={reminders.act}
             onClose={() => setView("chat")}
           />
         )}
