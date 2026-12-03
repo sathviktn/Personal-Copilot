@@ -10,7 +10,8 @@ class FakeConnection:
         self.executed = []
         self.synced = []
 
-    async def execute(self, stmt) -> None:
+    async def execute(self, stmt, params=None) -> None:
+        del params
         self.executed.append(str(stmt))
 
     async def run_sync(self, func) -> None:
@@ -82,10 +83,10 @@ def test_null_pool_is_only_selected_for_test_environment() -> None:
     ) == {"poolclass": NullPool}
 
 
-async def test_init_db_creates_vector_extension_and_tables(
+async def test_init_db_runs_alembic_upgrade_under_advisory_lock(
     monkeypatch,
 ) -> None:
-    """init_db should create pgvector and run metadata.create_all."""
+    """init_db takes the migration lock, then runs ``upgrade head`` (#29)."""
     import app.core.database as database
 
     fake_engine = FakeEngine()
@@ -93,15 +94,46 @@ async def test_init_db_creates_vector_extension_and_tables(
 
     await database.init_db()
 
-    assert any(
-        "CREATE EXTENSION IF NOT EXISTS vector" in stmt
-        for stmt in fake_engine.conn.executed
+    assert any("pg_advisory_xact_lock" in s for s in fake_engine.conn.executed)
+    # No more create_all / ad-hoc ALTERs: Alembic owns the schema.
+    assert not any("ALTER TABLE" in s for s in fake_engine.conn.executed)
+    assert fake_engine.conn.synced == [database._upgrade_to_head]
+
+
+def test_upgrade_to_head_passes_connection_to_alembic(monkeypatch) -> None:
+    """The caller's connection is handed to env.py, then upgraded to head."""
+    import app.core.database as database
+
+    calls = []
+    monkeypatch.setattr(
+        database.command,
+        "upgrade",
+        lambda cfg, rev: calls.append((cfg.attributes["connection"], rev)),
     )
-    assert fake_engine.conn.synced == [database.Base.metadata.create_all]
+    sentinel = object()
+
+    database._upgrade_to_head(sentinel)  # type: ignore[arg-type]
+
+    assert calls == [(sentinel, "head")]
+
+
+def test_alembic_config_points_at_packaged_migrations() -> None:
+    """Migrations ship inside ``app/`` so the Docker image (COPY app) has them."""
+    from pathlib import Path
+
+    from app.core.database import alembic_config
+
+    location = Path(alembic_config().get_main_option("script_location") or "")
+    assert location.parts[-2:] == ("app", "migrations")
+    assert (location / "env.py").is_file()
 
 
 async def test_reset_db_drops_and_recreates_schema(monkeypatch) -> None:
-    """reset_db should drop app tables before recreating the current schema."""
+    """reset_db drops app tables AND alembic_version, then re-migrates.
+
+    Dropping ``alembic_version`` is load-bearing: otherwise Alembic would
+    think the empty DB is already at head and create nothing.
+    """
     import app.core.reset_db as reset_module
 
     events: list[str] = []
@@ -118,6 +150,9 @@ async def test_reset_db_drops_and_recreates_schema(monkeypatch) -> None:
             del func
             events.append("drop_all")
 
+        async def execute(self, stmt) -> None:
+            events.append(str(stmt))
+
     class ResetEngine:
         def begin(self) -> ResetConnection:
             return ResetConnection()
@@ -130,7 +165,13 @@ async def test_reset_db_drops_and_recreates_schema(monkeypatch) -> None:
 
     await reset_module.reset_db()
 
-    assert events == ["begin", "drop_all", "end", "init_db"]
+    assert events == [
+        "begin",
+        "drop_all",
+        "DROP TABLE IF EXISTS alembic_version",
+        "end",
+        "init_db",
+    ]
 
 
 async def test_get_db_yields_session(monkeypatch) -> None:

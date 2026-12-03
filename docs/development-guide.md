@@ -59,6 +59,13 @@ cd frontend && npm run lint && npm run typecheck && npm run test && npm run buil
 cd frontend && npx vitest run src/components/Sidebar.test.tsx
 cd frontend && npx vitest
 
+# Browser e2e smoke (Playwright, Chromium only): ingest → ask → cited answer.
+# The backend is faked in-browser with page.route (frontend/e2e/fakeBackend.ts),
+# so it needs no backend, Postgres, or Ollama and runs in ~10 s on its own
+# Vite port (5185). Also runs in Frontend CI. See frontend/README.md.
+cd frontend && npm run test:e2e:install   # once: download Chromium
+cd frontend && npm run test:e2e
+
 # Backend API
 cd backend && uv run uvicorn app.main:app --reload
 
@@ -69,7 +76,10 @@ cd frontend && npm install && npm run dev
 # backend/tests (the base Compose file publishes no Postgres port, #23)
 docker compose -f infra/docker/docker-compose.yml -f infra/docker/docker-compose.dev.yml up postgres -d   # or: make dev-postgres
 
-# Reset local DB after schema changes
+# Schema changes apply automatically: startup runs `alembic upgrade head`
+# (ADR-008). After changing a model, add a migration and review it:
+cd backend && uv run alembic revision --autogenerate -m "describe change"
+# Wipe everything and re-migrate from scratch (destroys data):
 make reset-db
 
 # Start Ollama (if not running)

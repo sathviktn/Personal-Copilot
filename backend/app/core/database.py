@@ -20,14 +20,23 @@ Two non-obvious decisions are recorded in this file:
   portal, which is a different concurrency boundary from pytest's own
   event loop, and pooled asyncpg reuse across those boundaries raises
   ``cannot perform operation: another operation is in progress``.
+
+Schema changes go through Alembic (ADR-008): :func:`init_db` runs
+``upgrade head`` from ``app/migrations``. There is no ``create_all`` and
+no hand-written ``ALTER`` here any more.
 """
 
 import os
 from collections.abc import AsyncGenerator
+from pathlib import Path
 from typing import Any, Mapping
 
+from alembic import command
+from alembic.config import Config
 from sqlalchemy import text
+from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import (
+    AsyncEngine,
     AsyncSession,
     async_sessionmaker,
     create_async_engine,
@@ -97,7 +106,7 @@ class Base(DeclarativeBase):
 
     Subclassing :class:`DeclarativeBase` (the SQLAlchemy 2.0 typed style)
     registers every model on ``Base.metadata``, which is what
-    :func:`init_db` later iterates over to create tables. Models live in
+    Alembic autogenerate diffs migrations against. Models live in
     ``app/models/`` and the package's ``__init__`` re-exports them so a
     single import triggers registration.
     """
@@ -113,64 +122,62 @@ async def get_db() -> AsyncGenerator[AsyncSession, None]:
         yield session
 
 
-async def init_db() -> None:
-    """Ensure pgvector is installed and create every registered table.
+# Arbitrary constant key for ``pg_advisory_xact_lock``: serialises
+# concurrent migrators (two uvicorn workers, app + ingest script) so only
+# one runs DDL; the others wait, then find the DB already at head.
+_MIGRATION_LOCK_KEY = 7_202_029
 
-    Called from the FastAPI lifespan handler on startup. Safe to call
-    repeatedly — both statements are idempotent.
+# ``app/migrations`` lives inside the package (not ``backend/migrations``)
+# because the Docker image only copies ``app/`` (see backend/Dockerfile).
+_MIGRATIONS_DIR = Path(__file__).resolve().parents[1] / "migrations"
 
-    The local import is a *deliberate* hack: importing the models module
-    has the side effect of registering ORM classes on ``Base.metadata``.
-    Putting it at the top of this file would create an import cycle
-    (``models/chunk.py`` imports ``Base`` from here).
+
+def alembic_config() -> Config:
+    """Build the Alembic config the app uses, independent of ``alembic.ini``.
+
+    ``alembic.ini`` exists for the CLI; at runtime the working directory is
+    not guaranteed to be ``backend/`` (Docker, tests, scripts), so the
+    script location is resolved from this file's path instead.
     """
-    # Side-effect import: registers ChunkRecord etc. on Base.metadata.
-    # The noqa silences both "unused import" (it *is* used, for its side
-    # effects) and the import-order linter.
-    from app import models  # noqa: F401  (side-effect: register models)
+    cfg = Config()
+    cfg.set_main_option("script_location", str(_MIGRATIONS_DIR))
+    return cfg
 
-    async with engine.begin() as conn:
-        # ``CREATE EXTENSION IF NOT EXISTS`` is idempotent; running it on
-        # every boot is cheap and avoids a separate "is this database
-        # provisioned?" code path.
-        await conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
-        # ``run_sync`` is required because ``Base.metadata.create_all`` is a
-        # sync API; SQLAlchemy gives us a sync ``Connection`` view here.
-        await conn.run_sync(Base.metadata.create_all)
-        # Phase 2 is still local-first/pre-production, so we avoid a full
-        # Alembic migration stack. These idempotent ALTERs keep existing
-        # Phase 1 dev databases usable after pulling the branch.
+
+def _upgrade_to_head(sync_conn: Connection) -> None:
+    """Run ``alembic upgrade head`` on an open sync connection."""
+    cfg = alembic_config()
+    # env.py picks this up and reuses it instead of opening its own engine.
+    cfg.attributes["connection"] = sync_conn
+    command.upgrade(cfg, "head")
+
+
+async def run_migrations(target: AsyncEngine) -> None:
+    """Upgrade the database behind ``target`` to the latest revision.
+
+    The advisory lock and the migrations share one transaction, so the
+    lock is released exactly when the DDL commits (or rolls back).
+
+    Args:
+        target: The async engine whose database should be migrated.
+    """
+    async with target.begin() as conn:
         await conn.execute(
-            text(
-                "ALTER TABLE chunks "
-                "ADD COLUMN IF NOT EXISTS namespace VARCHAR(32) NOT NULL "
-                "DEFAULT 'raw'"
-            )
+            text("SELECT pg_advisory_xact_lock(:key)"),
+            {"key": _MIGRATION_LOCK_KEY},
         )
-        await conn.execute(
-            text(
-                "ALTER TABLE chunks "
-                "ADD COLUMN IF NOT EXISTS file_hash VARCHAR(64) NOT NULL "
-                "DEFAULT ''"
-            )
-        )
-        # Phase 3 hybrid search: GIN index for the full-text leg. At
-        # personal-corpus scale a seq scan would also work, but the index
-        # keeps keyword queries flat as the corpus grows.
-        await conn.execute(
-            text(
-                "CREATE INDEX IF NOT EXISTS ix_chunks_content_fts "
-                "ON chunks USING gin(to_tsvector('english', content))"
-            )
-        )
-        # Multi-source dashboard: which SourceRecord produced this chunk.
-        # No FK constraint (see ChunkRecord.source_id docstring).
-        await conn.execute(
-            text("ALTER TABLE chunks ADD COLUMN IF NOT EXISTS source_id UUID")
-        )
-        await conn.execute(
-            text(
-                "CREATE INDEX IF NOT EXISTS ix_chunks_source_id "
-                "ON chunks (source_id)"
-            )
-        )
+        # Alembic's API is sync; ``run_sync`` gives it a sync Connection
+        # view of this async connection (ADR-008).
+        await conn.run_sync(_upgrade_to_head)
+
+
+async def init_db() -> None:
+    """Bring the app database to the current schema (``alembic upgrade head``).
+
+    Called from the FastAPI lifespan on startup, by ingestion entry points
+    that may run outside the app, and by the test fixtures — so CI runs
+    the real migrations on every test session. Safe to call repeatedly:
+    at head it is a version check and nothing else. Pre-Alembic dev
+    databases are adopted in place by the idempotent baseline revision.
+    """
+    await run_migrations(engine)
