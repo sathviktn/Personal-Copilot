@@ -177,6 +177,7 @@ All loaded from `.env` via Pydantic Settings in `backend/app/core/config.py`.
 # LLM (all local — there is no OpenAI key anywhere in this project)
 LLM_MODEL=qwen3:14b
 LLM_PROVIDER=ollama
+LLM_NUM_CTX=8192            # one context size for every qwen3 call; a per-call size reloads the model (#158)
 
 # Database
 DATABASE_URL=postgresql://copilot:copilot@localhost:5432/copilot

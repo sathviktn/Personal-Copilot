@@ -49,20 +49,20 @@ GREETING_INPUTS = {
 }
 CURRENT_ARTIFACT_PRIORITY_MARGIN = 0.05
 
+# Modes differ only in how many chunks they retrieve and how the answer is
+# styled. The context size is one setting for all of them (LLM_NUM_CTX):
+# a per-mode size made Ollama reload the model on every mode switch (#158).
 MODE_CONFIGS: dict[str, dict] = {
     "fast": {
         "top_k": 5,
-        "num_ctx": 4096,
         "style": "Be brief and direct. Answer in 1–3 sentences maximum.",
     },
     "medium": {
         "top_k": 10,
-        "num_ctx": 8192,
         "style": "",
     },
     "high": {
         "top_k": 20,
-        "num_ctx": 32768,
         "style": (
             "Be comprehensive and thorough. Use markdown headers and bullet points "
             "where appropriate. Cover every relevant aspect found in the context."
@@ -242,7 +242,9 @@ class OllamaHyde:
             # Slight temperature: a fully deterministic hypothetical adds
             # nothing over the question when the model is unsure.
             temperature=0.3,
-            num_ctx=2048,
+            # Shared size, not a smaller one: a different num_ctx would
+            # reload the model before the answer call that follows (#158).
+            num_ctx=settings.llm_num_ctx,
             reasoning=False,  # no hidden chain of thought (#155)
         )
         response = await llm.ainvoke(
@@ -301,12 +303,11 @@ class OllamaAnswerer:
             f"<context>\n{context}\n</context>\n\n"
             f"{prompt_context}Question: {question}"
         )
-        mode_cfg = MODE_CONFIGS.get(mode, MODE_CONFIGS["medium"])
         llm = self.chat_model(
             model=settings.llm_model,
             base_url=settings.ollama_base_url,
             temperature=0,
-            num_ctx=mode_cfg["num_ctx"],
+            num_ctx=settings.llm_num_ctx,  # same for every mode (#158)
             # The API switch, not the prompt's /no_think marker, is what
             # stops qwen3 thinking: ~2 s instead of ~25 s per answer (#155).
             reasoning=False,
