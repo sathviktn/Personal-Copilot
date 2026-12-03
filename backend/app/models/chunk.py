@@ -54,7 +54,7 @@ class ChunkRecord(Base):
     file_path: Mapped[str] = mapped_column(String(1024), nullable=False, index=True)
 
     # 1-indexed page number. Always 1 for non-paginated formats (Markdown,
-    # plain text). PyPDFLoader emits 0-indexed pages, which the ingestion
+    # plain text). PdfLoader emits 0-indexed pages, which the ingestion
     # service converts to 1-indexed for human-friendly citations.
     page_number: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
 
