@@ -9,7 +9,7 @@
 - **Tracker:** GitHub Projects (board + roadmap timeline) over Issues, Milestones and sub-issues. Epics are parent issues with sub-issues.
 - **Labels:** `bug`, `feature`, `tech-debt`, `upgrade`, `P1`, `P2`, `P3`. Two additions are proposed: `security` and `epic`.
 - **Fields on the project:** Status (Todo / In progress / In review / Done), Priority, Size (S/M/L), Start date, Target date.
-- **Flow:** one issue → one branch `<issue#>-short-name` → small PR with `Closes #N` → squash-merge to `main`. Phase-sized PRs are not allowed. If a PR grows past ~400 changed lines, split the issue.
+- **Flow:** one issue → one branch `<issue#>-short-name` → small PR with `Closes #N` into the current `phase-N` branch → promoted `phase-N` → `develop` → `main` (see CLAUDE.md Git Workflow, #55). Phase-sized PRs are not allowed. If a PR grows past ~400 changed lines, split the issue.
 - **Timeline assumption:** ~8–10 h/week solo. Milestone dates below are targets; the roadmap view shows slippage.
 
 ---
