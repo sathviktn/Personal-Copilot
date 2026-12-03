@@ -154,7 +154,7 @@ Open **http://localhost:3000** (backend: `http://localhost:8000`). Then:
 3. Use **Upload** to ingest the folder. Local ingests auto-start the watcher and schedule wiki refreshes after changes settle.
 4. Ask a question. Citations appear under each answer, and your chats persist across refreshes.
 
-> 🔒 **Network exposure:** the API has no authentication (single-user, local-first), so Compose publishes the UI and API on `127.0.0.1` only — other devices on your Wi-Fi can't reach them. Postgres (default `copilot/copilot` credentials) is not published at all; `make dev-postgres` adds the `docker-compose.dev.yml` override, which exposes it on `127.0.0.1:5432` for a host-run backend and tests.
+> 🔒 **Network exposure:** the API has no authentication (single-user, local-first), so Compose publishes the UI and API on `127.0.0.1` only — other devices on your Wi-Fi can't reach them. Postgres (default `copilot/copilot` credentials) is not published at all; `make dev-postgres` adds the `docker-compose.dev.yml` override, which exposes it on `127.0.0.1:5432` for a host-run backend and tests. See the [threat model](docs/security.md) for what else is (and isn't) defended.
 
 <details>
 <summary><b>Local dev mode (hot reload)</b></summary>
@@ -220,7 +220,7 @@ frontend/
   src/            thin App shell + hooks/ (useChat, useHealth, …) + components/
 infra/docker/     docker-compose.yml + ARM64 Dockerfiles
 docs/             architecture, api, ingestion-pipeline, wiki-compiler,
-                  connectors, development-guide, research.md, adr/ (001–007)
+                  connectors, development-guide, security, research.md, adr/
 workspace/        your notes — gitignored, never committed
 ```
 
@@ -260,6 +260,7 @@ The architecture is grounded in the RAG literature — full annotated bibliograp
 | [Wiki compiler](docs/wiki-compiler.md) | LLM Wiki generation, auto-compile triggering, query fallback |
 | [Connectors](docs/connectors.md) | Local folder + experimental Google Drive |
 | [Development guide](docs/development-guide.md) | Env vars, `uv` workflow, `make` targets |
+| [Security & threat model](docs/security.md) | Local single-user assumptions, attack surface, controls, open findings |
 | [Research & citations](docs/research.md) | Annotated bibliography behind the design |
 | [ADRs](docs/adr/) | The seven decision records behind the current stack |
 

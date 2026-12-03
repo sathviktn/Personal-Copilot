@@ -127,7 +127,8 @@ personal-copilot/
 ├── infra/docker/                    ← docker-compose.yml (+ docker-compose.dev.yml: Postgres on 127.0.0.1 for host dev); Dockerfiles live in backend/ and frontend/
 ├── docs/
 │   ├── architecture.md, api.md, connectors.md, development-guide.md,
-│   ├── ingestion-pipeline.md, wiki-compiler.md, research.md
+│   ├── ingestion-pipeline.md, wiki-compiler.md, research.md,
+│   ├── security.md                  ← threat model (local single-user assumptions, controls, open findings)
 │   └── adr/adr-001-pgvector.md … adr-008-alembic.md
 └── workspace/                       ← GITIGNORED — personal docs go here
 ```
