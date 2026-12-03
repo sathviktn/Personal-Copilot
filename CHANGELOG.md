@@ -6,6 +6,9 @@ this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- **Proactive-layer schema** (#71, ADR-009): Alembic revision `0002_proactive_tables` adds `gmail_sync_state` (singleton sync cursor), `email_facts` (one validated extraction per message × kind, with its evidence quote) and `reminders` (dedupe key, `ON DELETE CASCADE` from facts, `(state, remind_at)` index), with CHECK-constrained state/confidence columns, plus the matching ORM models. No behaviour change yet — the tables are empty until the Gmail sync and extraction land.
+
 ## [0.6.0] - 2026-12-03
 
 ### Added

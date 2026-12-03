@@ -28,6 +28,9 @@ from tests.conftest import TEST_DATABASE_URL, _maintenance_database_dsn
 
 _counter = itertools.count()
 
+# The v0.5 schema the baseline revision adopts; see 0001_baseline.py.
+_PRE_ALEMBIC_TABLES = ("chunks", "conversations", "messages", "sources")
+
 # A real 768-dim vector literal for pgvector inserts.
 _VEC = "[" + ",".join(["0.1"] * 768) + "]"
 
@@ -151,7 +154,13 @@ async def test_pre_alembic_dev_database_upgrades_without_data_loss(
     # with no alembic_version table, then put user data in it.
     async with scratch_engine.begin() as conn:
         await conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
-        await conn.run_sync(Base.metadata.create_all)
+        # Only the tables that existed before Alembic (#29): later
+        # revisions (e.g. 0002_proactive_tables) must find them absent,
+        # exactly as on a real pre-#29 developer database.
+        v05_tables = [Base.metadata.tables[t] for t in _PRE_ALEMBIC_TABLES]
+        await conn.run_sync(
+            lambda sync_conn: Base.metadata.create_all(sync_conn, tables=v05_tables)
+        )
         await conn.execute(
             text(
                 "INSERT INTO chunks (id, file_path, page_number, chunk_index, "
