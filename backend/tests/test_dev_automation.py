@@ -7,6 +7,7 @@ their logs never interleave in a single terminal.
 
 import stat
 import subprocess
+import sys
 import tomllib
 from pathlib import Path
 
@@ -344,3 +345,45 @@ def test_pytest_coverage_gate_requires_at_least_90_percent() -> None:
 
     assert "--cov-fail-under=90" in addopts
     assert "--cov-fail-under=100" not in addopts
+
+
+def _collected_eval_tests(*extra_args: str) -> list[str]:
+    """Return test IDs pytest would run under ``tests/eval`` with ``extra_args``.
+
+    Runs a real ``--collect-only`` subprocess so the assertion covers the
+    effective configuration (``addopts`` + CLI), not just the TOML text.
+    ``--no-cov`` keeps the 90% coverage gate from failing a collect-only run.
+    """
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "--collect-only",
+            "-q",
+            "--no-cov",
+            "-p",
+            "no:cacheprovider",
+            "tests/eval",
+            *extra_args,
+        ],
+        cwd=REPO_ROOT / "backend",
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    return [line for line in result.stdout.splitlines() if "::" in line]
+
+
+def test_default_pytest_run_excludes_slow_eval_suite() -> None:
+    """Plain ``pytest tests/`` must not run the 20–45 min golden-set eval (#10).
+
+    ``scripts/dev-backend.sh`` runs pytest before starting uvicorn, so an
+    eval run here would block ``make dev-be`` for half an hour.
+    """
+    assert _collected_eval_tests() == []
+
+
+def test_explicit_eval_marker_still_selects_golden_set() -> None:
+    """``pytest -m eval`` overrides the default deselection and runs the eval."""
+    assert len(_collected_eval_tests("-m", "eval")) > 0

@@ -30,7 +30,8 @@ Pydantic Settings is **case-insensitive** and uses `AliasChoices` for repo-frien
 ollama serve
 docker compose -f infra/docker/docker-compose.yml up --build
 
-# Tests (full suite — DB tests auto-skip if Postgres isn't up)
+# Tests (full suite minus the golden-set eval, which `addopts` deselects —
+# DB tests auto-skip if Postgres isn't up)
 cd backend && uv run pytest tests/ -v
 
 # Golden-set RAG evaluation (slow; needs Ollama + Postgres running)
