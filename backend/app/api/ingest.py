@@ -37,6 +37,7 @@ from app.core.path_policy import (
 )
 from app.models.schemas import (
     GoogleDriveSourceConfig,
+    IngestDefaultsResponse,
     IngestRequest,
     LocalSourceConfig,
     SourceConfig,
@@ -48,6 +49,31 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 UPLOAD_TEMP_PREFIX = "personal-copilot-upload-"
+
+
+def _terminal_fields(files: list[dict]) -> dict:
+    """Pick the finished job's ``state`` / ``failed`` / ``error`` from its files.
+
+    Three terminal states (#160), so the UI never calls a mostly-successful
+    upload a failure:
+
+    * ``"done"`` — no file failed (including an empty job);
+    * ``"partial"`` — at least one file added *and* at least one skipped or
+      failed. Not an error: ``documents`` and ``failed`` carry both counts;
+    * ``"error"`` — files were attempted and none was added.
+
+    ``.get`` because older callers (and some tests) pass file rows without a
+    ``status`` key; those count as neither added nor failed.
+    """
+    failed = sum(1 for item in files if item.get("status") == "failed")
+    added = sum(1 for item in files if item.get("status") == "ingested")
+    if failed and not added:
+        return {
+            "state": "error",
+            "failed": failed,
+            "error": f"None of the {failed} file(s) could be added",
+        }
+    return {"state": "partial" if failed else "done", "failed": failed, "error": None}
 
 
 class IngestStatusStore(StatusStore):
@@ -63,6 +89,8 @@ class IngestStatusStore(StatusStore):
                 "documents_done": 0,
                 "chunks": 0,
                 "files": [],
+                # Files that were skipped or failed in the finished job (#160).
+                "failed": 0,
                 "error": None,
             }
         )
@@ -97,29 +125,25 @@ class IngestStatusStore(StatusStore):
 
     def complete(self, result: dict) -> None:
         """Store final service counts for a normal folder ingest."""
+        files = result.get("files", [])
         self.update(
-            state="done",
             progress=100,
             documents=result["documents"],
             documents_done=result["documents"],
             chunks=result["chunks"],
-            files=deepcopy(result.get("files", [])),
-            error=None,
+            files=deepcopy(files),
+            **_terminal_fields(files),
         )
 
     def complete_uploaded(self, files: list[dict]) -> None:
         """Store final counts for an uploaded folder ingest."""
-        failed = [item for item in files if item["status"] == "failed"]
         self.update(
-            state="done" if not failed else "error",
             progress=100,
             documents=sum(1 for item in files if item["status"] == "ingested"),
             documents_done=len(files),
             chunks=sum(item["chunks"] for item in files),
             files=deepcopy(files),
-            error=None
-            if not failed
-            else f"{len(failed)} file(s) could not be ingested",
+            **_terminal_fields(files),
         )
 
     def fail(self, error: str) -> None:
@@ -454,6 +478,19 @@ async def ingest_upload(
         chunk_overlap,
     )
     return {"status": "started"}
+
+
+@router.get("/ingest/defaults", response_model=IngestDefaultsResponse)
+async def ingest_defaults() -> IngestDefaultsResponse:
+    """Return the server's chunking defaults (``CHUNK_SIZE`` / ``CHUNK_OVERLAP``).
+
+    The Settings page reads these instead of hard-coding its own numbers
+    (#160), so the UI's "default" can never drift from what the backend
+    actually uses. Read per request, never cached: no I/O, so it is cheap.
+    """
+    return IngestDefaultsResponse(
+        chunk_size=settings.chunk_size, chunk_overlap=settings.chunk_overlap
+    )
 
 
 @router.get("/ingest/status")

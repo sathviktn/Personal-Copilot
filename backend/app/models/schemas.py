@@ -134,6 +134,19 @@ class BackgroundErrorInfo(BaseModel):
     at: datetime
 
 
+class IngestDefaultsResponse(BaseModel):
+    """Body of ``GET /ingest/defaults``: the server's chunking defaults (#160).
+
+    Both values are in **characters** (the splitter is character-based), and
+    they apply to every ingest that does not pass its own values: folders
+    added under Sources, the folder watcher, ``POST /ingest``, and chat
+    uploads whose user never customised chunking.
+    """
+
+    chunk_size: int
+    chunk_overlap: int
+
+
 class HealthResponse(BaseModel):
     """Body of ``GET /health``.
 

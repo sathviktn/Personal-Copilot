@@ -109,13 +109,20 @@ describe("ChatView", () => {
     expect(screen.queryByText("Ask anything about your documents")).not.toBeInTheDocument();
   });
 
-  it("shows a placeholder bubble and locks the composer while loading", () => {
+  it("announces an accessible waiting status and locks the composer while loading", () => {
     renderChat({ conversation: answeredConversation, loading: true, input: "next" });
 
-    expect(screen.getByText("...")).toBeInTheDocument();
+    // #160: a labelled live region, not a bare "..." bubble.
+    expect(screen.getByRole("status")).toHaveTextContent("Searching your documents…");
+    expect(screen.queryByText("...")).not.toBeInTheDocument();
     expect(composer()).toBeDisabled();
     expect(screen.getByRole("combobox")).toBeDisabled();
     expect(screen.getByRole("button", { name: /Send/ })).toBeDisabled();
+  });
+
+  it("shows no waiting status when idle", () => {
+    renderChat({ conversation: answeredConversation });
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
   });
 
   it("disables Send for whitespace-only input", () => {

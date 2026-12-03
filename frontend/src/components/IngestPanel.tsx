@@ -24,7 +24,7 @@ import {
   UploadCloud,
   XCircle,
 } from "lucide-react";
-import { api, ApiError } from "../api/client";
+import { api, ApiError, TERMINAL_INGEST_STATES } from "../api/client";
 import type { IngestFileResult, IngestStatus } from "../api/client";
 import type { ThemeMode } from "./SettingsPage";
 
@@ -37,10 +37,10 @@ interface IngestPanelProps {
   onIngestComplete?: (status: IngestStatus) => void;
   /** Show the built-in folder button. Composer uses the ref instead. */
   showButton?: boolean;
-  /** Token budget per chunk. Falls back to server default when undefined. */
-  chunkSize?: number;
-  /** Token overlap between adjacent chunks. Falls back to server default when undefined. */
-  chunkOverlap?: number;
+  /** Characters per chunk; `null`/undefined is not sent, so the server default applies (#160). */
+  chunkSize?: number | null;
+  /** Characters of overlap; `null`/undefined is not sent, so the server default applies. */
+  chunkOverlap?: number | null;
   /** Active app theme so the panel matches the surrounding shell. */
   theme?: ThemeMode;
 }
@@ -82,6 +82,27 @@ function folderLabel(files: File[]): string {
 function filesLabel(files: File[]): string {
   if (files.length === 1) return files[0].name;
   return "Selected files";
+}
+
+/**
+ * One-line summary under the progress bar (#160).
+ *
+ * A partial upload says how many files were added and how many skipped,
+ * instead of reading as a failure.
+ */
+function summaryLine(status: IngestStatus): string {
+  if (status.state === "running") {
+    return `${status.documents_done}/${status.documents || "?"} files scanned`;
+  }
+  const added = `${status.documents} ${status.documents === 1 ? "file" : "files"} added`;
+  const skipped = status.failed ?? 0;
+  if (status.state === "partial") {
+    return `${added} · ${skipped} skipped · ${status.chunks} chunks`;
+  }
+  if (status.state === "error" && skipped > 0) {
+    return `${skipped} skipped`;
+  }
+  return `${added} · ${status.chunks} chunks`;
 }
 
 /** Split file artifacts into successful and failed groups. */
@@ -220,7 +241,7 @@ export const IngestPanel = forwardRef<IngestPanelHandle, IngestPanelProps>(
       try {
         const next = await api.ingestStatus();
         setStatus(next);
-        if (next.state === "done" || next.state === "error") {
+        if (TERMINAL_INGEST_STATES.includes(next.state)) {
           stopPolling();
           if (!completeFiredRef.current) {
             completeFiredRef.current = true;
@@ -298,7 +319,9 @@ export const IngestPanel = forwardRef<IngestPanelHandle, IngestPanelProps>(
     });
 
     try {
-      await api.ingestUpload(files, label, chunkSize, chunkOverlap);
+      // `null` overrides become undefined so the form field is omitted and
+      // the backend's CHUNK_SIZE / CHUNK_OVERLAP apply (#160).
+      await api.ingestUpload(files, label, chunkSize ?? undefined, chunkOverlap ?? undefined);
       startPolling();
     } catch (err) {
       const message =
@@ -334,7 +357,9 @@ export const IngestPanel = forwardRef<IngestPanelHandle, IngestPanelProps>(
   const fillColour =
     status.state === "error"
       ? "bg-red-500"
-      : status.state === "done"
+      : status.state === "partial"
+        ? "bg-amber-500"
+        : status.state === "done"
         ? "bg-emerald-500"
         : status.state === "running"
           ? "bg-emerald-500 animate-pulse"
@@ -412,13 +437,15 @@ export const IngestPanel = forwardRef<IngestPanelHandle, IngestPanelProps>(
           </div>
 
           <div className={dark ? "text-xs text-neutral-400" : "text-xs text-neutral-500"}>
-            {running
-              ? `${status.documents_done}/${status.documents || "?"} files scanned`
-              : `${status.documents} files · ${status.chunks} chunks`}
+            {summaryLine(status)}
           </div>
+          {/* Job-level error from polling; a start-up error already shows above. */}
+          {status.state === "error" && status.error && status.error !== submitError && (
+            <p className="text-xs text-red-700">{status.error}</p>
+          )}
 
           <FileResultList title="Added" files={added} tone="success" />
-          <FileResultList title="Failed" files={failed} tone="danger" />
+          <FileResultList title="Skipped" files={failed} tone="danger" />
         </div>
       )}
     </div>

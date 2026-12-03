@@ -73,6 +73,50 @@ curl -X POST http://localhost:8000/ingest \
   -d '{"source": {"type": "local", "folder_path": "./workspace"}}'
 ```
 
+## `POST /ingest/upload`
+
+Multipart upload used by the chat's "Add files" / "Add folder" pickers. Form fields: `files` (repeated), `relative_paths` (repeated, paired with `files`), `folder_label`, and optional `chunk_size` / `chunk_overlap` in **characters**. Omit the chunk fields to use the server defaults (`CHUNK_SIZE` / `CHUNK_OVERLAP`); the UI sends them only when the user set an override in Settings (#160). `chunk_overlap >= chunk_size` returns `400`. Unsafe paths, unsupported formats and files over `MAX_UPLOAD_FILE_MB` are not errors: they appear as `failed` rows in the job's `files`. Returns `{"status": "started"}`; `409` while another ingest runs.
+
+## `GET /ingest/defaults`
+
+The server's chunking defaults, in characters. The Settings page reads them so its defaults can never drift from the backend (#160). Folders added under Sources, the watcher and `POST /ingest` always use these values.
+
+```json
+{"chunk_size": 400, "chunk_overlap": 50}
+```
+
+## `GET /ingest/status`
+
+Snapshot of the current (or last) `POST /ingest` / `POST /ingest/upload` job; the UI polls it once a second.
+
+```json
+{
+  "state": "partial",
+  "progress": 100,
+  "folder_label": "Selected files",
+  "documents": 2,
+  "documents_done": 3,
+  "chunks": 4,
+  "failed": 1,
+  "files": [
+    {"file_path": "a.md", "status": "ingested", "chunks": 2, "error": null},
+    {"file_path": "b.md", "status": "ingested", "chunks": 2, "error": null},
+    {"file_path": "photo.png", "status": "failed", "chunks": 0, "error": "Unsupported file type"}
+  ],
+  "error": null
+}
+```
+
+`state` is one of:
+
+| State | Meaning |
+|---|---|
+| `idle` | No job has run since the server started. |
+| `running` | A job is in progress; `progress` is 0–100. |
+| `done` | Finished; every file was added. |
+| `partial` | Finished; at least one file was added and at least one skipped or failed. Not an error: `documents` is the number added, `failed` the number skipped (#160). |
+| `error` | Finished with nothing added (`error` is e.g. `"None of the 3 file(s) could be added"`), or the job itself failed. |
+
 ## Google Drive Endpoints (experimental — disabled by default)
 
 Google Drive support is real (OAuth + readonly connector) but ships disabled: all Drive routes return `404` until `GOOGLE_DRIVE_ENABLED=true` and you supply your own Google OAuth app credentials. Configure these env vars first:
