@@ -110,6 +110,7 @@ function App() {
             settings={settings}
             onSave={saveSettings}
             onClose={() => setView("chat")}
+            onToast={toasts.pushToast}
           />
         )}
         {view === "sources" && (
