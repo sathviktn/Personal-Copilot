@@ -105,7 +105,8 @@ personal-copilot/
 │   │   │   ├── bill_prefilter.py    ← pure regex gate before LLM extraction (M5, #75)
 │   │   │   ├── fact_extractor.py    ← qwen3 JSON-schema bill extraction + email_facts upsert (#76)
 │   │   │   ├── fact_validators.py   ← pure validators → stored high/low confidence (#76)
-│   │   │   └── reminder_planner.py  ← fact → one deduped reminder; Melbourne-time remind_at (#77)
+│   │   │   ├── reminder_planner.py  ← fact → one deduped reminder; Melbourne-time remind_at (#77)
+│   │   │   └── reminder_scheduler.py ← SingletonTask loop; fire_due_reminders() = M7 notification hook (#78)
 │   │   ├── connectors/
 │   │   │   ├── base.py              ← SourceConnector Protocols + factory
 │   │   │   ├── local_folder.py      ← .md/.pdf loader
@@ -203,6 +204,9 @@ EXTRACTOR_MIN_MODEL_CONFIDENCE=0.7
 REMINDER_LEAD_DAYS=1
 REMINDER_TIME_OF_DAY=09:00
 REMINDER_TIMEZONE=Australia/Melbourne
+# Reminder scheduler (#78): tick cadence for scheduled→due / snoozed→due.
+# First tick runs immediately at startup (catch-up); loop runs only when GMAIL_ENABLED=true.
+REMINDER_SCHEDULER_INTERVAL_SECONDS=60
 
 # App (config.py default also allows :5173/:5174 and the compose frontend on :3000)
 CORS_ORIGINS=["http://localhost:5175","http://127.0.0.1:5175"]
