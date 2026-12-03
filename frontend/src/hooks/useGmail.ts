@@ -134,7 +134,11 @@ export function useGmail(onToast: GmailToast): UseGmailResult {
       onToast("Gmail sync started", "info");
     } catch (err) {
       if (err instanceof ApiError && err.status === 409) {
-        onToast("A Gmail sync is already running", "info");
+        // The backend answers 409 for two "nothing started" cases; neither
+        // is an error. "Not connected" (#141) only happens if the account
+        // was disconnected elsewhere since the last status probe.
+        const notConnected = /not connected/i.test(err.message);
+        onToast(notConnected ? "Gmail is not connected" : "A Gmail sync is already running", "info");
       } else {
         onToast(gmailErrorMessage(err, "Gmail sync failed to start"), "error");
       }

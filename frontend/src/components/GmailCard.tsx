@@ -5,7 +5,8 @@
  * this file only decides what to show for each state:
  *
  * - **disabled** (backend 404): how to turn Gmail on, and no buttons.
- * - **not connected**: a single *Connect Gmail* action.
+ * - **not connected**: a single *Connect Gmail* action, and never a
+ *   "Last sync failed" line (#141).
  * - **reauth_required**: a prominent *Reconnect Gmail* alert. Google expires
  *   refresh tokens weekly while the OAuth app is in "Testing" (Phase 3
  *   decision 1); reminders already found stay visible meanwhile, which the
@@ -141,9 +142,22 @@ function ReconnectAlert({ busy, onReconnect }: { busy: boolean; onReconnect: () 
   );
 }
 
-/** Connection row, last sync time, and any non-reauth sync error. */
+/**
+ * Connection row, last sync time, and any real sync error.
+ *
+ * Two states are deliberately *not* shown as "Last sync failed": a
+ * `reauth_required` error (the Reconnect alert covers it) and anything
+ * recorded while no account is connected (#141) — with nothing to sync
+ * there is no failure, and databases written before that fix can still
+ * hold the stale row.
+ */
 function StatusRows({ status, dark }: { status: GmailStatus; dark: boolean }) {
   const { last_error: lastError, status: syncStatus } = status.sync;
+  const showFailure =
+    status.reason !== "not_connected" &&
+    syncStatus === "error" &&
+    lastError !== null &&
+    lastError !== "reauth_required";
   const strong = dark ? "font-medium text-neutral-100" : "font-medium text-neutral-800";
   return (
     <div className={dark ? "space-y-1 text-xs text-neutral-300" : "space-y-1 text-xs text-neutral-600"}>
@@ -155,9 +169,7 @@ function StatusRows({ status, dark }: { status: GmailStatus; dark: boolean }) {
         <span>Last sync</span>
         <span className={strong}>{lastSyncLabel(status)}</span>
       </div>
-      {syncStatus === "error" && lastError && lastError !== "reauth_required" && (
-        <p className="text-red-700">Last sync failed: {lastError}</p>
-      )}
+      {showFailure && <p className="text-red-700">Last sync failed: {lastError}</p>}
     </div>
   );
 }
