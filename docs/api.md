@@ -130,7 +130,7 @@ GMAIL_MAX_GETS_PER_MINUTE=90
 GET    /gmail/auth/url                        -> {"authorization_url": "https://accounts.google.com/o/oauth2/v2/auth?..."} + state cookie
 GET    /gmail/auth/callback?code=...&state=... -> {"status": "authenticated", "token_saved": true, "token_path": "..."}
 GET    /gmail/status                          -> connection + sync state (below)
-POST   /gmail/sync                            -> 202 {"status": "started"} | 409 already running
+POST   /gmail/sync                            -> 202 {"status": "started"} | 409 not connected / already running
 DELETE /gmail                                 -> 200 disconnect & delete summary (below)
 ```
 
@@ -156,9 +156,9 @@ DELETE /gmail                                 -> 200 disconnect & delete summary
 }
 ```
 
-`sync.status` is `idle` / `syncing` / `error`. `sync.last_error` never contains email text: it is `"reauth_required"` while the poll loop is paused for a reconnect; `"<ExceptionType> while processing message <id>"` when the pipeline failed on one message (for example Ollama was down); the exception type and HTTP error text (first 300 characters) for a Gmail API failure; and `"<ExceptionType> during Gmail sync"` for anything else, including `GmailAuthError` when a sync runs before Gmail is connected. `sync.is_syncing` (#82) is live — true while a scheduled or manual sync runs in this process — whereas `sync.status` is the stored row and can read `syncing` after a crash.
+`sync.status` is `idle` / `syncing` / `error`. `sync.last_error` never contains email text: it is `"reauth_required"` while the poll loop is paused for a reconnect; `"<ExceptionType> while processing message <id>"` when the pipeline failed on one message (for example Ollama was down); the exception type and HTTP error text (first 300 characters) for a Gmail API failure; a fixed `"GmailUnauthorized: Gmail rejected the access token (HTTP 401)"` when a second 401 arrives in one sync (#143; the token never appears); and `"<ExceptionType> during Gmail sync"` for anything else. Nothing is recorded while no account is connected (#141): the row does not exist until the first sync after a connect. `sync.is_syncing` (#82) is live — true while a scheduled or manual sync runs in this process — whereas `sync.status` is the stored row and can read `syncing` after a crash.
 
-`POST /gmail/sync` runs one sync immediately in the background and returns `202 {"status": "started"}`; `409 {"detail": "Gmail sync already running"}` if a sync (manual or scheduled) is already running. Sync failures do not change the response: they land in `sync.status` / `sync.last_error`. The first run is a bounded full sync (`newer_than:<GMAIL_INITIAL_LOOKBACK_DAYS>d`, throttled to `GMAIL_MAX_GETS_PER_MINUTE` `messages.get` calls); later runs are `history.list` partial syncs, and a stale cursor (Gmail 404) falls back to the full sync. When `GMAIL_ENABLED=true` the app also syncs once at startup and then every `GMAIL_POLL_INTERVAL_MINUTES` for the lifetime of the process.
+`POST /gmail/sync` runs one sync immediately in the background and returns `202 {"status": "started"}`. It returns `409` with `{"detail": "Gmail is not connected"}` when no account is linked (#141), and `409` with `{"detail": "Gmail sync already running"}` when a sync (manual or scheduled) is in progress; neither records a sync failure. While no account is linked the scheduled poll is a no-op too: no Gmail call, no `gmail_sync_state` row. A `reauth_required` token counts as linked, so that state is still recorded. Sync failures do not change the `202` response: they land in `sync.status` / `sync.last_error`. The first run is a bounded full sync (`newer_than:<GMAIL_INITIAL_LOOKBACK_DAYS>d`, throttled to `GMAIL_MAX_GETS_PER_MINUTE` `messages.get` calls); later runs are `history.list` partial syncs, and a stale cursor (Gmail 404) falls back to the full sync. When `GMAIL_ENABLED=true` the app also syncs once at startup and then every `GMAIL_POLL_INTERVAL_MINUTES` for the lifetime of the process.
 
 Each new message is decoded in memory and handed to the pipeline (`services/gmail_pipeline.py`): pre-filter → local LLM extraction → validators → `email_facts` upsert + reminder planning. The sync itself writes only the cursor, timestamps and status; the pipeline writes one fact and at most one reminder per bill; the body is never written anywhere. The cursor advances only when every message in the run was processed, so a failed run is retried in full by the next one. The resulting reminders are read through the [Reminders endpoints](#reminders-endpoints).
 
@@ -311,6 +311,8 @@ PATCH /reminders/{id}                         {"action": ...} -> 200 updated rem
   "received_at": "2026-12-01T03:00:00Z",
   "gmail_message_id": "18c2…",
   "gmail_thread_id": "18c1…",
+  "user_confirmed_at": null,
+  "user_edited_at": null,
   "created_at": "2026-12-01T03:00:05Z",
   "updated_at": "2026-12-01T03:00:05Z"
 }
@@ -320,6 +322,7 @@ PATCH /reminders/{id}                         {"action": ...} -> 200 updated rem
 - `amount` is a decimal **string** with two places so money never passes through a float; `payee`/`amount`/`currency` are `null` when the extractor couldn't read them.
 - `remind_at` is `REMINDER_LEAD_DAYS` before `due_date` at `REMINDER_TIME_OF_DAY` in `REMINDER_TIMEZONE` (default 09:00 Melbourne, the day before), returned in UTC. For a `needs_review` reminder with no due date, `due_date` is the day the email arrived and `remind_at` is when it was planned.
 - `overdue` means the due date had already passed (by the local date) when the reminder was last planned, confirmed or edited.
+- `user_confirmed_at`, `user_edited_at` (UTC ISO or `null`, #145): set when the user confirms or edits the reminder. Once either is set, re-extraction of the email (a full-sync fallback, or a duplicate notice for the same bill) no longer changes the reminder or its bill fields.
 
 `PATCH /reminders/{id}` takes one action, discriminated on `action`; unknown fields are rejected:
 
@@ -335,6 +338,8 @@ PATCH /reminders/{id}                         {"action": ...} -> 200 updated rem
 {"action": "edit", "amount": "199.95", "due_date": "2027-01-15"}
 {"action": "snooze", "snooze_until": "2026-12-05T22:00:00Z"}
 ```
+
+`confirm` and `edit` also mark the reminder and its email fact as user-owned (`user_confirmed_at` / `user_edited_at`, #145). `done`, `dismiss` and `snooze` do not.
 
 Errors: `404 {"detail": "Reminder not found"}` for an unknown id; `409` with a readable `detail` (e.g. `"Cannot confirm a reminder that is 'done'; confirm is allowed from: needs_review"`) for a transition the state machine forbids; `422` for a malformed body. The row is locked for the update, so the scheduler tick can't race a user action.
 

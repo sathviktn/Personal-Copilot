@@ -102,7 +102,7 @@ personal-copilot/
 │   │   │   ├── health_state.py      ← degraded-state registry behind /health (#32)
 │   │   │   ├── path_policy.py       ← ingest folder allowlist (ALLOWED_INGEST_ROOTS, symlink-safe)
 │   │   │   └── reset_db.py          ← `make reset-db` helper (drop all + re-migrate)
-│   │   ├── migrations/              ← Alembic env + versions (inside app/ so Docker ships it; ADR-008)
+│   │   ├── migrations/              ← Alembic env + versions 0001_baseline … 0003_user_ownership_stamps (inside app/ so Docker ships it; ADR-008)
 │   │   ├── services/
 │   │   │   ├── ingestion.py         ← chunk → embed → transactional store
 │   │   │   ├── retrieval.py         ← namespace-aware pgvector cosine search
@@ -111,7 +111,7 @@ personal-copilot/
 │   │   │   ├── watcher.py           ← polling watcher (mtime snapshots)
 │   │   │   ├── google_drive_auth.py ← OAuth URL/exchange/refresh (disabled by default)
 │   │   │   ├── gmail_auth.py        ← gmail.readonly OAuth, 0600 token file, reauth_required state, revoke (#72, #82)
-│   │   │   ├── gmail_sync.py        ← bounded full sync + history partial sync + poll loop; cursor in gmail_sync_state (#73)
+│   │   │   ├── gmail_sync.py        ← bounded full sync + history partial sync + poll loop; cursor in gmail_sync_state; no-op until connected; one forced refresh per sync on 401 (#73, #141, #143)
 │   │   │   ├── gmail_data.py        ← purge every Gmail-derived row in one transaction (#82)
 │   │   │   ├── bill_prefilter.py    ← pure regex gate before LLM extraction (M5, #75)
 │   │   │   ├── fact_extractor.py    ← qwen3 JSON-schema bill extraction + email_facts upsert (#76)
@@ -131,8 +131,9 @@ personal-copilot/
 │   │       ├── gmail_sync_state.py  ← singleton sync-cursor row (#71)
 │   │       ├── email_fact.py        ← one validated bill fact per message, with its evidence quote (#71)
 │   │       ├── reminder.py          ← reminder state machine row; ON DELETE CASCADE from its fact (#71)
+│   │       ├── ownership.py         ← UserOwnedMixin: user_confirmed_at / user_edited_at stamps on email_facts + reminders (#145)
 │   │       └── schemas.py           ← Pydantic request/response models
-│   └── tests/                       ← 825 tests + 12 eval cases; require_db / require_ollama skip-gates;
+│   └── tests/                       ← 868 tests + 12 eval cases; require_db / require_ollama skip-gates;
 │                                       tests/eval/ = two golden sets, each with a fast gate (default, no Ollama)
 │                                       and a slow local-model tier (`-m eval`): RAG answers (DeepEval judge)
 │                                       and bill extraction (30 synthetic emails in fixtures/emails/)
@@ -147,7 +148,7 @@ personal-copilot/
 │       │                               useGmail (status poll + connect / sync / disconnect; #82)
 │       ├── components/              ← ChatView, ChatMessage, Sidebar, SourcesPanel, IngestPanel,
 │       │                               Phase2Controls, SettingsPage, GoogleDriveModal, ToastStack,
-│       │                               UpcomingPanel (due / upcoming / needs your check; #80),
+│       │                               UpcomingPanel (due / upcoming / needs your check / later; #80, #146),
 │       │                               GmailCard (Settings → Integrations; #82), …
 │       ├── reminderDisplay.ts       ← pure helpers for UpcomingPanel (due-date format, Gmail link, edit diff)
 │       ├── *.test.ts(x)             ← Vitest + Testing Library, colocated with source
@@ -447,7 +448,9 @@ issue branch ──PR──▶ phase-N ──PR──▶ develop ──PR──�
 Every sub-issue of epic #40 except the stretch #84 (PDF attachments) has landed: schema (#71),
 Gmail OAuth (#72), sync (#73), golden set (#74), pre-filter (#75), extractor + validators (#76),
 planner (#77), scheduler (#78), pipeline (#132), Reminders API (#79), Upcoming panel (#80),
-Gmail card + disconnect & delete (#82), docs + demo (#83). Last real-model extraction run
+Gmail card + disconnect & delete (#82), docs + demo (#83), and the audit fixes #141 (no sync
+before connect), #143 (revoked grant → reconnect), #145 (user edits survive re-extraction),
+#146 (Later group). Open follow-ups: #131, #142, #144, #147, #148. Last real-model extraction run
 (2026-12-03, qwen3:14b): amount/currency/due-date accuracy 1.00, false-high reminders 0,
 bill recall 0.88 (misses tracked in #131). Before release: the owner runs
 `docs/demo-gmail-reminders.md` against a test inbox, then `phase-3` → `develop` → `main`.
@@ -465,7 +468,7 @@ Shipped:
 - Conversation persistence in PostgreSQL (`conversations`/`messages` tables, full CRUD) — chats survive refresh
 - Golden-set RAG evaluation under `tests/eval/`: a fast deterministic gate (expected source ranks first; refusal routing uncited) runs on every `pytest`/CI without Ollama (#35), and the slow DeepEval faithfulness judge runs via `pytest -m eval`
 - ADR-006 (wiki layer), ADR-007 (descoping), docs/research.md; empty `infra/k8s/`/`infra/terraform/` removed; AGENTS.md reduced to a pointer at this file
-- 825 backend tests green, 94.7% coverage; 163 frontend Vitest tests (ruff + mypy clean) — re-verified 2026-12-03 on `phase-3`; see `docs/AUDIT.md` for the full takeover audit and known runtime issues
+- 868 backend tests green, 94.9% coverage; 207 frontend Vitest tests (ruff + mypy clean) — re-verified 2026-12-03 on `phase-3` after the audit fixes; see `docs/AUDIT.md` for the full takeover audit and known runtime issues
 
 Also shipped since:
 - Frontend consolidation (`App.tsx` 1,159 → ~155 lines; feature hooks under `src/hooks/`), frontend wiring for conversation persistence (load/hydrate/create-lazily/mirror turns), and a delete-conversation UI

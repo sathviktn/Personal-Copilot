@@ -93,9 +93,21 @@ Why Testing status: it avoids Google's verification process for a restricted sco
 
    **Expect:** `200` with `"connected": false, "reason": "not_connected"`.
 
+   A sync with nothing connected is refused rather than recorded as a failure, and the poll loop that started with the backend wrote nothing:
+
+   ```bash
+   curl -i -X POST http://localhost:8000/gmail/sync
+   ```
+
+   ```bash
+   docker compose -f infra/docker/docker-compose.yml -f infra/docker/docker-compose.dev.yml exec postgres psql -U copilot -d copilot -c "SELECT count(*) AS sync_rows FROM gmail_sync_state;"
+   ```
+
+   **Expect:** `HTTP/1.1 409 Conflict` with `{"detail":"Gmail is not connected"}`, and `sync_rows = 0`.
+
 4. Open <http://localhost:5175> → **Settings → Integrations → Gmail**.
 
-   **Expect:** Connection "Not connected", Last sync "Never", a **Connect Gmail** button, and possibly a red line "Last sync failed: GmailAuthError during Gmail sync". That line is expected at this point: the poll loop ran once at startup, before any account was connected. It clears after the first successful sync.
+   **Expect:** Connection "Not connected", Last sync "Never", a **Connect Gmail** button, and **no** "Last sync failed" line.
 
 ## 3. Seed the test inbox
 
@@ -248,7 +260,7 @@ If today is after 15 December 2026, edit the dates before sending so each due da
 
 - A: a date about 10 days from today, written like `18 December 2026`, in both the subject and the body.
 - B: a date about 12 days from today, same style.
-- D: any numeric date where day and month are both 12 or less and differ (so both readings are real dates), within the next year.
+- D: any numeric date where day and month are both 12 or less and differ (so both readings are real dates), **more than 30 days** and less than a year ahead (step 7 uses it to show the *Later* group).
 
 The expected `remind_at` values in step 6 change with them; the rule there tells you what to expect.
 
@@ -286,7 +298,7 @@ The expected `remind_at` values in step 6 change with them; the rule there tells
 
    **Expect:** a toast "Gmail sync started" and the button changes to "Syncing…". This first run is a full sync of the lookback window. Each bill candidate costs one local model call (roughly 5 to 20 seconds each), so allow up to two minutes. The card re-checks status every 30 seconds, so the button can lag a little behind the real finish.
 
-2. When it finishes, Last sync shows the current time and the red error line from step 2 is gone.
+2. When it finishes, Last sync shows the current time and there is no "Last sync failed" line.
 
 3. Click **Upcoming** in the left sidebar. The panel refreshes every 60 seconds; reload the page if you do not want to wait.
 
@@ -362,11 +374,15 @@ curl -s http://localhost:8000/reminders | python3 -m json.tool
 
    **Expect:** it moves from Needs your check to Upcoming, and re-running the step 6 query shows `scheduled` with `remind_at_melbourne` at 09:00 the day before the date you chose.
 
-6. **Dismiss.** On Pixelforge Studio click **Dismiss**.
+6. **Later group.** On Pixelforge Studio click **Confirm**.
 
-   **Expect:** it leaves the panel and the sidebar count drops. (If you click Confirm instead, it also leaves the panel: its due date is more than 30 days away, and Upcoming only lists the next 30 days. It returns as the date approaches.)
+   **Expect:** it leaves *Needs your check* and appears in a collapsed **Later (1)** section at the bottom of the panel, because its due date (1 Feb 2027) is more than 30 days away. Click **Later (1)** to expand it: the item has the same Done / Snooze 1 day / Dismiss buttons as *Upcoming*. It would move up to Upcoming as the date approaches.
 
-7. *Optional, dedupe.* Send yourself a second email about the same bill, click **Sync now**, and check there is still exactly one Southbank Energy reminder:
+7. **Dismiss.** In the expanded Later section, click **Dismiss** on Pixelforge Studio.
+
+   **Expect:** it leaves the panel, the Later section disappears (an empty Later renders nothing) and the sidebar count drops.
+
+8. *Optional, dedupe.* Send yourself a second email about the same bill, click **Sync now**, and check there is still exactly one Southbank Energy reminder:
 
    Subject:
 
@@ -387,6 +403,20 @@ curl -s http://localhost:8000/reminders | python3 -m json.tool
    ```
 
    **Expect:** `email_facts` gains a row, `reminders` does not, and the reminder is still `snoozed` (a duplicate email never resets a state you set). This sync is a fast partial sync: only the new message is fetched.
+
+9. **Your decisions survive a re-read.** A normal **Sync now** only fetches mail added since the last sync, so it never re-reads Email C. To make the app re-extract every message (what happens on its own when the stored cursor is more than about a week old), clear the cursor, then sync:
+
+   ```bash
+   docker compose -f infra/docker/docker-compose.yml -f infra/docker/docker-compose.dev.yml exec postgres psql -U copilot -d copilot -c "SELECT r.title, r.state, r.due_date, r.user_confirmed_at IS NOT NULL AS confirmed, r.user_edited_at IS NOT NULL AS edited, f.amount, f.due_date AS fact_due FROM reminders r JOIN email_facts f ON f.id = r.fact_id ORDER BY r.title;"
+   ```
+
+   ```bash
+   docker compose -f infra/docker/docker-compose.yml -f infra/docker/docker-compose.dev.yml exec postgres psql -U copilot -d copilot -c "UPDATE gmail_sync_state SET history_id = NULL;"
+   ```
+
+   Click **Sync now** and wait for it to finish (a full sync again, up to two minutes), then run the first query again.
+
+   **Expect:** the two results match. The guaranteed part is the rows you acted on: Garden Rescue (edited and confirmed in step 5) still has the due date you typed and is still `scheduled`, not back in *Needs your check*; Southbank Energy is still `snoozed`; Harbournet is still `done`; Pixelforge Studio is still `dismissed`; and no row count changed. (Rows you never touched are re-extracted; at temperature 0 they normally come back the same, and if one did not, that is a model observation for #131, not a failure of this step.)
 
 ## 8. Disconnect & delete
 
@@ -422,7 +452,15 @@ curl -s http://localhost:8000/reminders | python3 -m json.tool
 
 7. **Verify your documents were untouched.** Open **Sources** and a past chat: both are as they were.
 
-Known wrinkle: if the backend restarts while `GMAIL_ENABLED=true` (and `uvicorn --reload` restarts whenever a source file is saved), its startup sync attempt recreates one `gmail_sync_state` row with `status = 'error'` and no cursor. It holds nothing from Gmail. `facts` and `reminders` stay at 0. It is listed in [ADR-009 "As built"](adr/adr-009-proactive-assistant.md#as-built-2026-12-03).
+8. **Verify it stays empty after a restart.** With `GMAIL_ENABLED=true` still set, stop the backend (Ctrl+C in the `make dev-be` terminal) and start it again; to skip the test run, start it directly:
+
+   ```bash
+   cd backend && uv run uvicorn app.main:app --reload
+   ```
+
+   Wait a few seconds (the poll loop runs once at startup), then run the query from step 1 again.
+
+   **Expect:** still `facts = 0`, `reminders = 0`, `sync_rows = 0`, and the Gmail card shows "Not connected" with no failure line. With no token file the sync does nothing until you reconnect.
 
 ## 9. Clean up
 
@@ -432,9 +470,9 @@ Known wrinkle: if the backend restarts while `GMAIL_ENABLED=true` (and `uvicorn 
 
 ## Optional: the weekly reconnect
 
-You can see the reconnect state without waiting 7 days. While connected, remove the app's access at <https://myaccount.google.com/permissions>. The app only learns the grant is dead when it next *refreshes* its token, which happens once the cached access token's expiry time has passed (up to an hour). Until then a sync may fail with a plain "Last sync failed: HTTPStatusError … 401" line instead; that gap is a known rough edge, not the reconnect state. After the expiry, the refresh is refused with Google's `invalid_grant`.
+You can see the reconnect state without waiting 7 days. While connected, remove the app's access at <https://myaccount.google.com/permissions>, then click **Sync now** on the Gmail card. Gmail answers the next call with 401 because the cached access token is no longer accepted; the sync forces one token refresh, Google refuses it with `invalid_grant`, and the app records `reauth_required`.
 
-**Expect (after the refresh is refused):** an amber alert on the Gmail card, "Google expired the Gmail connection…", with a **Reconnect Gmail** button; `GET /gmail/status` shows `"connected": false, "reason": "reauth_required"`; the Upcoming panel still shows your reminders. Clicking **Reconnect Gmail** runs the step 4 flow again and syncing resumes.
+**Expect (within a few seconds; the card re-checks when the window regains focus or every 30 s):** an amber alert on the Gmail card, "Google expired the Gmail connection…", with a **Reconnect Gmail** button; `GET /gmail/status` shows `"connected": false, "reason": "reauth_required"`; the Upcoming panel still shows your reminders. Clicking **Reconnect Gmail** runs the step 4 flow again and syncing resumes.
 
 ## Troubleshooting
 
@@ -445,6 +483,7 @@ You can see the reconnect state without waiting 7 days. While connected, remove 
 | Google shows `Error 403: access_denied` | The account is not a test user on the consent screen | Add it under Test users (step 1.3) |
 | Card says "Missing Gmail OAuth config: …" | Client ID or secret not set, or the backend was not restarted | Set them (step 2.1) and restart |
 | "Popup blocker blocked the Gmail connection window." | The browser blocked the new tab | Allow pop-ups for `localhost:5175` |
+| Last sync failed: `GmailUnauthorized: Gmail rejected the access token (HTTP 401)` | Gmail rejected the token twice in one sync even after a refresh | Click **Sync now** again; if it repeats, use **Disconnect & delete** and connect again |
 | Last sync failed: `… while processing message <id>` | The model call failed, usually because Ollama is not running | Start Ollama and click **Sync now**; the cursor was held, so no mail is skipped |
 | Sync finishes, Upcoming is empty | The emails are older than the lookback window, or the panel has not polled yet | Reload the page; check `GMAIL_INITIAL_LOOKBACK_DAYS`; send the emails again |
 | Everything lands in Needs your check | Due dates are in the past or more than a year ahead (see [Shifting the dates](#shifting-the-dates)) | Resend with dates a week or two ahead |

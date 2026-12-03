@@ -87,18 +87,19 @@ Gmail is not a document source: nothing from it is chunked, embedded or added to
 | `users.history.list` with `historyTypes=messageAdded` | Every later poll: only mail added since the stored `historyId` |
 | `users.messages.get` with `format=full` | Headers plus MIME parts for each new message |
 
-Each message becomes an in-memory `GmailMessage` (id, thread id, sender, subject, received time, label ids, body text). The `text/plain` part wins; an HTML-only message is stripped to visible text. Attachments are ignored (PDF bills are the stretch issue #84). The connector raises two typed errors the sync reacts to: `GmailHistoryExpired` (history `404` → bounded full sync) and `GmailRateLimited` (`429`, or a `403` with a rate-limit reason → exponential backoff). Any other HTTP error is not retried.
+Each message becomes an in-memory `GmailMessage` (id, thread id, sender, subject, received time, label ids, body text). The `text/plain` part wins; an HTML-only message is stripped to visible text. Attachments are ignored (PDF bills are the stretch issue #84). The connector raises three typed errors the sync reacts to: `GmailHistoryExpired` (history `404` → bounded full sync), `GmailRateLimited` (`429`, or a `403` with a rate-limit reason → exponential backoff) and `GmailUnauthorized` (`401` → one forced token refresh per sync, #143). Any other HTTP error is not retried.
 
 ### Sync behaviour (`services/gmail_sync.py`)
 
 - **Poll loop.** While `GMAIL_ENABLED=true` the app runs one sync at startup and then every `GMAIL_POLL_INTERVAL_MINUTES`. `POST /gmail/sync` (the card's **Sync now**) runs one immediately; the two never overlap.
+- **Not connected is a no-op** (#141). Until a token file exists, each poll returns before touching Gmail or the database, and `POST /gmail/sync` answers `409 Gmail is not connected`. A fresh install therefore shows "Not connected" with no failure line, and after Disconnect & delete nothing is written again until you reconnect, restarts included.
 - **Cursor safety.** The `historyId` cursor only advances after every new message was processed. If Ollama is down mid-sync, the next poll fetches the same window again instead of skipping mail. Reprocessing is idempotent (one fact per message, one reminder per bill).
 - **Quota.** `messages.get` is throttled to `GMAIL_MAX_GETS_PER_MINUTE` (90 × 60 units = 5,400 of the 6,000 units/user/minute budget).
 - **What is written.** Only the single `gmail_sync_state` row: cursor, two timestamps, a status word and an error string built from exception types and message ids, never from message text.
 
 ### Weekly reconnect
 
-Google expires refresh tokens after **7 days** for OAuth apps in Testing status, so expect to reconnect weekly (Phase 3 decision 1). This is handled as a state, not a crash: when a refresh fails with `invalid_grant`, the token file is flagged `reauth_required` (so a restart remembers), `GET /gmail/status` reports `connected=false, reason="reauth_required"`, the sync pauses, and the Settings card shows a **Reconnect Gmail** alert. Reminders already found stay visible and keep firing. Reconnecting through the same OAuth flow clears the flag and the next poll resumes from the stored cursor.
+Google expires refresh tokens after **7 days** for OAuth apps in Testing status, so expect to reconnect weekly (Phase 3 decision 1). This is handled as a state, not a crash: when a refresh fails with `invalid_grant` (either a routine refresh of an expired token, or the one forced refresh a sync makes after Gmail answers 401 because access was revoked at Google, #143), the token file is flagged `reauth_required` (so a restart remembers), `GET /gmail/status` reports `connected=false, reason="reauth_required"`, the sync pauses, and the Settings card shows a **Reconnect Gmail** alert. Reminders already found stay visible and keep firing. Reconnecting through the same OAuth flow clears the flag and the next poll resumes from the stored cursor.
 
 ### Disconnect & delete
 
@@ -113,7 +114,7 @@ Local data is deleted even when step 2 fails. Request and response shapes are in
 
 ### Seams
 
-The sync depends on two protocols, not on the REST classes: `GmailCredentialsProvider` (`services/gmail_auth.py`) and `GmailConnector` (`connectors/gmail.py`). An MCP-backed implementation could replace either without touching extraction, reminders or the UI. That matters because Google's quota documentation describes an MCP requirement for *external AI agents* accessing Workspace data from 2027-02-01 (see the policy note in [proactive-assistant.md](proactive-assistant.md#2-gmail-sync-connectorsgmailpy--servicesgmail_syncpy)).
+The sync depends on two protocols, not on the REST classes: `GmailCredentialsProvider` (`services/gmail_auth.py`), whose only method is `get_access_token(http_client, *, force_refresh=False)` (`force_refresh=True` is used only after a 401), and `GmailConnector` (`connectors/gmail.py`), whose read methods may raise `GmailUnauthorized` and which offers `refresh_credentials()` for that case. An MCP-backed implementation could replace either without touching extraction, reminders or the UI. That matters because Google's quota documentation describes an MCP requirement for *external AI agents* accessing Workspace data from 2027-02-01 (see the policy note in [proactive-assistant.md](proactive-assistant.md#2-gmail-sync-connectorsgmailpy--servicesgmail_syncpy)).
 
 ## Related
 - [Architecture](architecture.md)

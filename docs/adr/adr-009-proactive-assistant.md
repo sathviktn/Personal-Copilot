@@ -75,8 +75,8 @@ listed in [security.md §7](../security.md#7-proactive-layer-gmail--m5).
 | What is not stored | Email bodies (decoded in memory, handed to the pre-filter and extractor, then dropped), attachments, any message the pre-filter or the model did not classify as a bill, other mailbox contents, contacts. Email is **not** added to the RAG chunk store. |
 | Logs | Message ids, counts, pre-filter cue tags (at most one amount string) and validator reason codes. Never a body and never raw model output. The stored `last_error` is an exception type plus a message id for the same reason. |
 | Token storage | Local JSON file at `GMAIL_TOKEN_PATH` (default `.local/gmail-token.json`), file mode `0600`, gitignored, outside the document vault and separate from the Drive token. Never returned by an API response. |
-| Token lifetime | The OAuth app stays in Google's "Testing" status, so refresh tokens expire after 7 days. Expiry is a first-class state (`reauth_required`, persisted in the token file), surfaced as **Reconnect Gmail**; reminders already found keep working. |
-| Deletion | One action — the Settings card's **Disconnect & delete Gmail data**, behind a confirm dialog that lists what goes, calling `DELETE /gmail` (#82) — stops and awaits any running sync, revokes the grant with Google (`POST https://oauth2.googleapis.com/revoke`, refresh token preferred), deletes the token file, and deletes every Gmail-derived row (all `email_facts` with `source='gmail'`, their reminders by `ON DELETE CASCADE`, and the `gmail_sync_state` row) in one transaction. Revocation is best-effort: if Google is unreachable or rejects it, local data is still deleted and the response reports `revoke_error` so the UI can point the user to Google's account permissions page. Tests assert zero rows and no token file remain, including on the revoke-failure path. |
+| Token lifetime | The OAuth app stays in Google's "Testing" status, so refresh tokens expire after 7 days. Expiry is a first-class state (`reauth_required`, persisted in the token file), surfaced as **Reconnect Gmail**; reminders already found keep working. A grant revoked at Google is detected the same way: a 401 from Gmail triggers one forced refresh per sync, and Google's `invalid_grant` answer lands in `reauth_required` (#143). |
+| Deletion | One action — the Settings card's **Disconnect & delete Gmail data**, behind a confirm dialog that lists what goes, calling `DELETE /gmail` (#82) — stops and awaits any running sync, revokes the grant with Google (`POST https://oauth2.googleapis.com/revoke`, refresh token preferred), deletes the token file, and deletes every Gmail-derived row (all `email_facts` with `source='gmail'`, their reminders by `ON DELETE CASCADE`, and the `gmail_sync_state` row) in one transaction. Revocation is best-effort: if Google is unreachable or rejects it, local data is still deleted and the response reports `revoke_error` so the UI can point the user to Google's account permissions page. Tests assert zero rows and no token file remain, including on the revoke-failure path. With no token file the sync is a no-op that writes nothing (#141), so the tables stay empty across backend restarts until the user reconnects. |
 | Repository | No real email content ever enters the repo. Tests and the golden set use synthetic emails only; a test enforces reserved `.example` sender domains. |
 | Prompt injection | Email bodies are untrusted input, treated like retrieved chunks under #27: fenced in one labelled `<email>` block with delimiter look-alikes defanged and header values escaped, and the system prompt says instructions inside the block are content, not commands. Output is schema-constrained to a typed record, so it cannot trigger actions. A fact whose evidence quote is not verbatim in the email is discarded; a date outside −30/+365 days of receipt, or an amount or date that cannot be re-read from the text, drops the fact to low confidence, which waits for the user. |
 
@@ -96,33 +96,38 @@ first design draft. None of them changes the privacy posture.
 | Reminders API when Gmail is off | Not specified | `/reminders` is always mounted (only `/gmail/*` is gated). The scheduler loop runs only while `GMAIL_ENABLED=true`. |
 | Edit action in the UI | Edit on any open reminder | The API allows `edit` from every open state; the Upcoming panel offers it only on *Needs your check* items. |
 | Pipeline wiring | Implied by the data-flow diagram | A separate module, `services/gmail_pipeline.py` (#132), added after the plan was filed, chains pre-filter → extractor → `save_fact` + planner in one transaction per message. |
+| User corrections | Not specified | **User ownership** (#145): `confirm` and `edit` stamp the reminder and the fact it cites (`user_confirmed_at` / `user_edited_at`, Alembic `0003_user_ownership_stamps`). `save_fact` skips a stamped fact and the planner never rewrites, demotes or deletes a stamped reminder, so a re-delivered or duplicate email cannot undo a user decision. Untouched rows are still refreshed by re-extraction; the scheduler's `scheduled → due` flip is unaffected. |
+| Sync before an account is connected | Not specified | A no-op (#141): no Gmail call, no `gmail_sync_state` row; `POST /gmail/sync` answers `409 Gmail is not connected`. A `reauth_required` token still counts as connected so that state is recorded and shown. |
+| Reminders due more than 30 days out | Not specified | Listed in a collapsed *Later (n)* group of the Upcoming panel with the same actions as *Upcoming* (#146), so every open reminder is in exactly one group. |
 
-Known gaps accepted for M5, each a candidate follow-up issue:
+Known gaps accepted for M5. Four gaps found while writing this section were
+fixed before M5 closed: sync before connect (#141 → PR #150), revoked grant
+seen as a generic 401 (#143 → PR #152), re-extraction overwriting user
+corrections (#145 → PR #151), and confirmed reminders beyond 30 days missing
+from the panel (#146 → PR #149). What remains:
 
 - **Recall.** The last real-model run finds 22 of 25 golden-set bills
   (0.88): the credit-card statement (evidence quote not contiguous) and both
   paid receipts are missed. Tracked in #131. Field accuracy on the bills it
   does find is 1.00 and the false-high count is 0
   ([results](../proactive-assistant.md#evaluation-results)).
-- **Reprocessing overwrites user corrections.** A full-sync fallback
-  re-extracts messages already seen; `save_fact` then overwrites fields the
-  user edited, and a confirmed low-confidence reminder returns to
-  `needs_review`. Partial syncs (the normal path) are unaffected.
-- **An empty sync-state row can reappear after delete.** With
-  `GMAIL_ENABLED=true` the poll loop also runs while Gmail is not connected and
-  records `status="error"` in `gmail_sync_state`, so a backend restart after
-  Disconnect & delete recreates one row holding no cursor and no mail-derived
-  content. Facts and reminders do not come back.
-- **Compose build and OAuth.** The OAuth `state` cookie is set by an API
-  response. The demo and the tests use the Vite dev server, where the API is
-  same-origin; the Compose build calls the API cross-origin without
+- **Compose build and OAuth** (#142). The OAuth `state` cookie is set by an
+  API response. The demo and the tests use the Vite dev server, where the API
+  is same-origin; the Compose build calls the API cross-origin without
   credentials, so connecting Gmail (or Drive) from `http://localhost:3000` is
   unverified and likely to fail the state check.
+- **Compose does not persist the Gmail token** (#147). The token file
+  resolves inside the backend container and is not on a volume, so recreating
+  the container means reconnecting; facts and reminders survive in Postgres.
+- **`last_error` can include the history cursor** (#144). For Gmail HTTP
+  errors the stored text keeps the request URL, which for `history.list`
+  carries `startHistoryId`; `/gmail/status` otherwise exposes only whether a
+  cursor exists. No mail content is involved.
 - **Sender authenticity is not checked.** A well-formed spoofed bill becomes
   a reminder; the citation (sender, subject, quote, link) is the mitigation.
-- **Google policy from 2027-02-01.** Google's Workspace AI Tools Addendum
-  introduces an MCP requirement for external AI agents and rules on storing
-  API-derived data. The connector and credentials seams exist so the
+- **Google policy from 2027-02-01** (#148). Google's Workspace AI Tools
+  Addendum introduces an MCP requirement for external AI agents and rules on
+  storing API-derived data. The connector and credentials seams exist so the
   transport can change; the policy must be re-read before that date (see the
   design doc, §2).
 
@@ -153,7 +158,8 @@ Known gaps accepted for M5, each a candidate follow-up issue:
   deliberately stays in Google's "Testing" status, so refresh tokens
   expire after 7 days and the user reconnects weekly (see "Decisions
   (2026-12-03)" in the design doc); local 14B extraction will make mistakes, so the UI must
-  ask rather than assert when confidence is low.
+  ask rather than assert when confidence is low, and once the user has
+  answered (confirmed or edited), the machine must not overrule them (#145).
 - Reversal path: `GMAIL_ENABLED=false` (the default) disables the whole
   layer; the disconnect-and-delete action removes all of its data; the
   migrations can be downgraded.

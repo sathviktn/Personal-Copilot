@@ -59,20 +59,20 @@ flowchart TD
     PL --> R[(reminders<br/>needs_review / scheduled / due / snoozed / done / dismissed)]
     SC[ReminderScheduler<br/>60 s tick + startup catch-up] -->|scheduled or snoozed becomes due| R
     R --> API[GET /reminders<br/>PATCH /reminders/id]
-    API --> UI[Upcoming panel<br/>Due / Upcoming / Needs your check]
+    API --> UI[Upcoming panel<br/>Due / Upcoming / Needs your check / Later]
     UI -->|confirm, edit, done, snooze, dismiss| API
 ```
 
 | Component | Module | Role | Key property |
 |---|---|---|---|
-| Gmail auth | `services/gmail_auth.py` | OAuth URL, code exchange, token file, refresh, revoke | Only `gmail.readonly`; `invalid_grant` becomes a persistent `reauth_required` state |
-| Gmail connector | `connectors/gmail.py` | The only code that knows Gmail's wire format | Protocol-first (`GmailConnector`), typed errors for expired history and rate limits |
-| Sync | `services/gmail_sync.py` | Bounded full sync, history-based partial sync, poll loop | Cursor advances only after every message was processed; writes nothing but `gmail_sync_state` |
+| Gmail auth | `services/gmail_auth.py` | OAuth URL, code exchange, token file, refresh, revoke | Only `gmail.readonly`; `invalid_grant` (expired or revoked grant, incl. one forced refresh after a 401) becomes a persistent `reauth_required` state |
+| Gmail connector | `connectors/gmail.py` | The only code that knows Gmail's wire format | Protocol-first (`GmailConnector`), typed errors for expired history, rate limits and 401 |
+| Sync | `services/gmail_sync.py` | Bounded full sync, history-based partial sync, poll loop | Cursor advances only after every message was processed; writes nothing but `gmail_sync_state`, and nothing at all until an account is connected |
 | Pipeline processor | `services/gmail_pipeline.py` | Per message: pre-filter → extract → `save_fact` + plan | LLM call runs outside any transaction; fact and reminder commit together |
 | Pre-filter | `services/bill_prefilter.py` | Pure regex gate that decides which emails deserve an LLM call | Tuned for recall (100 % on golden-set bills is asserted) |
 | Extractor | `services/fact_extractor.py` | One schema-constrained local LLM call per candidate | Email fenced as untrusted data; transport errors propagate to hold the cursor |
 | Validators | `services/fact_validators.py` | Pure checks that compute the *stored* confidence | The model never decides alone whether a reminder is trusted |
-| Planner | `services/reminder_planner.py` | One deduplicated reminder per bill, timed in `REMINDER_TIMEZONE` | Never resets a state the user set (`done`, `dismissed`, `snoozed`) |
+| Planner | `services/reminder_planner.py` | One deduplicated reminder per bill, timed in `REMINDER_TIMEZONE` | Never resets a state the user set (`done`, `dismissed`, `snoozed`), and never touches a reminder the user confirmed or edited |
 | Scheduler | `services/reminder_scheduler.py` | Flips `scheduled`/`snoozed` to `due` | One transition function, `fire_due_reminders`, which is the hook for M7 notifications |
 | Delete path | `services/gmail_data.py` | Purges every Gmail-derived row in one transaction | Reminders go by `ON DELETE CASCADE` from their fact |
 | API | `api/gmail.py`, `api/reminders.py` | OAuth, status, sync, disconnect; list and act on reminders | Transition table is data (`ALLOWED_FROM`); forbidden moves are `409` |
@@ -91,7 +91,9 @@ Four decisions carry the design:
 - **A failure never loses mail.** An unreachable Ollama raises out of the
   processor, the sync keeps its cursor, and the next poll retries the same
   window. Reprocessing is idempotent by construction (unique keys on both
-  tables).
+  tables), and it never undoes a user decision: a confirmed or edited
+  reminder and its fact are stamped as user-owned and skipped by both
+  writers.
 - **Time is local, storage is UTC.** `remind_at` is computed with `zoneinfo`
   as wall-clock time in `REMINDER_TIMEZONE` (default 09:00 Australia/Melbourne,
   one day before the due date) and stored as `timestamptz`.

@@ -114,7 +114,7 @@ sequenceDiagram
 | 🧱 **One database for everything** | pgvector rows carry typed metadata columns (no opaque JSON blobs); conversations live beside them ([ADR-001](docs/adr/adr-001-pgvector.md)) |
 | 🚫 **Grounding over fluency** | The refusal contract is a feature, tested explicitly (the literature calls this *negative rejection*) |
 | ✂️ **Deliberately descoped** | 6 phases collapsed to 3; Terraform/Qdrant/cloud-TTS cut on purpose ([ADR-007](docs/adr/adr-007-descoping.md)) |
-| 🧪 **TDD throughout** | 820+ backend tests + 160+ frontend Vitest tests, written red-first; plus two golden sets (RAG answers and bill extraction), each with a fast CI gate and a local-model tier (`pytest -m eval`) |
+| 🧪 **TDD throughout** | 860+ backend tests + 200+ frontend Vitest tests, written red-first; plus two golden sets (RAG answers and bill extraction), each with a fast CI gate and a local-model tier (`pytest -m eval`) |
 
 ## 🧰 Tech stack
 
@@ -142,7 +142,7 @@ flowchart LR
     P --> X[qwen3:14b<br/>structured extraction]
     X --> V[Validators<br/>evidence must be in the email]
     V --> R[(Reminders)]
-    R --> U[🔔 Upcoming panel<br/>Due · Upcoming · Needs your check]
+    R --> U[🔔 Upcoming panel<br/>Due · Upcoming · Needs your check · Later]
 ```
 
 **The privacy promises** — each one is enforced in code and covered by a test ([threat model](docs/security.md#7-proactive-layer-gmail--m5)):
@@ -152,7 +152,7 @@ flowchart LR
 - **Bodies are never stored.** An email body lives in memory for the seconds it takes to read it. What is kept is the bill's fields, the sender/subject/date, and one short evidence quote.
 - **Off by default.** Until you set `GMAIL_ENABLED=true`, every Gmail route is a `404` and no Google call is made.
 - **One-click delete.** *Disconnect & delete Gmail data* revokes the Google grant, deletes the token file and removes every Gmail-derived row.
-- **Honest about doubt.** The model does not get to decide a reminder is trustworthy: deterministic validators do. Anything uncertain waits under *Needs your check* instead of being scheduled.
+- **Honest about doubt.** The model does not get to decide a reminder is trustworthy: deterministic validators do. Anything uncertain waits under *Needs your check* instead of being scheduled, and once you confirm or correct a bill, re-reading the email never overrides you.
 
 **How to enable** (about 10 minutes, once):
 
@@ -255,7 +255,7 @@ backend/
     models/       ORM (chunks, conversations, sources, email facts, reminders,
                   Gmail sync state) + Pydantic schemas
     migrations/   Alembic revisions, applied on startup
-  tests/          820+ tests incl. tests/eval/ golden sets (pytest -m eval)
+  tests/          860+ tests incl. tests/eval/ golden sets (pytest -m eval)
 frontend/
   src/            thin App shell + hooks/ (useChat, useHealth, …) + components/
 infra/docker/     docker-compose.yml + ARM64 Dockerfiles

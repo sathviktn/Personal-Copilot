@@ -39,7 +39,7 @@ email_facts  (one row per message × fact kind, evidence quote, confidence)
 reminders  (needs_review | scheduled | due | done | dismissed | snoozed)
   │  ReminderScheduler (SingletonTask loop, 60 s tick, startup catch-up)
   ▼
-GET /reminders  ──►  React "Upcoming" panel (Due · Upcoming · Needs your check)
+GET /reminders  ──►  React "Upcoming" panel (Due · Upcoming · Needs your check · Later)
                        each item → evidence quote + "Open in Gmail"
 ```
 
@@ -61,6 +61,14 @@ All new backend code follows existing patterns: settings in
   disabled, as Drive does.
 - Can reuse the Google OAuth client ID/secret already configured for
   Drive; the redirect URI differs (`/gmail/auth/callback`).
+- **Re-auth is detected in two ways** (#72, #143): a routine refresh of an
+  expired token answered `invalid_grant`, or a Gmail API call answered 401
+  while the cached token was still unexpired (access revoked at Google). In
+  the second case the sync forces one refresh
+  (`get_access_token(http_client, force_refresh=True)`) and retries that call
+  once; at most one forced refresh happens per sync, and a second 401 is
+  recorded as an ordinary sync error. Both paths end in the persisted
+  `reauth_required` state.
 
 ### 2. Gmail sync (`connectors/gmail.py` + `services/gmail_sync.py`)
 
@@ -131,6 +139,15 @@ Follows Google's "Synchronize clients with Gmail" guide. [2]
   stored and the next poll repeats the (cheap, empty) full sync until
   mail appears. A message deleted between `history.list` and
   `messages.get` (404) is skipped, not fatal.
+- **Not connected is a no-op** (#141). While no account is linked (no
+  token file), the poll loop skips: it writes no `gmail_sync_state` row and
+  makes no Gmail call, and `POST /gmail/sync` answers `409 Gmail is not
+  connected`. After "Disconnect & delete" the table therefore stays empty
+  across restarts until the user reconnects. A `reauth_required` token
+  still counts as linked, so that state is recorded and shown.
+- **401 handling** (#143): the connector raises `GmailUnauthorized` (fixed
+  text, never the token) and offers `refresh_credentials()`; the sync owns
+  the one-refresh-per-sync budget, next to its rate-limit backoff.
 - **Processor seam, wired in #132** (`services/gmail_pipeline.py`):
   `GmailPipelineProcessor` is the `MessageProcessor` that
   `api/gmail.py::_get_sync_service()` passes to the sync, chaining §3 →
@@ -256,6 +273,16 @@ LLM errors propagate so the history cursor does not advance.
   made under its old key and creates one under the new key, so a
   corrected bill replaces its stale reminder instead of duplicating
   it. The caller owns the transaction.
+- **User ownership** (#145). When the user confirms or edits a reminder,
+  the reminder and the fact it cites are stamped (`user_confirmed_at` /
+  `user_edited_at`, `models/ownership.py`). `save_fact` skips a stamped
+  fact entirely (fields, evidence, confidence and `extractor_version`
+  stay as the user saw them) and the planner never rewrites, demotes or
+  deletes a stamped reminder, so re-delivered or duplicate emails cannot
+  undo a user decision. Both guards sit in the `ON CONFLICT … DO UPDATE …
+  WHERE` of the writer itself, evaluated under the row lock. Untouched
+  rows are still refreshed by re-extraction. The scheduler's
+  `scheduled → due` flip is unaffected.
 - **Scheduler:** one `SingletonTask` loop, 60-second tick, flips
   `scheduled → due` where `remind_at <= now()` and
   `snoozed → due` where `snooze_until <= now()`. On startup it runs one
@@ -301,12 +328,16 @@ Anything else is a 409. `confirm` and `edit` reuse the planner's
 pipeline. `edit` corrects the email fact (payee/amount/currency/due date live
 there) and recomputes the reminder's title, dedupe key, `remind_at` and
 `overdue`; an edit that collides with another reminder's key is a 409.
+`confirm` and `edit` also take ownership of the reminder and its fact (#145,
+see §5); `done`, `dismiss` and `snooze` do not, because the states they write
+are already user-owned in the planner.
 
 ### 7. Frontend
 
 - `useReminders` hook (polls `/reminders` every 60 s, same style as
-  `useHealth`) and an **Upcoming** sidebar panel with three groups:
-  *Due*, *Upcoming (next 30 days)*, *Needs your check*.
+  `useHealth`) and an **Upcoming** sidebar panel with four groups:
+  *Due*, *Upcoming (next 30 days)*, *Needs your check*, and a collapsed
+  *Later* (#146).
 - Each item: payee, amount + currency, due date (local), autopay badge,
   evidence quote, **Open in Gmail** link, and actions (Done, Snooze 1
   day, Dismiss; Confirm/Edit for review items).
@@ -321,11 +352,14 @@ there) and recomputes the reminder's title, dedupe key, `remind_at` and
 **Upcoming panel — implemented in #80.** `hooks/useReminders.ts` loads
 `GET /reminders` on mount and every 60 s from the app shell (so the sidebar's
 **Upcoming** button can badge *due + needs your check*), and
-`components/UpcomingPanel.tsx` renders the three groups with counts. Grouping
+`components/UpcomingPanel.tsx` renders the four groups with counts. Grouping
 is the pure `groupReminders`: *Due* = state `due`, overdue first; *Upcoming* =
 `scheduled` or `snoozed` with a due date no later than 30 days out (no lower
 bound, so a snoozed overdue bill stays visible); *Needs your check* =
-`needs_review`; `done`/`dismissed` are hidden. Every item shows payee, amount +
+`needs_review`; *Later* = `scheduled` or `snoozed` with a due date more than
+30 days out, shown as a collapsed "Later (n)" section with the same actions as
+*Upcoming* (#146), so every open reminder is in exactly one group;
+`done`/`dismissed` are hidden. Every item shows payee, amount +
 currency, the due date as a local calendar day, **autopay** and **overdue**
 badges, the evidence quote and sender / subject / received date — all from the
 already-loaded row, so a failed poll shows an error but keeps the citations on
@@ -341,7 +375,7 @@ returns; a 409/422 becomes an error toast and a re-fetch.
 the window regains focus (the OAuth consent happens in another tab), and
 `components/GmailCard.tsx` renders one of four states: *disabled* (the backend
 answered 404: how to turn Gmail on, no buttons), *not connected* (**Connect
-Gmail**), *needs reconnect* (an alert with **Reconnect Gmail**; existing
+Gmail**, and never a "Last sync failed" line, #141), *needs reconnect* (an alert with **Reconnect Gmail**; existing
 reminders stay), and *connected* (last sync time, **Sync now**). **Disconnect &
 delete Gmail data** appears whenever there is something to delete and opens a
 confirm dialog listing the four things `DELETE /gmail` removes. Outcomes are
@@ -382,6 +416,8 @@ CREATE TABLE email_facts (
   confidence        text NOT NULL,               -- high | low (CHECK)
   model_confidence  real,                        -- CHECK 0..1 (nullable)
   extractor_version text NOT NULL,               -- prompt+model id, for re-extraction
+  user_confirmed_at timestamptz,                 -- set by PATCH /reminders confirm (#145)
+  user_edited_at    timestamptz,                 -- set by PATCH /reminders edit (#145)
   created_at        timestamptz NOT NULL DEFAULT now(),
   UNIQUE (source, source_message_id, kind)
 );
@@ -396,6 +432,8 @@ CREATE TABLE reminders (
   state         text NOT NULL,         -- needs_review | scheduled | due | done | dismissed | snoozed
   snooze_until  timestamptz,
   overdue       boolean NOT NULL DEFAULT false,
+  user_confirmed_at timestamptz,       -- set by PATCH /reminders confirm (#145)
+  user_edited_at    timestamptz,       -- set by PATCH /reminders edit (#145)
   created_at    timestamptz NOT NULL DEFAULT now(),
   updated_at    timestamptz NOT NULL DEFAULT now()
 );
@@ -409,7 +447,9 @@ named (`uq_email_facts_source_message_kind`, `uq_reminders_dedupe_key`,
 `ck_email_facts_model_confidence`, `ck_gmail_sync_state_singleton`,
 `ck_gmail_sync_state_status`) so the ORM models in
 `app/models/{gmail_sync_state,email_fact,reminder}.py` and the migration
-are held identical by the drift test.
+are held identical by the drift test. The two ownership columns on each of
+`email_facts` and `reminders` were added later by revision
+`0003_user_ownership_stamps` (#145).
 
 Notes:
 - `state`/`confidence` are `text` + a `CHECK` constraint rather than
@@ -436,10 +476,12 @@ Notes:
 | App closed / laptop asleep at `remind_at` | Startup catch-up tick → `due`. |
 | `historyId` expired (404) | Bounded full sync; dedupe absorbs repeats. |
 | Token expired / revoked (`invalid_grant`, expected weekly in Testing mode) | `/gmail/status` shows `connected=false, reason="reauth_required"`; UI shows **Reconnect Gmail**; sync stops without crashing; existing reminders stay. |
+| Grant revoked at Google while the cached access token is unexpired (Gmail answers 401) | One forced refresh per sync (#143); Google answers `invalid_grant` and the same `reauth_required` path applies. A second 401 in the same sync is an ordinary error. |
 | Ollama down | The `history_id` cursor only advances after extraction succeeds, so mail is never silently skipped; status shows the error and the next poll retries. |
 | Rate limit 403 | Exponential backoff; throttled full sync. |
-| Full-sync fallback re-reads mail the user already corrected | **Known gap.** `save_fact` overwrites user edits with the extractor's values and a confirmed low-confidence reminder returns to `needs_review`. User-set `done` / `dismissed` / `snoozed` survive. Only the fallback path is affected (expired cursor, roughly a week offline). |
-| Sync runs while Gmail is not connected | The run fails fast with `GmailAuthError`, recorded as `status=error` in `gmail_sync_state`; nothing is fetched. Side effect: that row exists even before the first connect and reappears after a disconnect if the backend restarts with Gmail still enabled. |
+| Full-sync fallback (or a duplicate notice) re-reads mail the user already confirmed or corrected | User ownership (#145): the stamped fact and reminder are left exactly as the user left them. Untouched rows are refreshed as usual. |
+| Sync runs while Gmail is not connected | No-op (#141): no Gmail call and no `gmail_sync_state` row, so nothing is recorded before the first connect or after a disconnect, restarts included. A manual sync answers `409`. |
+| Confirmed bill due more than 30 days out | Listed in the collapsed *Later* group (#146); moves to *Upcoming* as the date approaches. |
 
 ## Evaluation plan
 
@@ -593,6 +635,11 @@ plan as filed, with what happened to each row.
 | 8 | [#83](https://github.com/sathviktn/personal-copilot/issues/83) | Docs + end-to-end demo; ADR-009 → Accepted | #80, #82 | ✅ docs; the live demo is run by the owner before merge |
 | — | [#84](https://github.com/sathviktn/personal-copilot/issues/84) | Stretch (P3): PDF-attachment bills | #76 | open, not started |
 | — | [#131](https://github.com/sathviktn/personal-copilot/issues/131) | Follow-up: extraction recall (credit-card evidence span, paid receipts) | #76 | open |
+| — | [#141](https://github.com/sathviktn/personal-copilot/issues/141) | Audit fix: sync is a no-op until an account is connected | #73 | ✅ [PR #150](https://github.com/sathviktn/personal-copilot/pull/150) |
+| — | [#143](https://github.com/sathviktn/personal-copilot/issues/143) | Audit fix: a 401 forces one refresh; dead grant → `reauth_required` | #72, #73 | ✅ [PR #152](https://github.com/sathviktn/personal-copilot/pull/152) |
+| — | [#145](https://github.com/sathviktn/personal-copilot/issues/145) | Audit fix: user edits and confirmations survive re-extraction | #77, #79 | ✅ [PR #151](https://github.com/sathviktn/personal-copilot/pull/151) |
+| — | [#146](https://github.com/sathviktn/personal-copilot/issues/146) | Audit fix: collapsed *Later* group for reminders due beyond 30 days | #80 | ✅ [PR #149](https://github.com/sathviktn/personal-copilot/pull/149) |
+| — | [#142](https://github.com/sathviktn/personal-copilot/issues/142), [#144](https://github.com/sathviktn/personal-copilot/issues/144), [#147](https://github.com/sathviktn/personal-copilot/issues/147), [#148](https://github.com/sathviktn/personal-copilot/issues/148) | Audit follow-ups: Compose OAuth cookie, cursor in `last_error`, Compose token persistence, Google policy re-read | — | open |
 
 The golden set (#74) deliberately comes *before* the extractor (#76):
 the fixtures define "correct" so extraction is built test-first.
