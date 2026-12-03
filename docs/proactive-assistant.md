@@ -228,8 +228,8 @@ CREATE TABLE email_facts (
   is_autopay        boolean NOT NULL DEFAULT false,
   is_paid_receipt   boolean NOT NULL DEFAULT false,
   evidence          text NOT NULL,               -- short verbatim quote, not the body
-  confidence        text NOT NULL,               -- high | low
-  model_confidence  real,
+  confidence        text NOT NULL,               -- high | low (CHECK)
+  model_confidence  real,                        -- CHECK 0..1 (nullable)
   extractor_version text NOT NULL,               -- prompt+model id, for re-extraction
   created_at        timestamptz NOT NULL DEFAULT now(),
   UNIQUE (source, source_message_id, kind)
@@ -248,8 +248,17 @@ CREATE TABLE reminders (
   created_at    timestamptz NOT NULL DEFAULT now(),
   updated_at    timestamptz NOT NULL DEFAULT now()
 );
-CREATE INDEX reminders_state_remind_at ON reminders (state, remind_at);
+CREATE INDEX ix_reminders_fact_id ON reminders (fact_id);          -- FK lookups / cascade
+CREATE INDEX ix_reminders_state_remind_at ON reminders (state, remind_at);
 ```
+
+Shipped as revision `0002_proactive_tables` (#71), with every constraint
+named (`uq_email_facts_source_message_kind`, `uq_reminders_dedupe_key`,
+`ck_reminders_state`, `ck_email_facts_confidence`,
+`ck_email_facts_model_confidence`, `ck_gmail_sync_state_singleton`,
+`ck_gmail_sync_state_status`) so the ORM models in
+`app/models/{gmail_sync_state,email_fact,reminder}.py` and the migration
+are held identical by the drift test.
 
 Notes:
 - `state`/`confidence` are `text` + a `CHECK` constraint rather than
