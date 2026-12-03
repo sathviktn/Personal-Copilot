@@ -33,7 +33,7 @@ Inspired by two approaches combined:
 |---|---|---|
 | Backend | Python 3.11 (`backend/.python-version`), FastAPI, async SQLAlchemy 2 + asyncpg | Industry standard for AI APIs; async; fast |
 | Package manager | uv (backend), npm (frontend) | `uv.lock` / `package-lock.json` are committed |
-| Orchestration | LangChain 1.x, used narrowly: `langchain-core` (Document, messages), `langchain-ollama` (ChatOllama, OllamaEmbeddings), `langchain-text-splitters`, `langchain-community` (PDF/text loaders only) | Loaders + splitters + Ollama clients only; retrieval is hand-written SQL, never LangChain's `PGVector` (ADR-003) |
+| Orchestration | LangChain 1.x, used narrowly: `langchain-core` (Document, messages), `langchain-ollama` (ChatOllama, OllamaEmbeddings), `langchain-text-splitters`. PDF/text/docx/pptx loaders are hand-rolled in `connectors/local_folder.py` (`langchain-community` removed in #18) | Splitters + Ollama clients only; retrieval is hand-written SQL, never LangChain's `PGVector` (ADR-003) |
 | Embeddings | `nomic-embed-text` (v1.5, 768-dim) via Ollama | Free, local, private; `vector(768)` column is tied to this model |
 | Vector DB | PostgreSQL 16 + pgvector (`pgvector/pgvector:pg16`) | One DB for chunks, conversations, sources; full-text + vector in one place |
 | LLM | qwen3:14b via Ollama (local, free) | Instruction-following + reasoning at 24GB; $0 cost |
