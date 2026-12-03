@@ -33,7 +33,7 @@ Inspired by two approaches combined:
 |---|---|---|
 | Backend | Python 3.11 (`backend/.python-version`), FastAPI, async SQLAlchemy 2 + asyncpg | Industry standard for AI APIs; async; fast |
 | Package manager | uv (backend), npm (frontend) | `uv.lock` / `package-lock.json` are committed |
-| Orchestration | LangChain 1.x, used narrowly: `langchain-core` (Document, messages), `langchain-ollama` (ChatOllama, OllamaEmbeddings), `langchain-text-splitters`, `langchain-community` (PDF/text loaders only) | Loaders + splitters + Ollama clients only; retrieval is hand-written SQL, never LangChain's `PGVector` (ADR-003) |
+| Orchestration | LangChain 1.x, used narrowly: `langchain-core` (Document, messages), `langchain-ollama` (ChatOllama, OllamaEmbeddings), `langchain-text-splitters`. PDF/text/docx/pptx loaders are hand-rolled in `connectors/local_folder.py` (`langchain-community` removed in #18) | Splitters + Ollama clients only; retrieval is hand-written SQL, never LangChain's `PGVector` (ADR-003) |
 | Embeddings | `nomic-embed-text` (v1.5, 768-dim) via Ollama | Free, local, private; `vector(768)` column is tied to this model |
 | Vector DB | PostgreSQL 16 + pgvector (`pgvector/pgvector:pg16`) | One DB for chunks, conversations, sources; full-text + vector in one place |
 | LLM | qwen3:14b via Ollama (local, free) | Instruction-following + reasoning at 24GB; $0 cost |
@@ -289,7 +289,7 @@ Kubernetes is not a phase — at most a small optional portfolio demo later.
 
 ## How to Run (Quick Reference)
 
-Prerequisites: Docker, `uv`, Node (CI uses 20), Ollama on the host with `nomic-embed-text` and
+Prerequisites: Docker, `uv`, Node 26 LTS (`frontend/.nvmrc`: CI reads it; a test keeps the Dockerfile's `node:` major in sync), Ollama on the host with `nomic-embed-text` and
 `qwen3:14b` pulled. Ollama always runs on the host, never in Compose.
 
 ```bash
@@ -329,12 +329,27 @@ the `copilot_test` database is created automatically on first run.
 
 ## Git Workflow
 
-- **Trunk:** `main`. Branch from it and open PRs into it. `phase-1` / `phase-2` are kept only as
-  historical snapshots (both fully merged into `main`); never commit to them. Releases are tagged
-  `vX.Y.Z` on `main` (latest: `v0.5.0`).
-- **One issue per branch**, named `<issue-number>-short-name` (e.g. `29-alembic-migrations`).
+```
+issue branch ──PR──▶ phase-N ──PR──▶ develop ──PR──▶ main ──tag──▶ vX.Y.Z
+ (one issue)        (current phase)   (integration)   (released)
+```
+
+- **Branches:** `main` = released code only (tags `vX.Y.Z`, latest `v0.5.0`). `develop` = integration
+  of finished phases. `phase-N` = the current phase. `phase-1` is a frozen snapshot.
+- **Current phase branch: `phase-2`** (milestones M2–M4: upgrades, security, Phase 2 polish).
+  Feature milestones (M5+) get a new `phase-3`, cut from `develop` when they start.
+- **One issue per branch**, cut from the current phase branch, named `<issue-number>-short-name`
+  (e.g. `29-alembic-migrations`). PR it back into that phase branch.
 - **Commits** follow Conventional Commits and reference the issue (e.g. `feat: add alembic baseline migration (#29)`).
-- **PRs** say `Closes #N` in the description so the issue closes on merge.
+- **PRs** say `Closes #N`. GitHub only honours that on `main`; `.github/workflows/close-linked-issues.yml`
+  closes the issue when the PR merges into any other branch.
+- **Merge methods:** issue PRs → phase branch: squash is fine. **Promotion PRs (`phase-N` → `develop`,
+  `develop` → `main`): always "Create a merge commit", never squash.** Squashing rewrites history, so the
+  next promotion would show duplicate diffs and conflicts.
+- **When to promote:** `phase-N` → `develop` at the end of each milestone (CI green); `develop` → `main`
+  when cutting a release, then tag `main` and update CHANGELOG.
+- **Back-merge rule:** anything that lands on `main` or `develop` directly (e.g. a hotfix) is immediately
+  merged back down (`main` → `develop` → `phase-N`) so long-lived branches never drift.
 - Never commit `.env`, `workspace/`, or `.claude/settings.local.json`.
 
 ***

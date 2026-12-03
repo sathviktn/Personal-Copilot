@@ -22,9 +22,9 @@ from collections import deque
 from pathlib import Path
 from typing import Any
 
-from langchain_community.document_loaders import PyPDFLoader
 from langchain_core.documents import Document
 
+from app.connectors.local_folder import PdfLoader
 from app.services.google_drive_auth import GoogleDriveAuthService
 
 logger = logging.getLogger(__name__)
@@ -233,7 +233,7 @@ class GoogleDriveConnector:
         temp_path: Path | None = None
         try:
             temp_path = await asyncio.to_thread(write_temp)
-            documents = await asyncio.to_thread(PyPDFLoader(str(temp_path)).load)
+            documents = await asyncio.to_thread(PdfLoader(str(temp_path)).load)
         finally:
             if temp_path is not None:
                 await asyncio.to_thread(temp_path.unlink, missing_ok=True)

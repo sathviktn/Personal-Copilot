@@ -13,7 +13,7 @@ How to run the Personal Copilot test suite, lint checks, dev server, and Phase 2
 |---|---|---|
 | `chunk_size` | `400` | Characters per chunk (LangChain `len` measure) |
 | `chunk_overlap` | `50` | Characters of overlap between adjacent chunks |
-| `ollama_base_url` | `http://localhost:11434` | Local Ollama daemon |
+| `ollama_base_url` | `http://localhost:11434` | Local Ollama daemon — **minimum version 0.23** (tested; check with `ollama --version` or `ollama_version` in `GET /health`) |
 | `embed_model` | `nomic-embed-text` | Pulled via `ollama pull nomic-embed-text` (768-dim) |
 | `llm_model` | `qwen3:14b` | Pulled via `ollama pull qwen3:14b` — use `/no_think` for fast replies |
 | `postgres_dsn` | `postgresql://copilot:copilot@localhost:5432/copilot` | Docker-compose default |

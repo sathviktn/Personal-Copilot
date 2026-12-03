@@ -5,6 +5,7 @@ in the body carry the real state of Ollama and Postgres. The frontend
 polls this every 30 s to drive the sidebar health dot.
 """
 
+import asyncio
 import logging
 
 import httpx
@@ -33,6 +34,35 @@ async def _ollama_healthy(client: httpx.AsyncClient) -> bool:
         return resp.status_code == 200
     except Exception:
         return False
+
+
+async def _ollama_version(client: httpx.AsyncClient) -> str | None:
+    """Return the Ollama server version from ``/api/version`` (#22).
+
+    ``None`` when Ollama is unreachable or answers with anything other than
+    ``{"version": "<str>"}`` — the field is informational, so a probe
+    failure must never fail ``/health``. Catches ``Exception`` like
+    :func:`_ollama_healthy`: e.g. ``httpx.InvalidURL`` (a control character
+    in ``OLLAMA_BASE_URL``) is *not* an ``httpx.HTTPError``. Docs state the
+    minimum supported version; this lets users (and the UI) compare.
+    """
+    try:
+        resp = await client.get(f"{settings.ollama_base_url.rstrip('/')}/api/version")
+        if resp.status_code != 200:
+            return None
+        version = resp.json().get("version")
+    except Exception:
+        return None
+    return version if isinstance(version, str) else None
+
+
+async def _probe_ollama(client: httpx.AsyncClient) -> tuple[bool, str | None]:
+    """Run the liveness and version probes concurrently.
+
+    Each has the client's 2-second timeout; running them together keeps a
+    hung Ollama from costing ``/health`` ~4 s instead of ~2 s.
+    """
+    return await asyncio.gather(_ollama_healthy(client), _ollama_version(client))
 
 
 async def _db_healthy() -> bool:
@@ -64,13 +94,14 @@ async def health(request: Request) -> HealthResponse:
         # use the shared client from app.state; this fallback keeps the endpoint
         # robust.
         async with httpx.AsyncClient(timeout=2) as transient_client:
-            ollama = await _ollama_healthy(transient_client)
+            ollama, ollama_version = await _probe_ollama(transient_client)
     else:
-        ollama = await _ollama_healthy(http_client)
+        ollama, ollama_version = await _probe_ollama(http_client)
 
     return HealthResponse(
         status="ok",
         version=APP_VERSION,
         ollama=ollama,
+        ollama_version=ollama_version,
         db=await _db_healthy(),
     )
