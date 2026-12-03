@@ -6,6 +6,8 @@ this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-03
+
 ### Added
 - **Wiki staleness** (#52): `/wiki/status` adds `stale`, `raw_updated_at` and `wiki_updated_at` (newest chunk per namespace, so it survives restarts). The sidebar shows a recompile hint under **Compile wiki** when raw documents changed after the last compile.
 - **`/health` reports degraded states** (#32): `hybrid_search` (`ok`/`degraded`/`disabled`, plus the failure reason) when the full-text leg silently falls back to vector-only, and `last_background_error` (latest ingest/sync/watcher/wiki failure since startup). `degraded` turns the sidebar health dot amber, with the reason in its tooltip.

@@ -67,7 +67,7 @@ personal-copilot/
 ├── CLAUDE.md                        ← This file (single source of truth for agents)
 ├── AGENTS.md                        ← 5-line pointer to CLAUDE.md for Codex (ADR-007) — don't duplicate content there
 ├── README.md
-├── CHANGELOG.md                     ← Keep a Changelog; app version lives in `APP_VERSION` (core/config.py)
+├── CHANGELOG.md                     ← Keep a Changelog; version source of truth is backend/pyproject.toml (see docs/releasing.md)
 ├── Makefile                         ← lint, test, reset-db, dev-be, dev-fe, dev-postgres, compose-up
 ├── .env                             ← Never commit (gitignored)
 ├── .env.example                     ← Commit this (no real values)
@@ -348,7 +348,7 @@ issue branch ──PR──▶ phase-N ──PR──▶ develop ──PR──�
  (one issue)        (current phase)   (integration)   (released)
 ```
 
-- **Branches:** `main` = released code only (tags `vX.Y.Z`, latest `v0.5.0`). `develop` = integration
+- **Branches:** `main` = released code only (tags `vX.Y.Z`, latest `v0.6.0`). `develop` = integration
   of finished phases. `phase-N` = the current phase. `phase-1` is a frozen snapshot.
 - **Current phase branch: `phase-2`** (milestones M2–M4: upgrades, security, Phase 2 polish).
   Feature milestones (M5+) get a new `phase-3`, cut from `develop` when they start.
