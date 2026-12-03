@@ -22,10 +22,12 @@ Two non-obvious design choices live here:
 """
 
 import tomllib
+from datetime import time
 from pathlib import Path
 from typing import Self
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import AliasChoices, Field, model_validator
+from pydantic import AliasChoices, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -302,6 +304,25 @@ class Settings(BaseSettings):
         ),
     )
 
+    # Reminder timing (#77, decision 4 in docs/proactive-assistant.md): ONE
+    # global setting — remind ``REMINDER_LEAD_DAYS`` before the due date at
+    # ``REMINDER_TIME_OF_DAY`` wall-clock time in ``REMINDER_TIMEZONE``. The
+    # planner converts that local instant to UTC with ``zoneinfo`` so DST
+    # transitions are handled. Per-reminder overrides are out of scope (M5).
+    reminder_lead_days: int = Field(
+        default=1,
+        ge=0,
+        validation_alias=AliasChoices("REMINDER_LEAD_DAYS", "reminder_lead_days"),
+    )
+    reminder_time_of_day: time = Field(
+        default=time(9, 0),
+        validation_alias=AliasChoices("REMINDER_TIME_OF_DAY", "reminder_time_of_day"),
+    )
+    reminder_timezone: str = Field(
+        default="Australia/Melbourne",
+        validation_alias=AliasChoices("REMINDER_TIMEZONE", "reminder_timezone"),
+    )
+
     # CORS origins allowed to call the local API. The default covers
     # Vite's common dev ports and the Docker Compose nginx frontend (:3000,
     # see infra/docker/docker-compose.yml) on localhost and loopback;
@@ -319,6 +340,16 @@ class Settings(BaseSettings):
         ],
         validation_alias=AliasChoices("CORS_ORIGINS", "cors_origins"),
     )
+
+    @field_validator("reminder_timezone")
+    @classmethod
+    def _validate_reminder_timezone(cls, value: str) -> str:
+        """Fail at startup on an unknown IANA zone, not at the first reminder."""
+        try:
+            ZoneInfo(value)
+        except (ZoneInfoNotFoundError, ValueError) as exc:
+            raise ValueError(f"unknown IANA timezone: {value!r}") from exc
+        return value
 
     @model_validator(mode="after")
     def _validate_chunk_window(self) -> Self:

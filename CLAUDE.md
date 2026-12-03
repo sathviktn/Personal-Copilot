@@ -104,7 +104,8 @@ personal-copilot/
 │   │   │   ├── google_drive_auth.py ← OAuth URL/exchange/refresh (disabled by default)
 │   │   │   ├── bill_prefilter.py    ← pure regex gate before LLM extraction (M5, #75)
 │   │   │   ├── fact_extractor.py    ← qwen3 JSON-schema bill extraction + email_facts upsert (#76)
-│   │   │   └── fact_validators.py   ← pure validators → stored high/low confidence (#76)
+│   │   │   ├── fact_validators.py   ← pure validators → stored high/low confidence (#76)
+│   │   │   └── reminder_planner.py  ← fact → one deduped reminder; Melbourne-time remind_at (#77)
 │   │   ├── connectors/
 │   │   │   ├── base.py              ← SourceConnector Protocols + factory
 │   │   │   ├── local_folder.py      ← .md/.pdf loader
@@ -196,6 +197,12 @@ GMAIL_MAX_GETS_PER_MINUTE=90
 # validator passes AND the model's advisory confidence is >= this floor.
 # extractor_version is derived ("<LLM_MODEL>/bill-<prompt+schema hash>"), not configured.
 EXTRACTOR_MIN_MODEL_CONFIDENCE=0.7
+
+# Reminder timing (#77, decision 4): ONE global setting, no per-reminder overrides.
+# remind_at = (due_date - LEAD_DAYS) at TIME_OF_DAY in TIMEZONE, via zoneinfo, stored UTC.
+REMINDER_LEAD_DAYS=1
+REMINDER_TIME_OF_DAY=09:00
+REMINDER_TIMEZONE=Australia/Melbourne
 
 # App (config.py default also allows :5173/:5174 and the compose frontend on :3000)
 CORS_ORIGINS=["http://localhost:5175","http://127.0.0.1:5175"]

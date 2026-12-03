@@ -212,6 +212,24 @@ LLM errors propagate so the history cursor does not advance.
 - If `remind_at` is already past but `due_date` is today or later →
   state `due` immediately. If `due_date` already passed → `due` with an
   `overdue` flag, so it's visible rather than silently dropped.
+- **Reminder planner** (`services/reminder_planner.py`, #77). Called
+  once per stored fact: `ReminderPlanner().plan(session, fact_id)`. It
+  upserts on `dedupe_key` = sha256 of the normalised
+  `payee | amount | currency | due_date` (whitespace collapsed, case
+  folded, amount to 2 dp), so a bill, its reminder email and its final
+  notice collapse into one row that keeps citing the first email. A
+  paid receipt produces no reminder. A low-confidence fact goes to
+  `needs_review`. A fact with no due date also goes to `needs_review`,
+  under a per-fact key, using its arrival date as a placeholder and
+  surfacing now. Autopay bills are scheduled with "(autopay)" in the
+  title. "Today" is the local date in `REMINDER_TIMEZONE`, not UTC.
+  Re-planning is idempotent. It refreshes title and dates but never
+  resets a user-owned state (`done`, `dismissed`, `snoozed`). If
+  re-extraction changes a fact's amount, date, payee or currency, the
+  key changes. The planner then deletes the reminder that same fact
+  made under its old key and creates one under the new key, so a
+  corrected bill replaces its stale reminder instead of duplicating
+  it. The caller owns the transaction.
 - **Scheduler:** one `SingletonTask` loop, 60-second tick, flips
   `scheduled → due` where `remind_at <= now()` and
   `snoozed → due` where `snooze_until <= now()`. On startup it runs one
