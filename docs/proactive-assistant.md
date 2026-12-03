@@ -189,6 +189,20 @@ ExtractedFact = Annotated[BillFact | NotAFact, Field(discriminator="kind")]
   `needs_review`; **reject** (evidence not in text, schema invalid) →
   fact discarded and logged at INFO with the message id only.
 
+*Shipped in #76.* `FactExtractor().extract(ExtractionInput) -> ExtractionResult`
+(`app/services/fact_extractor.py`); the validators are pure functions in
+`app/services/fact_validators.py`. Two refinements to the rules above:
+validator 1 compares with whitespace folded (models turn newlines into
+spaces), and when the model picks the month-first reading of an ambiguous
+numeric date the stored date is corrected to day-first and marked *low*.
+Failed soft checks are recorded as reason codes (`no_due_date`,
+`ambiguous_date_order`, `due_date_out_of_window`, …). `extractor_version` is
+derived as `<LLM_MODEL>/bill-<sha256(prompt + schema)[:8]>`, so editing the
+prompt or schema re-versions facts automatically. The sync (#73) calls it from
+its `MessageProcessor`: build `ExtractionInput` from the `GmailMessage`,
+`extract`, then `save_fact(session, input, result, extractor.version)`;
+LLM errors propagate so the history cursor does not advance.
+
 ### 5. Reminder planning and scheduling
 
 - `remind_at = (due_date − REMINDER_LEAD_DAYS) at REMINDER_TIME_OF_DAY`
