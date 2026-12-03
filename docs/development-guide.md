@@ -59,6 +59,13 @@ cd frontend && npm run lint && npm run typecheck && npm run test && npm run buil
 cd frontend && npx vitest run src/components/Sidebar.test.tsx
 cd frontend && npx vitest
 
+# Browser e2e smoke (Playwright, Chromium only): ingest → ask → cited answer.
+# The backend is faked in-browser with page.route (frontend/e2e/fakeBackend.ts),
+# so it needs no backend, Postgres, or Ollama and runs in ~10 s on its own
+# Vite port (5185). Also runs in Frontend CI. See frontend/README.md.
+cd frontend && npm run test:e2e:install   # once: download Chromium
+cd frontend && npm run test:e2e
+
 # Backend API
 cd backend && uv run uvicorn app.main:app --reload
 
