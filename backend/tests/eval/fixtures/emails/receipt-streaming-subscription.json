@@ -1,0 +1,21 @@
+{
+  "id": "receipt-streaming-subscription",
+  "category": "payment_receipt",
+  "from": "receipts@streamflix.example.com",
+  "subject": "Your Streamflix receipt",
+  "received_at": "2026-12-01T00:30:00+00:00",
+  "body_text": "Payment confirmation\n\nStreamflix Standard — monthly\nCharged: $15.99 to card ending 1188\nDate: 1 December 2026\nNext billing date: 1 January 2027\n\nThis is a receipt; no payment is due.",
+  "notes": "Mentions a next billing date — a receipt, not a bill due on that date.",
+  "expected": {
+    "kind": "bill",
+    "payee": "Streamflix",
+    "amount": "15.99",
+    "currency": "AUD",
+    "due_date": null,
+    "is_autopay": false,
+    "is_paid_receipt": true,
+    "evidence": "Charged: $15.99 to card ending 1188",
+    "confidence": "low",
+    "dedupe_group": null
+  }
+}

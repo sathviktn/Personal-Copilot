@@ -1,0 +1,21 @@
+{
+  "id": "au-electricity-reminder",
+  "category": "duplicate_reminder",
+  "from": "billing@southbankenergy.example.com.au",
+  "subject": "Reminder: your Southbank Energy bill of $184.20 is due soon",
+  "received_at": "2026-12-14T09:00:00+11:00",
+  "body_text": "Hi Jordan,\n\nJust a friendly reminder that your electricity bill of $184.20 (account 4471-220-918) is due on 18 December 2026.\n\nIf you have already paid, please ignore this email.\n\nSouthbank Energy",
+  "notes": "Same bill as au-electricity-bill — the planner must collapse these into one reminder.",
+  "expected": {
+    "kind": "bill",
+    "payee": "Southbank Energy",
+    "amount": "184.20",
+    "currency": "AUD",
+    "due_date": "2026-12-18",
+    "is_autopay": false,
+    "is_paid_receipt": false,
+    "evidence": "your electricity bill of $184.20 (account 4471-220-918) is due on 18 December 2026",
+    "confidence": "high",
+    "dedupe_group": "southbank-energy-2026-12"
+  }
+}

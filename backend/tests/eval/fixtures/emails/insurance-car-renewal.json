@@ -1,0 +1,21 @@
+{
+  "id": "insurance-car-renewal",
+  "category": "insurance_renewal",
+  "from": "renewals@kookaburra-insure.example.com.au",
+  "subject": "Your car insurance renewal — policy KBI-55-2201",
+  "received_at": "2026-12-01T09:10:00+11:00",
+  "body_text": "Hi Morgan,\n\nYour comprehensive car insurance for the 2021 Hatchback (ABC-123) renews soon.\n\nAnnual premium: $1,043.60\nPayment due by: 30 December 2026\n\nIf we don't receive payment your cover will lapse on 31 December 2026.\n\nKookaburra Insure",
+  "notes": "Two dates — the due date and the lapse date — to test date selection.",
+  "expected": {
+    "kind": "bill",
+    "payee": "Kookaburra Insure",
+    "amount": "1043.60",
+    "currency": "AUD",
+    "due_date": "2026-12-30",
+    "is_autopay": false,
+    "is_paid_receipt": false,
+    "evidence": "Annual premium: $1,043.60\nPayment due by: 30 December 2026",
+    "confidence": "high",
+    "dedupe_group": null
+  }
+}

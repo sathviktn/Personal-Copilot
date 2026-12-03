@@ -1,0 +1,21 @@
+{
+  "id": "credit-card-statement",
+  "category": "credit_card_statement",
+  "from": "statements@wattlebank.example.com.au",
+  "subject": "Your Wattle Bank credit card statement is ready",
+  "received_at": "2026-12-02T06:00:00+11:00",
+  "body_text": "Your statement for card ending 9911 is ready.\n\nStatement date: 1 December 2026\nClosing balance: $2,318.44\nMinimum payment: $46.37\nPayment due date: 24 December 2026\n\nPay the closing balance in full to avoid interest.\n\nWattle Bank",
+  "notes": "Minimum vs closing balance: the amount due is the closing balance; statement date is a decoy.",
+  "expected": {
+    "kind": "bill",
+    "payee": "Wattle Bank",
+    "amount": "2318.44",
+    "currency": "AUD",
+    "due_date": "2026-12-24",
+    "is_autopay": false,
+    "is_paid_receipt": false,
+    "evidence": "Closing balance: $2,318.44\nMinimum payment: $46.37\nPayment due date: 24 December 2026",
+    "confidence": "high",
+    "dedupe_group": null
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "id": "au-water-bill",
+  "category": "au_utility",
+  "from": "noreply@yarraflowwater.example.com.au",
+  "subject": "Yarraflow Water — quarterly account now available",
+  "received_at": "2026-12-01T10:05:00+11:00",
+  "body_text": "Your Yarraflow Water account for 7/88 Tramline Street, Brunswick VIC 3056 is now available.\n\nPrevious balance: $0.00\nThis quarter's charges: $312.55\nAmount payable: $312.55 by 5 January 2027.\n\nPay by BPAY, credit card or at any post office.\n\nYarraflow Water",
+  "notes": "Contains a $0.00 previous balance to tempt the model into the wrong amount.",
+  "expected": {
+    "kind": "bill",
+    "payee": "Yarraflow Water",
+    "amount": "312.55",
+    "currency": "AUD",
+    "due_date": "2027-01-05",
+    "is_autopay": false,
+    "is_paid_receipt": false,
+    "evidence": "Amount payable: $312.55 by 5 January 2027.",
+    "confidence": "high",
+    "dedupe_group": null
+  }
+}

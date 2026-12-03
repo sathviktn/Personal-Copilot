@@ -1,0 +1,21 @@
+{
+  "id": "telco-nbn-direct-debit",
+  "category": "direct_debit_notice",
+  "from": "noreply@harbournet.example.com.au",
+  "subject": "Harbournet — your bill will be direct debited on 20 December",
+  "received_at": "2026-12-05T09:00:00+11:00",
+  "body_text": "Hi Alex,\n\nYour Harbournet nbn bill is ready.\n\nAmount: $89.99\nThis amount will be direct debited from your nominated account on 20 December 2026.\n\nNo action is needed. Make sure funds are available to avoid a dishonour fee.\n\nHarbournet",
+  "notes": "Autopay: still a reminder (decision 5 in the design doc), labelled autopay.",
+  "expected": {
+    "kind": "bill",
+    "payee": "Harbournet",
+    "amount": "89.99",
+    "currency": "AUD",
+    "due_date": "2026-12-20",
+    "is_autopay": true,
+    "is_paid_receipt": false,
+    "evidence": "Amount: $89.99\nThis amount will be direct debited from your nominated account on 20 December 2026.",
+    "confidence": "high",
+    "dedupe_group": null
+  }
+}
