@@ -237,3 +237,56 @@ async def test_wiki_and_raw_refusal_returns_no_sources() -> None:
     assert response.answer == REFUSAL
     assert response.sources == []
     assert service.retriever.calls == ["wiki", "raw"]
+
+
+async def test_refusal_variants_are_recognised_and_uncited() -> None:
+    """Cosmetic variants of the refusal still count as a refusal (#13 review).
+
+    Local models drift on punctuation and quoting; an exact string match
+    would let "I don’t have…" (curly apostrophe) or a quoted refusal slip
+    through with citations attached.
+    """
+    from app.services.rag_service import REFUSAL, RagService
+
+    variants = [
+        REFUSAL.replace("'", "’"),  # curly apostrophe
+        f'"{REFUSAL}"',  # model echoes the quoted sentence from the prompt
+        REFUSAL.rstrip("."),  # missing final period
+        REFUSAL.upper(),
+    ]
+    raw_doc = Document(
+        page_content="Unrelated notes",
+        metadata={"file_path": "notes/misc.md", "namespace": "raw"},
+    )
+    for variant in variants:
+        service = RagService(
+            retriever=FakeRetriever({"raw": [raw_doc]}),
+            answerer=FakeAnswerer([variant]),
+            refusal=REFUSAL,
+        )
+
+        response = await service.query("Who won the 1998 World Cup?", top_k=5)
+
+        assert response.answer == REFUSAL, variant
+        assert response.sources == [], variant
+
+
+async def test_answer_mentioning_documents_is_not_a_refusal() -> None:
+    """Normalisation must not swallow real answers that merely sound similar."""
+    from app.services.rag_service import REFUSAL, RagService
+
+    raw_doc = Document(
+        page_content="Sat has the information in your documents folder.",
+        metadata={"file_path": "notes/where.md", "namespace": "raw"},
+    )
+    answer = "Sat keeps that information in your documents folder."
+    service = RagService(
+        retriever=FakeRetriever({"raw": [raw_doc]}),
+        answerer=FakeAnswerer([answer]),
+        refusal=REFUSAL,
+    )
+
+    response = await service.query("Where does Sat keep notes?", top_k=5)
+
+    assert response.answer == answer
+    assert len(response.sources) == 1

@@ -271,6 +271,25 @@ class OllamaAnswerer:
         return str(response.content).strip()
 
 
+def _normalise_refusal_text(text: str) -> str:
+    """Fold cosmetic differences local models introduce into the refusal.
+
+    Lower-cases, maps the curly apostrophe to ``'``, and strips whitespace,
+    surrounding quotes/backticks, and trailing full stops.
+    """
+    unwrapped = text.strip().strip("\"'`\u201c\u201d").strip().rstrip(".")
+    return unwrapped.replace("\u2019", "'").casefold()
+
+
+def _is_refusal(answer: str, refusal: str) -> bool:
+    """True when ``answer`` is the refusal sentence modulo cosmetic drift (#13).
+
+    Whole-sentence comparison (not substring), so a real answer that merely
+    mentions "your documents" is never mistaken for a refusal.
+    """
+    return _normalise_refusal_text(answer) == _normalise_refusal_text(refusal)
+
+
 class RagService:
     """Query service that prefers wiki context and falls back to raw RAG."""
 
@@ -338,7 +357,7 @@ class RagService:
                     question, raw_docs, mode=mode,
                     conversation_context=conversation_context,
                 )
-                if raw_answer.strip() != self.refusal:
+                if not _is_refusal(raw_answer, self.refusal):
                     return QueryResponse(
                         answer=raw_answer,
                         sources=_sources_from_documents(raw_docs),
@@ -352,7 +371,7 @@ class RagService:
                 question, wiki_docs, mode=mode,
                 conversation_context=conversation_context,
             )
-            if wiki_answer.strip() != self.refusal:
+            if not _is_refusal(wiki_answer, self.refusal):
                 return QueryResponse(
                     answer=wiki_answer,
                     sources=_sources_from_documents(wiki_docs),
@@ -369,7 +388,7 @@ class RagService:
         )
         # A refusal must not cite the chunks that failed to answer it; otherwise
         # the UI shows a SourceCard under "I don't have that information" (#13).
-        if raw_answer.strip() == self.refusal:
+        if _is_refusal(raw_answer, self.refusal):
             return QueryResponse(answer=self.refusal, sources=[])
         return QueryResponse(
             answer=raw_answer,
