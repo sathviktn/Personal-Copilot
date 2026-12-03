@@ -34,6 +34,10 @@ docker compose -f infra/docker/docker-compose.yml up --build
 # DB tests auto-skip if Postgres isn't up)
 cd backend && uv run pytest tests/ -v
 
+# Fast golden-set gate: same cases, same Postgres retrieval, embeddings +
+# LLM stubbed deterministically. Runs by default (incl. CI), ~10 s, no Ollama.
+cd backend && uv run pytest tests/eval/test_golden_set_fast.py -v
+
 # Golden-set RAG evaluation (slow; needs Ollama + Postgres running)
 # Scores the refusal contract deterministically and grounded-answer
 # faithfulness with a local Ollama judge via DeepEval. Each grounded
