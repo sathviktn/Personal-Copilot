@@ -261,6 +261,33 @@ class Settings(BaseSettings):
         validation_alias=AliasChoices("GMAIL_TOKEN_PATH", "gmail_token_path"),
     )
 
+    # Gmail sync (#73, docs/proactive-assistant.md §2). The first full sync
+    # is bounded to a lookback window (decision 3: 60 days); after that the
+    # loop polls ``users.history.list`` every N minutes. ``messages.get``
+    # with ``format=full`` costs 60 quota units against a 6,000/user/minute
+    # budget, so the full sync is throttled well under that (90 × 60 = 5,400).
+    gmail_initial_lookback_days: int = Field(
+        default=60,
+        ge=1,
+        validation_alias=AliasChoices(
+            "GMAIL_INITIAL_LOOKBACK_DAYS", "gmail_initial_lookback_days"
+        ),
+    )
+    gmail_poll_interval_minutes: int = Field(
+        default=15,
+        ge=1,
+        validation_alias=AliasChoices(
+            "GMAIL_POLL_INTERVAL_MINUTES", "gmail_poll_interval_minutes"
+        ),
+    )
+    gmail_max_gets_per_minute: int = Field(
+        default=90,
+        ge=1,
+        validation_alias=AliasChoices(
+            "GMAIL_MAX_GETS_PER_MINUTE", "gmail_max_gets_per_minute"
+        ),
+    )
+
     # CORS origins allowed to call the local API. The default covers
     # Vite's common dev ports and the Docker Compose nginx frontend (:3000,
     # see infra/docker/docker-compose.yml) on localhost and loopback;
