@@ -311,8 +311,7 @@ docker compose -f infra/docker/docker-compose.yml up --build    # or: make compo
 # Backend checks (same as CI)
 cd backend && uv run ruff check .
 cd backend && uv run mypy app/ --ignore-missing-imports
-cd backend && uv run pytest tests/ -m "not eval" -v   # ~2 min; needs Postgres; Ollama tests skip if it's down; 90% coverage gate
-                                             # NOTE: plain `pytest tests/` also runs the 20–45 min eval when Ollama is up
+cd backend && uv run pytest tests/ -v        # ~2 min; eval excluded by default; needs Postgres; Ollama tests skip if it's down; 90% coverage gate
 cd backend && uv run pytest tests/test_parser.py -v   # single file
 cd backend && uv run pytest -m eval -v       # golden-set eval — slow (20–45+ min), needs Ollama + Postgres
 
