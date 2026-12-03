@@ -83,6 +83,20 @@ describe("useGmail", () => {
     expect(result.current.busy).toBeNull();
   });
 
+  it("says Gmail is not connected when Sync now answers that 409 (#141)", async () => {
+    vi.spyOn(api, "gmailStatus").mockResolvedValue(notConnected);
+    vi.spyOn(api, "gmailSyncNow").mockRejectedValue(
+      new ApiError("409 Gmail is not connected", 409, { detail: "Gmail is not connected" }),
+    );
+    const onToast = vi.fn();
+    const { result } = renderHook(() => useGmail(onToast));
+
+    await act(() => result.current.syncNow());
+
+    expect(onToast).toHaveBeenCalledWith("Gmail is not connected", "info");
+    expect(onToast).not.toHaveBeenCalledWith("A Gmail sync is already running", "info");
+  });
+
   it("re-probes status when the window regains focus (back from OAuth tab)", async () => {
     const status = vi.spyOn(api, "gmailStatus").mockResolvedValue(notConnected);
     renderHook(() => useGmail(vi.fn()));

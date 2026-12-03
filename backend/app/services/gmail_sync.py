@@ -32,6 +32,14 @@ Load-bearing decisions:
   the #72 provider marks the state ``error`` / ``reauth_required`` and
   the poll loop simply tries again next interval; once the user
   reconnects (token exchange clears the flag) the loop resumes on its own.
+* **Not connected is a no-op, not an error (#141).** With no linked
+  account (no token file) a sync returns ``error="not_connected"`` before
+  the first state write and before any connector call. The poll loop
+  starts with the app, so without this gate a never-connected install
+  recorded a failure and, after "Disconnect & delete", a restart re-created
+  the ``gmail_sync_state`` row ADR-009 promises is gone. The gate is an
+  injected ``account_linked`` callable so this module still depends on the
+  connector seam only, not on the OAuth service.
 * Clock, sleep, "now" and jitter are injectable so the tests assert on
   recorded delays instead of waiting.
 
@@ -70,6 +78,8 @@ logger = logging.getLogger(__name__)
 
 #: Value of ``last_error`` while the loop is paused waiting for a reconnect.
 REAUTH_REQUIRED = "reauth_required"
+#: ``SyncResult.error`` when no account is linked; never written to the DB.
+NOT_CONNECTED = "not_connected"
 
 #: Google's documented backoff cap ("typically 32 or 64 seconds").
 MAX_BACKOFF_SECONDS = 64.0
@@ -206,7 +216,22 @@ class _GetThrottle:
 
 
 class GmailSyncService:
-    """Full/partial Gmail sync with throttling, backoff and a poll loop."""
+    """Full/partial Gmail sync with throttling, backoff and a poll loop.
+
+    Constructor arguments (documented here so ``__init__`` stays inside the
+    40-line ratchet):
+
+    Args:
+        connector: Mailbox source (REST today; MCP-backed later).
+        state_store: Where the cursor/status row lives.
+        processor: Receives every new message; ``None`` → counting no-op.
+        lookback_days / max_gets_per_minute / poll_interval_seconds:
+            Override the ``GMAIL_*`` settings (tests).
+        account_linked: Returns whether an account is linked at all (a
+            token file exists, usable or not). ``False`` makes a sync a
+            no-op (#141). ``None`` → always assume linked (tests).
+        clock / sleep / now / jitter: Injectable time sources for tests.
+    """
 
     def __init__(
         self,
@@ -217,21 +242,13 @@ class GmailSyncService:
         lookback_days: int | None = None,
         max_gets_per_minute: int | None = None,
         poll_interval_seconds: float | None = None,
+        account_linked: Callable[[], bool] | None = None,
         clock: Callable[[], float] = time.monotonic,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
         jitter: Callable[[], float] = random.random,
     ) -> None:
-        """Wire the sync to a connector, a state store and a processor.
-
-        Args:
-            connector: Mailbox source (REST today; MCP-backed later).
-            state_store: Where the cursor/status row lives.
-            processor: Receives every new message; ``None`` → counting no-op.
-            lookback_days / max_gets_per_minute / poll_interval_seconds:
-                Override the ``GMAIL_*`` settings (tests).
-            clock / sleep / now / jitter: Injectable time sources for tests.
-        """
+        """Wire the sync to its seams; see the class docstring for each argument."""
         self._connector = connector
         self._store = state_store
         self._processor: MessageProcessor = processor or CountingProcessor()
@@ -241,6 +258,7 @@ class GmailSyncService:
             if poll_interval_seconds is not None
             else settings.gmail_poll_interval_minutes * 60.0
         )
+        self._account_linked = account_linked
         self._sleep = sleep
         self._now = now
         self._jitter = jitter
@@ -265,12 +283,19 @@ class GmailSyncService:
 
         Never raises for sync failures: they land in the state row as
         ``status="error"`` / ``last_error`` and in the returned result.
+        With no linked account the sync is skipped entirely: nothing is
+        written and nothing is fetched (#141).
 
         Raises:
             GmailSyncBusy: another sync is already running.
         """
         if self._lock.locked():
             raise GmailSyncBusy("a Gmail sync is already running")
+        if self._account_linked is not None and not self._account_linked():
+            # Checked before the first save: "not connected" is not a sync
+            # failure, and the state row must not exist before a connect.
+            logger.debug("Gmail sync skipped: no account connected")
+            return SyncResult("partial", 0, None, NOT_CONNECTED)
         async with self._lock:
             state = await self._store.load()
             await self._store.save(replace(state, status="syncing"))
@@ -417,6 +442,7 @@ class _ProcessorFailed(RuntimeError):
 
 
 __all__ = [
+    "NOT_CONNECTED",
     "REAUTH_REQUIRED",
     "CountingProcessor",
     "GmailSyncBusy",

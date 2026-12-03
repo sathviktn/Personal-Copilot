@@ -153,6 +153,7 @@ def test_sync_trigger_runs_a_sync_in_the_background(
 ):
     import app.api.gmail as gmail_api
 
+    _save_fake_token(gmail_enabled)  # "Sync now" needs a linked account (#141)
     resp = client.post("/gmail/sync")
 
     assert resp.status_code == 202
@@ -165,10 +166,45 @@ def test_sync_trigger_runs_a_sync_in_the_background(
     assert gmail_api._sync_service.store.state.history_id == "900"
 
 
+def test_sync_trigger_409s_when_not_connected(client: TestClient, gmail_enabled):
+    """#141: no account → a clear 409, and nothing is recorded as a failure."""
+    import app.api.gmail as gmail_api
+
+    resp = client.post("/gmail/sync")
+
+    assert resp.status_code == 409
+    assert resp.json() == {"detail": "Gmail is not connected"}
+    assert gmail_api._sync_service.store.saved == []
+    sync = client.get("/gmail/status").json()["sync"]
+    assert (sync["status"], sync["last_error"]) == ("idle", None)
+
+
+async def test_real_sync_service_is_gated_on_the_token_file(
+    gmail_enabled, monkeypatch: pytest.MonkeyPatch
+):
+    """#141: the app-built service skips (no state write) until a token exists."""
+    import app.api.gmail as gmail_api
+    from tests.test_gmail_sync import MemoryStore
+
+    store = MemoryStore()
+    monkeypatch.setattr(gmail_api, "PostgresSyncStateStore", lambda _sessions: store)
+    monkeypatch.setattr(gmail_api, "_sync_service", None)
+    monkeypatch.setattr(gmail_api, "_sync_http_client", None)
+    try:
+        result = await gmail_api._get_sync_service().run_sync()
+    finally:
+        await gmail_api.stop_sync_loop()  # closes the client it opened
+
+    assert result.error == "not_connected"
+    assert store.saved == []
+
+
 def test_sync_trigger_409s_while_a_sync_is_running(
     client: TestClient, gmail_enabled, monkeypatch: pytest.MonkeyPatch
 ):
     import app.api.gmail as gmail_api
+
+    _save_fake_token(gmail_enabled)
 
     class Busy:
         is_syncing = True

@@ -228,6 +228,42 @@ describe("GmailCard", () => {
     expect(screen.queryByRole("button", { name: "Sync now" })).not.toBeInTheDocument();
   });
 
+  it("shows Not connected with no failure line on a never-connected install (#141)", async () => {
+    // A database written before #141 can still hold the error row the poll
+    // loop used to record with no account; it must not read as a failure.
+    vi.spyOn(api, "gmailStatus").mockResolvedValue(
+      gmailStatus({
+        connected: false,
+        reason: "not_connected",
+        sync: {
+          status: "error",
+          history_id_present: false,
+          last_full_sync_at: null,
+          last_partial_sync_at: null,
+          last_error: "GmailAuthError during Gmail sync",
+          is_syncing: false,
+        },
+      }),
+    );
+    renderCard();
+
+    expect(await screen.findByText("Not connected")).toBeVisible();
+    expect(screen.getByText("Never")).toBeVisible();
+    expect(screen.queryByText(/Last sync failed/)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Connect Gmail" })).toBeVisible();
+  });
+
+  it("still shows a real sync failure for a connected account", async () => {
+    vi.spyOn(api, "gmailStatus").mockResolvedValue(
+      gmailStatus({
+        sync: { ...gmailStatus().sync, status: "error", last_error: "HTTPStatusError: HTTP 500" },
+      }),
+    );
+    renderCard();
+
+    expect(await screen.findByText("Last sync failed: HTTPStatusError: HTTP 500")).toBeVisible();
+  });
+
   it("explains how to enable Gmail when the backend has it off (404)", async () => {
     vi.spyOn(api, "gmailStatus").mockRejectedValue(
       new ApiError("404 Gmail integration is disabled", 404, null),
