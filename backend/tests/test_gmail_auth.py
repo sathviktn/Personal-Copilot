@@ -203,13 +203,107 @@ def test_status_when_no_token(tmp_path: Path):
 
 def test_gmail_client_protocol_is_small_and_documented():
     """The seam #73 (and a future MCP backend) implements: one method."""
+    import inspect
+
     from app.services.gmail_auth import GmailAuthService, GmailCredentialsProvider
 
     assert callable(getattr(GmailCredentialsProvider, "get_access_token", None))
     assert GmailCredentialsProvider.__doc__
+    # #143 widened the one method with a keyword instead of adding a second.
+    public = [
+        name
+        for name, member in vars(GmailCredentialsProvider).items()
+        if inspect.isfunction(member) and not name.startswith("_")
+    ]
+    assert public == ["get_access_token"]
+    signature = inspect.signature(GmailCredentialsProvider.get_access_token)
+    force = signature.parameters["force_refresh"]
+    assert force.kind is inspect.Parameter.KEYWORD_ONLY
+    assert force.default is False
+    assert GmailCredentialsProvider.get_access_token.__doc__
     assert isinstance(
         GmailAuthService(token_path="/tmp/x.json"), GmailCredentialsProvider
     )
+
+
+# --- #143: forced refresh after Gmail answers 401 --------------------------
+
+
+def _unexpired(extra: dict | None = None) -> dict:
+    """A cached token Google would still call valid for an hour."""
+    return {"access_token": "access-old", "expires_in": 3600, **(extra or {})}
+
+
+async def test_force_refresh_ignores_an_unexpired_cached_token(tmp_path: Path):
+    service = _service(tmp_path)
+    service.save_token(_unexpired({"refresh_token": "refresh-abc"}))
+    client = FakeHttpClient({"access_token": "access-new", "expires_in": 3600})
+
+    # Default path is unchanged: an unexpired token is reused, no request.
+    assert await service.get_access_token(client) == "access-old"
+    assert client.requests == []
+
+    token = await service.get_access_token(client, force_refresh=True)
+
+    assert token == "access-new"
+    assert len(client.requests) == 1
+    assert client.requests[0]["data"]["grant_type"] == "refresh_token"
+    saved = service.load_token()
+    assert saved["access_token"] == "access-new"
+    assert saved["refresh_token"] == "refresh-abc"  # kept across the refresh
+    # The stale expiry was replaced, so the next call reuses the new token.
+    assert await service.get_access_token(client) == "access-new"
+    assert len(client.requests) == 1
+
+
+async def test_force_refresh_invalid_grant_marks_reauth_required(tmp_path: Path):
+    """Revoked at Google while the cached token looked valid (#143)."""
+    from app.services.gmail_auth import GmailReauthRequired
+
+    service = _service(tmp_path)
+    service.save_token(_unexpired({"refresh_token": "refresh-abc"}))
+    client = FakeHttpClient({"error": "invalid_grant"}, status_code=400)
+
+    with pytest.raises(GmailReauthRequired) as raised:
+        await service.get_access_token(client, force_refresh=True)
+
+    assert len(client.requests) == 1
+    assert service.status().reason == "reauth_required"
+    assert service.load_token()["reauth_required"] is True
+    assert "access-old" not in str(raised.value)
+    assert "refresh-abc" not in str(raised.value)
+
+
+async def test_force_refresh_without_a_refresh_token_requires_reauth(tmp_path: Path):
+    """Google rejected the token and there is nothing to refresh it with."""
+    from app.services.gmail_auth import GmailReauthRequired
+
+    service = _service(tmp_path)
+    service.save_token(_unexpired())
+    client = FakeHttpClient({"access_token": "should-not-be-used"})
+
+    with pytest.raises(GmailReauthRequired):
+        await service.get_access_token(client, force_refresh=True)
+
+    assert client.requests == []
+    assert service.status().reason == "reauth_required"
+
+
+async def test_force_refresh_keeps_the_token_usable_on_a_transient_failure(
+    tmp_path: Path,
+):
+    """A 5xx from the token endpoint is not a dead grant: nothing is flagged."""
+    import httpx
+
+    service = _service(tmp_path)
+    service.save_token(_unexpired({"refresh_token": "refresh-abc"}))
+    client = FakeHttpClient({}, status_code=503)
+
+    with pytest.raises(httpx.HTTPStatusError):
+        await service.get_access_token(client, force_refresh=True)
+
+    assert service.status().connected is True
+    assert service.load_token()["access_token"] == "access-old"
 
 
 # --- #82: revoke + delete the local token ---------------------------------

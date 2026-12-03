@@ -25,6 +25,7 @@ from app.connectors.gmail import (
     GmailMessage,
     GmailRateLimited,
     GmailRestConnector,
+    GmailUnauthorized,
     strip_html,
 )
 
@@ -80,9 +81,13 @@ class FakeCredentials:
     def __init__(self, token: str = "tok-1") -> None:
         self.token = token
         self.calls = 0
+        self.forced: list[bool] = []  # force_refresh of every call, in order
 
-    async def get_access_token(self, http_client: Any) -> str:
+    async def get_access_token(
+        self, http_client: Any, *, force_refresh: bool = False
+    ) -> str:
         self.calls += 1
+        self.forced.append(force_refresh)
         return self.token
 
 
@@ -358,6 +363,37 @@ async def test_other_403_is_not_treated_as_rate_limit() -> None:
 
     with pytest.raises(httpx.HTTPStatusError):
         await _connector(http).get_message("m1")
+
+
+@pytest.mark.parametrize("suffix", ["/messages", "/messages/m1", "/history"])
+async def test_401_raises_unauthorized_without_refreshing_or_retrying(suffix) -> None:
+    """#143: the connector only *reports* a 401; the sync owns the one retry."""
+    http = FakeHttpClient()
+    http.add(suffix, FakeResponse(401, {"error": {"code": 401}}))
+    creds = FakeCredentials("tok-revoked")
+    connector = _connector(http, creds)
+
+    with pytest.raises(GmailUnauthorized) as raised:
+        if suffix == "/messages":
+            await connector.list_message_ids("newer_than:60d")
+        elif suffix == "/history":
+            await connector.list_added_message_ids("500")
+        else:
+            await connector.get_message("m1")
+
+    assert len(http.requests) == 1  # no retry inside the connector
+    assert creds.forced == [False]  # and no forced refresh either
+    assert "tok-revoked" not in str(raised.value)
+
+
+async def test_refresh_credentials_forces_a_refresh_through_the_provider() -> None:
+    http = FakeHttpClient()
+    creds = FakeCredentials()
+
+    await _connector(http, creds).refresh_credentials()
+
+    assert creds.forced == [True]
+    assert http.requests == []  # refreshing never touches the Gmail API
 
 
 async def test_404_on_messages_get_is_a_plain_http_error() -> None:

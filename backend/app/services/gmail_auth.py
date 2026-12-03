@@ -15,6 +15,12 @@ Differences that matter (ADR-009, ``docs/proactive-assistant.md`` §1):
   (so a restart remembers), ``/gmail/status`` reports it, and every later
   call short-circuits with :class:`GmailReauthRequired` until the user
   reconnects. The sync loop (#73) catches that and pauses.
+* **A revoke shows up as 401, not as an expired token (#143).** If the
+  user removes the app's access at Google, the cached access token still
+  looks unexpired here, so the normal path would keep sending it. Callers
+  that got a 401 ask for ``force_refresh=True``: the refresh is attempted
+  regardless of ``expires_at`` and a dead grant answers ``invalid_grant``,
+  which lands in the same ``reauth_required`` state as the weekly expiry.
 
 :class:`GmailCredentialsProvider` is the seam between auth and the sync
 layer: #73 depends on that protocol, not on this class, so an MCP-backed
@@ -84,11 +90,20 @@ class GmailCredentialsProvider(Protocol):
 
     Implemented by :class:`GmailAuthService` (REST/OAuth today). A future
     MCP-backed provider implements the same method; #73 must depend only
-    on this protocol.
+    on this protocol. Deliberately one method: #143 added a keyword to it
+    rather than a second entry point.
     """
 
-    async def get_access_token(self, http_client: httpx.AsyncClient) -> str:
+    async def get_access_token(
+        self, http_client: httpx.AsyncClient, *, force_refresh: bool = False
+    ) -> str:
         """Return a usable bearer token, refreshing if needed.
+
+        Args:
+            http_client: Client used for the token-endpoint call, if any.
+            force_refresh: Skip the cached token and refresh now. Pass
+                ``True`` only after the API rejected the current token
+                (HTTP 401); callers must bound how often they do (#143).
 
         Raises:
             GmailReauthRequired: the token is dead; the user must reconnect.
@@ -255,12 +270,20 @@ class GmailAuthService:
 
     # --- access tokens -----------------------------------------------------
 
-    async def get_access_token(self, http_client: httpx.AsyncClient) -> str:
+    async def get_access_token(
+        self, http_client: httpx.AsyncClient, *, force_refresh: bool = False
+    ) -> str:
         """Return a usable access token, refreshing the saved one if needed.
 
+        Args:
+            http_client: Client for the token-endpoint call, if one is made.
+            force_refresh: Refresh even though the cached token is unexpired;
+                used after Gmail answered 401 (grant revoked at Google, #143).
+
         Raises:
-            GmailReauthRequired: token flagged dead, or refresh got
-                ``invalid_grant`` (flag is set before raising).
+            GmailReauthRequired: token flagged dead, refresh got
+                ``invalid_grant``, or a forced refresh has no refresh token
+                to use (the flag is set before raising in the last two).
             GmailAuthError: not connected, or no refresh token to use.
         """
         token_payload = self.load_token()
@@ -270,10 +293,16 @@ class GmailAuthService:
             raise GmailReauthRequired("Gmail token expired; reconnect Gmail")
 
         access_token = token_payload.get("access_token")
-        if access_token and not self._token_expired(token_payload):
+        cached_ok = access_token and not self._token_expired(token_payload)
+        if cached_ok and not force_refresh:
             return str(access_token)
 
         refresh_token = token_payload.get("refresh_token")
+        if not refresh_token and force_refresh:
+            # Google rejected the access token and nothing can replace it:
+            # only a reconnect helps, exactly like a rejected refresh token.
+            self.mark_reauth_required()
+            raise GmailReauthRequired("Gmail access was rejected; reconnect Gmail")
         if not refresh_token:
             raise GmailAuthError("Gmail token expired and cannot refresh")
         refreshed = await self._refresh_access_token(

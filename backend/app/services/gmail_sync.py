@@ -32,6 +32,14 @@ Load-bearing decisions:
   the #72 provider marks the state ``error`` / ``reauth_required`` and
   the poll loop simply tries again next interval; once the user
   reconnects (token exchange clears the flag) the loop resumes on its own.
+* **A 401 gets exactly one forced refresh per sync (#143).** A grant
+  revoked at Google while the cached access token is still unexpired
+  answers 401 (:class:`GmailUnauthorized`). The first one in a sync asks
+  the connector to refresh and retries that call once: a dead grant then
+  raises :class:`GmailReauthRequired` (→ ``reauth_required``, so the card
+  offers Reconnect), a transient 401 recovers, and any further 401 in the
+  same sync is an ordinary error. No loop is possible: the allowance is a
+  boolean reset only at the start of ``run_sync``.
 * **Not connected is a no-op, not an error (#141).** With no linked
   account (no token file) a sync returns ``error="not_connected"`` before
   the first state write and before any connector call. The poll loop
@@ -69,6 +77,7 @@ from app.connectors.gmail import (
     GmailHistoryExpired,
     GmailMessage,
     GmailRateLimited,
+    GmailUnauthorized,
 )
 from app.core.config import settings
 from app.models.gmail_sync_state import SINGLETON_ID, GmailSyncStateRecord
@@ -266,6 +275,8 @@ class GmailSyncService:
             max_gets_per_minute or settings.gmail_max_gets_per_minute, clock, sleep
         )
         self._lock = asyncio.Lock()
+        # True once this sync has used its single forced refresh (#143).
+        self._refresh_spent = False
 
     @property
     def is_syncing(self) -> bool:
@@ -297,6 +308,7 @@ class GmailSyncService:
             logger.debug("Gmail sync skipped: no account connected")
             return SyncResult("partial", 0, None, NOT_CONNECTED)
         async with self._lock:
+            self._refresh_spent = False  # one forced refresh per sync (#143)
             state = await self._store.load()
             await self._store.save(replace(state, status="syncing"))
             try:
@@ -409,11 +421,24 @@ class GmailSyncService:
             raise
 
     async def _with_backoff(self, call: Callable[[], Awaitable[Any]]) -> Any:
-        """Retry ``call`` on :class:`GmailRateLimited` with exponential backoff."""
+        """Run one connector call under the retry policy.
+
+        :class:`GmailRateLimited` → exponential backoff, up to
+        ``MAX_RATE_LIMIT_RETRIES``. :class:`GmailUnauthorized` → one forced
+        credential refresh and one retry, at most once per sync (#143); a
+        second 401 propagates. A refresh that raises
+        :class:`GmailReauthRequired` propagates to ``run_sync``.
+        """
         attempt = 0
         while True:
             try:
                 return await call()
+            except GmailUnauthorized:
+                if self._refresh_spent:
+                    raise
+                self._refresh_spent = True
+                logger.info("Gmail answered 401; forcing one token refresh")
+                await self._connector.refresh_credentials()
             except GmailRateLimited:
                 attempt += 1
                 if attempt > MAX_RATE_LIMIT_RETRIES:
@@ -432,7 +457,13 @@ def _describe_error(exc: Exception) -> str:
     """
     if isinstance(exc, _ProcessorFailed):
         return str(exc)
-    if isinstance(exc, (httpx.HTTPError, GmailRateLimited, GmailHistoryExpired)):
+    connector_errors = (
+        httpx.HTTPError,
+        GmailRateLimited,
+        GmailHistoryExpired,
+        GmailUnauthorized,
+    )
+    if isinstance(exc, connector_errors):
         return f"{type(exc).__name__}: {exc}"[:300]
     return f"{type(exc).__name__} during Gmail sync"
 
