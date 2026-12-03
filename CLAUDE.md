@@ -102,7 +102,9 @@ personal-copilot/
 │   │   │   ├── wiki_compiler.py     ← LLM Wiki compile/store
 │   │   │   ├── watcher.py           ← polling watcher (mtime snapshots)
 │   │   │   ├── google_drive_auth.py ← OAuth URL/exchange/refresh (disabled by default)
-│   │   │   └── bill_prefilter.py    ← pure regex gate before LLM extraction (M5, #75)
+│   │   │   ├── bill_prefilter.py    ← pure regex gate before LLM extraction (M5, #75)
+│   │   │   ├── fact_extractor.py    ← qwen3 JSON-schema bill extraction + email_facts upsert (#76)
+│   │   │   └── fact_validators.py   ← pure validators → stored high/low confidence (#76)
 │   │   ├── connectors/
 │   │   │   ├── base.py              ← SourceConnector Protocols + factory
 │   │   │   ├── local_folder.py      ← .md/.pdf loader
@@ -189,6 +191,11 @@ GMAIL_TOKEN_PATH=.local/gmail-token.json
 GMAIL_INITIAL_LOOKBACK_DAYS=60
 GMAIL_POLL_INTERVAL_MINUTES=15
 GMAIL_MAX_GETS_PER_MINUTE=90
+
+# Bill extraction (#76). Stored confidence is "high" only if every deterministic
+# validator passes AND the model's advisory confidence is >= this floor.
+# extractor_version is derived ("<LLM_MODEL>/bill-<prompt+schema hash>"), not configured.
+EXTRACTOR_MIN_MODEL_CONFIDENCE=0.7
 
 # App (config.py default also allows :5173/:5174 and the compose frontend on :3000)
 CORS_ORIGINS=["http://localhost:5175","http://127.0.0.1:5175"]

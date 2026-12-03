@@ -8,10 +8,9 @@ bar from docs/proactive-assistant.md §Evaluation plan:
 * **zero** high-confidence reminders on negatives (hard gate);
 * bill recall reported, not gated (the pre-filter #75 owns recall).
 
-Until #76 lands there is no ``app.services.fact_extractor`` module, so
-this file **skips with a clear reason instead of failing** — the harness is
-deliberately built before the thing it measures. What #76 must provide is
-spelled out in :func:`_real_extractor`.
+Skips only when Ollama is unreachable (``require_ollama``). Run it with
+``uv run pytest tests/eval/test_extraction_real.py -m eval -q``; it makes one
+LLM call per fixture (~30 calls, 15–45 s each on an M5).
 """
 
 import logging
@@ -19,11 +18,7 @@ import logging
 import pytest
 
 from tests.eval.extraction_golden_set import load_fixtures
-from tests.eval.extraction_harness import (
-    ExtractionOutput,
-    Extractor,
-    evaluate,
-)
+from tests.eval.extraction_harness import Extractor, evaluate
 
 pytestmark = pytest.mark.eval
 
@@ -32,39 +27,17 @@ logger = logging.getLogger(__name__)
 
 
 def _real_extractor() -> Extractor:
-    """Adapt #76's extractor to the harness Protocol, or skip if absent.
+    """The real ``FactExtractor`` (``qwen3:14b`` via Ollama) behind the harness.
 
-    Contract #76 must satisfy (keep this docstring and the PR note in sync):
-
-    * module ``app.services.fact_extractor`` exposing ``FactExtractor``
-      with a no-argument constructor that reads model/base-URL settings
-      from ``app.core.config``;
-    * ``async def extract(self, message) -> object`` where ``message``
-      has ``from_``, ``subject``, ``received_at``, ``body_text``,
-      ``body_html`` and ``body`` attributes (an ``EmailFixture`` satisfies
-      it; the Gmail sync's message model should too);
-    * the returned object has attributes ``kind`` (``"bill"``/``"none"``)
-      and, for bills, ``payee``, ``amount``, ``currency``, ``due_date``,
-      ``is_autopay``, ``is_paid_receipt`` and ``confidence``
-      (``"high"``/``"low"`` — the *stored* band after validators).
+    :class:`~tests.eval.extraction_adapter.HarnessAdapter` maps each
+    ``EmailFixture`` to the extractor's ``ExtractionInput`` (the same model
+    the Gmail sync builds) and flattens the validated result for scoring;
+    ``confidence`` is the *stored* band after the deterministic validators.
     """
-    try:
-        from app.services.fact_extractor import FactExtractor
-    except ImportError:  # pragma: no cover - until #76 lands
-        pytest.skip(
-            "real extractor not implemented yet (#76): "
-            "no app.services.fact_extractor module"
-        )
+    from app.services.fact_extractor import FactExtractor
+    from tests.eval.extraction_adapter import HarnessAdapter
 
-    class _Adapter:
-        def __init__(self) -> None:
-            self._inner = FactExtractor()
-
-        async def extract(self, message) -> ExtractionOutput:
-            result = await self._inner.extract(message)
-            return ExtractionOutput.model_validate(result, from_attributes=True)
-
-    return _Adapter()
+    return HarnessAdapter(FactExtractor())
 
 
 async def test_real_extractor_meets_pass_bar(require_ollama) -> None:

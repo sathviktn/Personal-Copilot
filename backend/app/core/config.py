@@ -288,6 +288,20 @@ class Settings(BaseSettings):
         ),
     )
 
+    # Bill extraction (#76). The model's self-reported confidence is
+    # advisory: a fact is stored as "high" (→ scheduled reminder) only when
+    # every deterministic validator passes AND the model reports at least
+    # this much. Below it the fact lands in "needs review". The extractor
+    # version is derived (model + prompt/schema hash), not configured.
+    extractor_min_model_confidence: float = Field(
+        default=0.7,
+        ge=0.0,
+        le=1.0,
+        validation_alias=AliasChoices(
+            "EXTRACTOR_MIN_MODEL_CONFIDENCE", "extractor_min_model_confidence"
+        ),
+    )
+
     # CORS origins allowed to call the local API. The default covers
     # Vite's common dev ports and the Docker Compose nginx frontend (:3000,
     # see infra/docker/docker-compose.yml) on localhost and loopback;
