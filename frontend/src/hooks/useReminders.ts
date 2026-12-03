@@ -33,12 +33,19 @@ const REMINDERS_INTERVAL_MS = 60_000;
 /** "Upcoming" means due within this many days from today (local date). */
 export const UPCOMING_HORIZON_DAYS = 30;
 
-/** The three lists the Upcoming panel renders, already sorted. */
+/**
+ * The four lists the Upcoming panel renders, already sorted.
+ *
+ * Invariant (#146): every reminder whose state is `due`, `scheduled`,
+ * `snoozed` or `needs_review` is in exactly one of these lists.
+ */
 export interface ReminderGroups {
   /** State `due`: overdue first, then by due date. */
   due: Reminder[];
   /** State `scheduled` or `snoozed`, due within the horizon, by due date. */
   upcoming: Reminder[];
+  /** State `scheduled` or `snoozed`, due beyond the horizon, by due date. */
+  later: Reminder[];
   /** State `needs_review` (low-confidence extraction), by due date. */
   needsReview: Reminder[];
 }
@@ -47,7 +54,7 @@ export interface ReminderGroups {
 export interface UseRemindersResult {
   /** Every reminder from the last successful load (all states the API sent). */
   reminders: Reminder[];
-  /** `reminders` split into the panel's three groups. */
+  /** `reminders` split into the panel's four groups. */
   groups: ReminderGroups;
   /** True until the first load settles (success or failure). */
   loading: boolean;
@@ -80,17 +87,18 @@ function byDueDate(a: Reminder, b: Reminder): number {
 /**
  * Split reminders into the panel's groups.
  *
- * `done` and `dismissed` rows are dropped. The Upcoming horizon is an upper
- * bound only: a snoozed bill whose due date has already passed stays listed,
- * otherwise snoozing an overdue bill would make it vanish until the snooze
- * ends.
+ * `done` and `dismissed` rows are dropped; nothing else ever is. The Upcoming
+ * horizon is an upper bound only: a snoozed bill whose due date has already
+ * passed stays listed, otherwise snoozing an overdue bill would make it vanish
+ * until the snooze ends. Confirmed rows beyond the horizon go to Later rather
+ * than nowhere (#146: an annual renewal confirmed today must stay visible).
  *
  * Args:
  *   reminders: Rows from `GET /reminders`, in any order.
  *   now: "Today" for the 30-day horizon; injectable so tests are deterministic.
  *
  * Returns:
- *   The three sorted groups.
+ *   The four sorted groups.
  */
 export function groupReminders(
   reminders: Reminder[],
@@ -108,17 +116,17 @@ export function groupReminders(
     .filter((r) => r.state === "due")
     // Booleans subtract as 0/1: overdue (true) sorts ahead of not overdue.
     .sort((a, b) => Number(b.overdue) - Number(a.overdue) || byDueDate(a, b));
-  const upcoming = reminders
-    .filter(
-      (r) =>
-        (r.state === "scheduled" || r.state === "snoozed") &&
-        r.due_date <= horizon,
-    )
+  // Confirmed-but-not-yet-due rows, split once on the horizon below so the
+  // two halves cannot overlap or leave a gap between them.
+  const confirmed = reminders
+    .filter((r) => r.state === "scheduled" || r.state === "snoozed")
     .sort(byDueDate);
+  const upcoming = confirmed.filter((r) => r.due_date <= horizon);
+  const later = confirmed.filter((r) => r.due_date > horizon);
   const needsReview = reminders
     .filter((r) => r.state === "needs_review")
     .sort(byDueDate);
-  return { due, upcoming, needsReview };
+  return { due, upcoming, later, needsReview };
 }
 
 /**
