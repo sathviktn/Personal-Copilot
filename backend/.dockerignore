@@ -1,0 +1,7 @@
+# Host virtualenv and caches never belong in the image; uv builds its own venv.
+.venv
+__pycache__
+.pytest_cache
+.ruff_cache
+.mypy_cache
+.coverage

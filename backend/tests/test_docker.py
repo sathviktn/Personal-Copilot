@@ -8,7 +8,10 @@ it needs Docker, which CI's pytest job doesn't have.
 """
 
 import json
+import re
 from pathlib import Path
+
+import yaml
 
 BACKEND_DOCKERFILE = Path(__file__).resolve().parents[1] / "Dockerfile"
 
@@ -52,3 +55,101 @@ def _exec_form(cmd: str) -> list[str]:
     argv = json.loads(payload)
     assert isinstance(argv, list) and all(isinstance(a, str) for a in argv)
     return argv
+
+
+REPO_ROOT = BACKEND_DOCKERFILE.parents[1]
+IMAGE_FILES = [
+    BACKEND_DOCKERFILE,
+    REPO_ROOT / "frontend" / "Dockerfile",
+    REPO_ROOT / "infra" / "docker" / "docker-compose.yml",
+]
+
+
+def _dockerfile_refs(path: Path) -> list[str]:
+    """Image refs from FROM / COPY --from= lines, skipping build-stage aliases."""
+    stages: set[str] = set()
+    refs: list[str] = []
+    for raw in path.read_text().splitlines():
+        tokens = raw.split("#", 1)[0].split()
+        if not tokens:
+            continue
+        keyword = tokens[0].upper()
+        if keyword == "FROM":
+            args = [t for t in tokens[1:] if not t.startswith("--")]
+            if not args:
+                continue
+            refs.append(args[0])
+            if len(args) >= 3 and args[1].upper() == "AS":
+                stages.add(args[2].lower())
+        elif keyword == "COPY":
+            for token in tokens[1:]:
+                if token.startswith("--from="):
+                    source = token.split("=", 1)[1]
+                    if source.lower() not in stages and not source.isdigit():
+                        refs.append(source)
+    return refs
+
+
+def _image_refs() -> list[tuple[str, str]]:
+    """(file, image ref) for every image the Dockerfiles and compose use."""
+    refs = []
+    for path in IMAGE_FILES:
+        if path.suffix in {".yml", ".yaml"}:
+            services = (yaml.safe_load(path.read_text()) or {}).get("services", {})
+            found = [str(svc["image"]) for svc in services.values() if "image" in svc]
+        else:
+            found = _dockerfile_refs(path)
+        refs.extend((path.name, ref.strip("\"'")) for ref in found)
+    return refs
+
+
+def _tag(ref: str) -> str:
+    """The tag of ``registry/repo:tag`` (``""`` if none; digests count as pinned)."""
+    if "@sha256:" in ref:
+        return "digest"
+    last = ref.rsplit("/", 1)[-1]
+    return last.rsplit(":", 1)[1] if ":" in last else ""
+
+
+def test_no_image_uses_latest_or_an_implicit_tag() -> None:
+    """``:latest`` (or no tag) makes builds non-reproducible (#20)."""
+    refs = _image_refs()
+    assert len(refs) >= 4, refs  # python, uv, node, nginx, pgvector
+    for name, ref in refs:
+        assert "$" not in ref, f"{name}: {ref} is a variable, not a pinned image"
+        tag = _tag(ref)
+        assert tag and tag != "latest", f"{name}: {ref} has no pinned tag"
+
+
+def test_uv_and_nginx_are_pinned_to_exact_versions() -> None:
+    """Tool and server images use exact versions so Dependabot bumps are explicit."""
+    refs = {ref.rsplit(":", 1)[0]: _tag(ref) for _, ref in _image_refs()}
+    assert re.fullmatch(r"\d+\.\d+\.\d+", refs["ghcr.io/astral-sh/uv"])
+    nginx = re.fullmatch(r"(\d+)\.(\d+)\.\d+-alpine", refs["nginx"])
+    assert nginx, refs["nginx"]
+    assert (int(nginx[1]), int(nginx[2])) >= (1, 30), "nginx below current stable"
+
+
+def _dockerignore(directory: str) -> set[str]:
+    """Non-comment patterns from ``<directory>/.dockerignore`` (empty if missing)."""
+    path = REPO_ROOT / directory / ".dockerignore"
+    if not path.exists():
+        return set()
+    lines = (line.strip() for line in path.read_text().splitlines())
+    return {line.rstrip("/") for line in lines if line and not line.startswith("#")}
+
+
+def test_frontend_build_context_excludes_host_node_modules() -> None:
+    """``COPY . .`` must not overwrite the image's ``npm ci`` with host packages.
+
+    Without this, a macOS ``node_modules`` (native bindings for darwin) lands
+    in the Linux image and ``vite build`` fails inside rolldown whenever the
+    host's packages differ from the lockfile (#20).
+    """
+    ignored = _dockerignore("frontend")
+    assert {"node_modules", "dist"} <= ignored
+
+
+def test_backend_build_context_excludes_local_venv() -> None:
+    """The host ``.venv`` and caches stay out of the backend build context."""
+    assert {".venv", "__pycache__", ".pytest_cache"} <= _dockerignore("backend")
