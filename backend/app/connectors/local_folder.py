@@ -6,10 +6,9 @@ LangChain ``Document`` objects. The ingestion service is connector-
 agnostic — it sees a stream of ``Document`` instances and doesn't care
 where they came from.
 
-Phase 1 ships only :class:`LocalFolderConnector`. Phase 2 adds a Google
-Drive variant and at that point an abstract base class
-(``connectors/base.py``) starts to earn its keep; until then, duck-typing
-on ``list_documents`` is enough.
+Phase 2 keeps :class:`LocalFolderConnector` as the filesystem-backed
+connector alongside the Google Drive connector. The two sources share
+the same downstream chunking, embedding, and pgvector persistence path.
 """
 
 import os
@@ -19,9 +18,77 @@ from pathlib import Path
 from langchain_community.document_loaders import PyPDFLoader, TextLoader
 from langchain_core.documents import Document
 
+# The single source of truth for ingestable file types. The watcher and
+# the browser-upload endpoint import THIS set — never redefine it there.
+SUPPORTED_SUFFIXES = frozenset({".md", ".txt", ".pdf", ".docx", ".pptx"})
+
+
+class DocxLoader:
+    """Word (.docx) loader: paragraph text plus table cell text.
+
+    Hand-rolled on ``python-docx`` instead of LangChain's Docx2txt/
+    Unstructured loaders to avoid their heavyweight dependency trees —
+    the whole job is "give me the text".
+    """
+
+    def __init__(self, path: str) -> None:
+        self.path = path
+
+    def load(self) -> list[Document]:
+        """Return one Document with all paragraph and table text."""
+        import docx
+
+        parsed = docx.Document(self.path)
+        parts = [p.text for p in parsed.paragraphs if p.text.strip()]
+        for table in parsed.tables:
+            for row in table.rows:
+                cells = [cell.text.strip() for cell in row.cells if cell.text.strip()]
+                if cells:
+                    # Tab-join keeps table rows readable as one line each.
+                    parts.append("\t".join(cells))
+        return [
+            Document(page_content="\n".join(parts), metadata={"source": self.path})
+        ]
+
+
+class PptxLoader:
+    """PowerPoint (.pptx) loader: one Document per slide.
+
+    Slides map onto the ``page`` metadata convention PyPDFLoader
+    established (0-indexed; ingestion converts to 1-indexed), so slide
+    numbers show up in citations exactly like PDF pages do.
+    """
+
+    def __init__(self, path: str) -> None:
+        self.path = path
+
+    def load(self) -> list[Document]:
+        """Return one Document per slide containing all shape text."""
+        from pptx import Presentation
+
+        documents: list[Document] = []
+        for index, slide in enumerate(Presentation(self.path).slides):
+            texts: list[str] = []
+            for shape in slide.shapes:
+                text = getattr(shape, "text", "")
+                if text and text.strip():
+                    texts.append(text.strip())
+            if not texts:
+                continue  # skip image-only slides rather than storing blanks
+            documents.append(
+                Document(
+                    page_content="\n".join(texts),
+                    metadata={"source": self.path, "page": index},
+                )
+            )
+        return documents
+
 
 class LocalFolderConnector:
-    """Recursively reads ``.md`` and ``.pdf`` files from a folder tree.
+    """Recursively reads supported document files from a folder tree.
+
+    Supported types are defined once in :data:`SUPPORTED_SUFFIXES`:
+    Markdown, plain text, PDF, Word, and PowerPoint.
 
     Folders whose name starts with ``.`` (``.obsidian``, ``.trash``, etc.)
     are skipped at every level — these are tool-private directories
@@ -104,20 +171,27 @@ class LocalFolderConnector:
                 yield Path(root) / filename
 
     @staticmethod
-    def _loader_for(path: Path) -> TextLoader | PyPDFLoader | None:
-        """Return a LangChain loader instance for the given file, or None.
+    def _loader_for(
+        path: Path,
+    ) -> TextLoader | PyPDFLoader | DocxLoader | PptxLoader | None:
+        """Return a loader instance for the given file, or None.
 
         Returning ``None`` is how ``list_documents`` discovers and
         ignores unsupported file types. Adding a new format means adding
-        a branch here — the rest of the pipeline is loader-agnostic.
+        a branch here AND its suffix to :data:`SUPPORTED_SUFFIXES` — the
+        rest of the pipeline is loader-agnostic.
         """
         suffix = path.suffix.lower()
-        if suffix == ".md":
+        if suffix in {".md", ".txt"}:
             # Explicit UTF-8 encoding because LangChain's default
             # behaviour on Windows is locale-dependent and silently
-            # mangles non-ASCII Markdown.
+            # mangles non-ASCII text.
             return TextLoader(str(path), encoding="utf-8")
         if suffix == ".pdf":
             # PyPDFLoader handles per-page splitting and encrypted PDFs.
             return PyPDFLoader(str(path))
+        if suffix == ".docx":
+            return DocxLoader(str(path))
+        if suffix == ".pptx":
+            return PptxLoader(str(path))
         return None

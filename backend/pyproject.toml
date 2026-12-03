@@ -18,6 +18,8 @@ dependencies = [
     "asyncpg>=0.31.0",
     "greenlet>=3.5.0",
     "python-multipart>=0.0.32",
+    "python-docx>=1.2.0",
+    "python-pptx>=1.0.2",
 ]
 
 [dependency-groups]
@@ -44,7 +46,12 @@ strict = false
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]
-addopts = "--cov=app --cov-report=term-missing --cov-fail-under=90"
+# `-m "not eval"`: the golden-set eval (tests/eval, 20-45 min of local LLM calls)
+# only runs when asked for with `pytest -m eval`; a CLI `-m` overrides this one.
+addopts = "-m 'not eval' --cov=app --cov-report=term-missing --cov-fail-under=90"
+markers = [
+    "eval: slow LLM-judged golden-set evaluation (needs Ollama; run with -m eval)",
+]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "session"
 asyncio_default_test_loop_scope = "session"

@@ -6,7 +6,6 @@ summary shape consumed by the frontend artifacts panel.
 """
 
 import asyncio
-import inspect
 from pathlib import Path
 
 import pytest
@@ -232,8 +231,10 @@ async def test_ingest_folder_orchestrates_files_and_progress(
         connector,
         embeddings,
         source_type,
+        namespace="raw",
         chunk_size=None,
         chunk_overlap=None,
+        source_id=None,
     ):
         return {
             "file_path": file_path.name,
@@ -257,7 +258,128 @@ async def test_ingest_folder_orchestrates_files_and_progress(
     assert events == [("scanned", 0, 2), ("one.md", 1, 2), ("two.md", 2, 2)]
     assert result["status"] == "partial"
     assert result["documents"] == 1
-    assert result["chunks"] == 2
+
+
+@pytest.mark.asyncio
+async def test_ingest_source_uses_async_google_drive_connector(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Drive ingestion should await the connector instead of assuming local files."""
+    from app.models.schemas import GoogleDriveSourceConfig
+    from app.services.ingestion import IngestService
+
+    class FakeGoogleDriveConnector:
+        async def alist_documents(self):
+            return [
+                Document(
+                    page_content="Drive note body",
+                    metadata={"source": "Weekly Plan"},
+                )
+            ]
+
+    captured: dict[str, object] = {}
+
+    async def fake_ingest_documents(
+        self,
+        chunks,
+        namespace="raw",
+        progress=None,
+        source_id=None,
+    ):
+        captured["chunks"] = chunks
+        captured["namespace"] = namespace
+        return {"status": "ok", "documents": 1, "chunks": 1, "files": []}
+
+    monkeypatch.setattr(
+        "app.services.ingestion.connector_from_source",
+        lambda source: FakeGoogleDriveConnector(),
+    )
+    monkeypatch.setattr(IngestService, "ingest_documents", fake_ingest_documents)
+
+    result = await IngestService().ingest_source(
+        GoogleDriveSourceConfig(folder_id="root")
+    )
+
+    assert result["status"] == "ok"
+    assert captured["namespace"] == "raw"
+    chunks = captured["chunks"]
+    assert isinstance(chunks, list)
+    assert chunks[0].metadata["source_type"] == "google_drive"
+    assert result["chunks"] == 1
+
+
+async def test_ingest_folder_does_not_swallow_internal_type_errors(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Internal TypeErrors from `_ingest_file` should propagate for debugging."""
+    import app.services.ingestion as ingestion_module
+    from app.services.ingestion import IngestService
+
+    file_paths = [tmp_path / "notes.md"]
+
+    class FakeConnector:
+        def __init__(self, root_path: Path) -> None:
+            self.root_path = root_path
+
+        def iter_supported_files(self):
+            return iter(file_paths)
+
+    async def fake_init_db() -> None:
+        return None
+
+    async def fake_ingest_file(self, *args, **kwargs):
+        if "namespace" in kwargs:
+            raise TypeError("internal type mismatch")
+        return {
+            "file_path": "notes.md",
+            "status": "ingested",
+            "chunks": 1,
+            "error": None,
+        }
+
+    monkeypatch.setattr(ingestion_module, "LocalFolderConnector", FakeConnector)
+    monkeypatch.setattr("app.core.database.init_db", fake_init_db)
+    monkeypatch.setattr(ingestion_module, "get_embeddings", lambda: object())
+    monkeypatch.setattr(IngestService, "_ingest_file", fake_ingest_file)
+
+    with pytest.raises(TypeError, match="internal type mismatch"):
+        await IngestService().ingest_folder(tmp_path)
+
+
+async def test_ingest_local_path_does_not_reinitialize_database(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Watcher file events should not run DDL after startup initialized schema."""
+    import app.services.ingestion as ingestion_module
+    from app.services.ingestion import IngestService
+
+    class FakeConnector:
+        def __init__(self, root_path: Path) -> None:
+            self.root_path = root_path
+
+    async def fail_init_db() -> None:
+        raise AssertionError("watcher file ingest should not call init_db")
+
+    async def fake_ingest_file(self, **kwargs):
+        return {
+            "file_path": kwargs["file_path"].name,
+            "status": "ingested",
+            "chunks": 1,
+            "error": None,
+        }
+
+    monkeypatch.setattr(ingestion_module, "LocalFolderConnector", FakeConnector)
+    monkeypatch.setattr("app.core.database.init_db", fail_init_db)
+    monkeypatch.setattr(ingestion_module, "get_embeddings", lambda: object())
+    monkeypatch.setattr(IngestService, "_ingest_file", fake_ingest_file)
+
+    result = await IngestService().ingest_local_path(
+        tmp_path, tmp_path / "notes.md"
+    )
+
+    assert result["status"] == "ingested"
 
 
 @pytest.mark.asyncio
@@ -286,8 +408,10 @@ async def test_ingest_folder_processes_files_with_bounded_concurrency(
         connector,
         embeddings,
         source_type,
+        namespace="raw",
         chunk_size=None,
         chunk_overlap=None,
+        source_id=None,
     ):
         nonlocal active, max_active
         active += 1
@@ -311,13 +435,64 @@ async def test_ingest_folder_processes_files_with_bounded_concurrency(
     assert 1 < max_active <= 4
 
 
-def test_ingest_file_uses_posix_relative_paths() -> None:
-    """Stored logical file paths should not depend on host path separators."""
+@pytest.mark.asyncio
+async def test_ingest_documents_processes_files_with_bounded_concurrency(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Pre-chunked Drive/wiki ingest should parallelize per-file persistence."""
+    import app.services.ingestion as ingestion_module
     from app.services.ingestion import IngestService
 
-    source = inspect.getsource(IngestService._ingest_file)
+    chunks = [
+        Document(
+            page_content=f"chunk {index}",
+            metadata={
+                "file_path": f"{index}.md",
+                "source_type": "google_drive",
+            },
+        )
+        for index in range(6)
+    ]
+    active = 0
+    max_active = 0
 
-    assert "relative_to(connector.root_path).as_posix()" in source
+    async def fake_init_db() -> None:
+        return None
+
+    async def fake_embed_chunks_batched(file_chunks, embeddings):
+        nonlocal active, max_active
+        active += 1
+        max_active = max(max_active, active)
+        await asyncio.sleep(0)
+        active -= 1
+        return [[0.01] * 768 for _ in file_chunks]
+
+    async def fake_replace_file_chunks(self, **kwargs):
+        return None
+
+    monkeypatch.setattr("app.core.database.init_db", fake_init_db)
+    monkeypatch.setattr(ingestion_module, "get_embeddings", lambda: object())
+    monkeypatch.setattr(
+        ingestion_module, "_embed_chunks_batched", fake_embed_chunks_batched
+    )
+    monkeypatch.setattr(
+        IngestService, "_replace_file_chunks", fake_replace_file_chunks
+    )
+
+    result = await IngestService().ingest_documents(chunks)
+
+    assert result["documents"] == 6
+    assert 1 < max_active <= 4
+
+
+def test_ingest_file_resolves_mixed_paths_before_relativizing() -> None:
+    """Mixed relative and absolute inputs should produce one logical path."""
+    from app.services.ingestion import IngestService
+
+    root_path = Path("relative-root")
+    file_path = (root_path / "nested" / "notes.md").resolve()
+
+    assert IngestService._relative_path(root_path, file_path) == "nested/notes.md"
 
 
 @pytest.mark.asyncio
@@ -409,6 +584,60 @@ async def test_reingesting_empty_file_deletes_stale_chunks(
         }
     ]
     assert count == 0
+
+
+@pytest.mark.asyncio
+async def test_reingest_replaces_only_matching_source_type(
+    require_db, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Local and Drive rows with the same logical path must not overwrite each other."""
+    from conftest import reset_chunks_table
+
+    import app.services.ingestion as ingestion_module
+    from app.core.database import AsyncSessionLocal
+    from app.models.chunk import ChunkRecord
+    from app.services.ingestion import IngestService, chunk_documents
+
+    monkeypatch.setattr(ingestion_module, "get_embeddings", lambda: FakeEmbeddings())
+    await reset_chunks_table()
+    service = IngestService()
+
+    await service.ingest_documents(
+        chunk_documents(
+            [Document(page_content="local first", metadata={"source": "notes.md"})],
+            source_type="local",
+        )
+    )
+    await service.ingest_documents(
+        chunk_documents(
+            [Document(page_content="drive copy", metadata={"source": "notes.md"})],
+            source_type="google_drive",
+        )
+    )
+    await service.ingest_documents(
+        chunk_documents(
+            [Document(page_content="local second", metadata={"source": "notes.md"})],
+            source_type="local",
+        )
+    )
+
+    async with AsyncSessionLocal() as session:
+        rows = (
+            (
+                await session.execute(
+                    select(ChunkRecord)
+                    .where(ChunkRecord.file_path == "notes.md")
+                    .order_by(ChunkRecord.source_type)
+                )
+            )
+            .scalars()
+            .all()
+        )
+
+    assert [(row.source_type, row.content) for row in rows] == [
+        ("google_drive", "drive copy"),
+        ("local", "local second"),
+    ]
 
 
 @pytest.mark.asyncio

@@ -202,4 +202,82 @@ def test_loader_for_return_type_is_documented() -> None:
 
     hints = get_type_hints(LocalFolderConnector._loader_for)
 
-    assert hints["return"] == TextLoader | PyPDFLoader | None
+    from app.connectors.local_folder import DocxLoader, PptxLoader
+
+    assert hints["return"] == TextLoader | PyPDFLoader | DocxLoader | PptxLoader | None
+
+
+def test_txt_files_load_with_relative_source(tmp_path: Path) -> None:
+    """Plain .txt files are first-class documents."""
+    from app.connectors.local_folder import LocalFolderConnector
+
+    (tmp_path / "journal").mkdir()
+    (tmp_path / "journal" / "day1.txt").write_text(
+        "Started hybrid retrieval today.", encoding="utf-8"
+    )
+
+    docs = list(LocalFolderConnector(root_path=tmp_path).list_documents())
+
+    assert len(docs) == 1
+    assert "hybrid retrieval" in docs[0].page_content
+    assert docs[0].metadata["source"] == "journal/day1.txt"
+
+
+def test_docx_files_load_paragraphs_and_tables(tmp_path: Path) -> None:
+    """Word documents load paragraph and table text."""
+    import docx
+
+    from app.connectors.local_folder import LocalFolderConnector
+
+    document = docx.Document()
+    document.add_paragraph("Quarterly review for project ZEPHYR9.")
+    table = document.add_table(rows=1, cols=2)
+    table.cell(0, 0).text = "Budget"
+    table.cell(0, 1).text = "Approved"
+    document.save(str(tmp_path / "review.docx"))
+
+    docs = list(LocalFolderConnector(root_path=tmp_path).list_documents())
+
+    assert len(docs) == 1
+    assert "ZEPHYR9" in docs[0].page_content
+    assert "Budget" in docs[0].page_content
+    assert "Approved" in docs[0].page_content
+    assert docs[0].metadata["source"] == "review.docx"
+
+
+def test_pptx_files_load_one_document_per_slide(tmp_path: Path) -> None:
+    """PowerPoint decks load slide-by-slide so citations carry slide numbers."""
+    from pptx import Presentation
+    from pptx.util import Inches
+
+    from app.connectors.local_folder import LocalFolderConnector
+
+    prs = Presentation()
+    for slide_text in ("Roadmap overview", "Phase three retrieval quality"):
+        slide = prs.slides.add_slide(prs.slide_layouts[6])  # blank layout
+        box = slide.shapes.add_textbox(
+            Inches(1), Inches(1), Inches(8), Inches(1)
+        )
+        box.text_frame.text = slide_text
+    prs.save(str(tmp_path / "deck.pptx"))
+
+    docs = list(LocalFolderConnector(root_path=tmp_path).list_documents())
+
+    assert len(docs) == 2
+    assert "Roadmap overview" in docs[0].page_content
+    assert "retrieval quality" in docs[1].page_content
+    # 0-indexed like PyPDFLoader's `page`; ingestion converts to 1-indexed.
+    assert docs[0].metadata["page"] == 0
+    assert docs[1].metadata["page"] == 1
+    assert docs[0].metadata["source"] == "deck.pptx"
+
+
+def test_supported_suffixes_is_the_single_source_of_truth() -> None:
+    """Watcher and upload endpoint must share the connector's suffix set."""
+    from app.api import ingest as ingest_api
+    from app.connectors.local_folder import SUPPORTED_SUFFIXES
+    from app.services import watcher as watcher_service
+
+    assert {".md", ".pdf", ".txt", ".docx", ".pptx"} <= SUPPORTED_SUFFIXES
+    assert watcher_service.SUPPORTED_SUFFIXES is SUPPORTED_SUFFIXES
+    assert ingest_api.SUPPORTED_UPLOAD_SUFFIXES is SUPPORTED_SUFFIXES

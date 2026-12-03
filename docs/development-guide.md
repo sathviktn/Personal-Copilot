@@ -1,9 +1,9 @@
 # Development Guide
-> Last Updated: 2026-05-17
+> Last Updated: 2026-06-09
 > Status: Active
 
 ## Overview
-How to run the Personal Copilot backend test suite, lint, and dev server on a local M5 MacBook.
+How to run the Personal Copilot test suite, lint checks, dev server, and Phase 2 Docker stack on a local M5 MacBook.
 
 ## Environment Variables
 
@@ -17,23 +17,31 @@ How to run the Personal Copilot backend test suite, lint, and dev server on a lo
 | `embed_model` | `nomic-embed-text` | Pulled via `ollama pull nomic-embed-text` (768-dim) |
 | `llm_model` | `qwen3:14b` | Pulled via `ollama pull qwen3:14b` — use `/no_think` for fast replies |
 | `postgres_dsn` | `postgresql://copilot:copilot@localhost:5432/copilot` | Docker-compose default |
+| `hybrid_search_enabled` | `true` | Fuse pgvector + Postgres full-text rankings with RRF |
+| `rrf_k` | `60` | RRF constant (Cormack et al., SIGIR 2009) |
+| `hyde_enabled` | `false` | Embed an LLM-written hypothetical answer instead of the question |
 
 Pydantic Settings is **case-insensitive** and uses `AliasChoices` for repo-friendly env names, so `EMBEDDING_MODEL`, `DATABASE_URL`, `CHUNK_SIZE`, and `CHUNK_OVERLAP` from `.env.example` bind to the internal field names.
 
 ## Run commands
 
 ```bash
-# Terminal 1: local model daemon
+# Full local stack (Ollama still runs on the host)
 ollama serve
+docker compose -f infra/docker/docker-compose.yml up --build
 
-# Terminal 2: backend checks, Postgres, FastAPI logs
-cd backend && make dev
-
-# Terminal 3: frontend checks and Vite logs
-cd frontend && make dev
-
-# Tests (full suite — DB tests auto-skip if Postgres isn't up)
+# Tests (full suite minus the golden-set eval, which `addopts` deselects —
+# DB tests auto-skip if Postgres isn't up)
 cd backend && uv run pytest tests/ -v
+
+# Golden-set RAG evaluation (slow; needs Ollama + Postgres running)
+# Scores the refusal contract deterministically and grounded-answer
+# faithfulness with a local Ollama judge via DeepEval. Each grounded
+# case makes 3 qwen3:14b calls (answer + 2 judge extractions), so the
+# full 9-case suite typically takes 20-45+ minutes on a MacBook — the
+# per-attempt timeout is generously set to 600s for this reason; this
+# is a real hardware-speed cost of local-only judging, not a bug.
+cd backend && uv run pytest -m eval -v
 
 # Single file
 cd backend && uv run pytest tests/test_parser.py -v
@@ -41,23 +49,31 @@ cd backend && uv run pytest tests/test_parser.py -v
 # Lint
 cd backend && uv run ruff check .
 
-# Dev server (after main.py exists)
+# Backend API
 cd backend && uv run uvicorn app.main:app --reload
+
+# Frontend dev server (http://localhost:5175)
+cd frontend && npm install && npm run dev
 
 # Start Postgres + pgvector
 docker compose -f infra/docker/docker-compose.yml up postgres -d
+
+# Reset local DB after schema changes
+make reset-db
 
 # Start Ollama (if not running)
 ollama serve &
 ```
 
-`backend && make dev` expects Ollama to already be reachable at
-`http://127.0.0.1:11434`, starts Postgres through Docker Compose, runs backend
-lint/tests, and then launches FastAPI. `frontend && make dev` runs frontend
-install/lint/typecheck/build and then launches Vite. Keep them in separate
-terminals so backend and frontend logs do not overlap. From the repo root, use
-`make dev-be` and `make dev-fe` for the same split workflow.
-
 ## Related
 - [Architecture](architecture.md)
 - [Connectors](connectors.md)
+
+## Local dev ports
+
+- Frontend: `http://localhost:5175`
+- Backend: `http://localhost:8000`
+
+Vite proxies `/health`, `/ingest`, `/google-drive`, `/wiki`, `/watcher`,
+`/query`, `/conversations`, and `/sources` to the backend in local dev, so
+the browser can stay on one origin.

@@ -6,7 +6,66 @@ this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-No unreleased changes yet. Phase 2 starts after the Phase 1 public release and manual testing pass.
+### Changed
+- **Wiki auto-compile is now opt-in** (`WIKI_AUTO_COMPILE_ENABLED`, default `false`). Recompiling after every ingest/watcher change ran one local LLM call per source file and queued chat behind it. Refresh the wiki with `POST /wiki/compile` or the sidebar button, or set the flag to restore the old behaviour. Note: with the flag off, the wiki can lag behind raw documents until you recompile (#7).
+
+## [0.5.0] - 2026-07-20
+
+### Added
+- **Multi-source dashboard** — sources (local folders, Google Drive) are now durable named rows in a new `sources` table instead of one-off `/ingest` calls with no persisted identity. `POST/GET /sources`, `POST /sources/{id}/sync` (refresh), `DELETE /sources/{id}` (cascades its chunks, never touches a sibling source's data). Frontend: a new "Sources" panel (Sidebar toggle) to add/monitor/refresh/disconnect sources, with toast notifications the moment a source finishes syncing or fails — chat stays usable throughout a sync.
+- `ChunkRecord.source_id` traces every chunk back to the source that produced it.
+
+### Fixed
+- A source sync where some files failed to embed was being marked "done" instead of surfacing the failure — now reports `error` with a count and reason. Found during live manual verification against real Ollama.
+- The Vite dev proxy was missing `/conversations` and now `/sources` — local dev (`npm run dev`) needs every backend route path listed there to avoid CORS issues.
+
+## [0.4.0] - 2026-07-20
+
+### Added
+- **OKF-conformant wiki pages** — the wiki compiler now emits Google's Open Knowledge Format (June 2026): YAML frontmatter (`id`, `category`, `updated`, `confidence`, `source`) stamped by code, LLM-supplied frontmatter stripped, `[[id]]` cross-links in the deterministic index page. See ADR-006's OKF section.
+- **More file formats** — `.txt`, `.docx` (paragraphs + table rows), and `.pptx` (one document per slide; slide numbers become citation page numbers) join `.md` and `.pdf`. One shared `SUPPORTED_SUFFIXES` set now gates the connector, the watcher, and the browser-upload endpoint.
+
+### Changed
+- `/health` version now reports `0.4.0`.
+
+## [0.3.0] - 2026-07-20
+
+Phase 3 core (Retrieval Quality) plus the remaining v1 base-app polish.
+
+### Added
+- **Hybrid retrieval** (`HYBRID_SEARCH_ENABLED`, default on) — a Postgres full-text leg (OR-of-terms tsquery, `ts_rank` ordering, GIN index created idempotently) fused with the pgvector cosine leg via Reciprocal Rank Fusion (`RRF_K`, default 60). Exact identifiers now retrieve even when dense similarity is weak; the full-text leg degrades to vector-only on error.
+- **HyDE query expansion** (`HYDE_ENABLED`, default off) — embed an LLM-generated hypothetical answer passage instead of the raw question; generation failures fall back silently to the plain question.
+- **Delete-conversation UI** — hover trash button per sidebar row; deletes locally and (for persisted chats) on the backend, keeps a fresh placeholder when the last chat is deleted.
+- **README landing page** — badges, mermaid architecture + query-flow diagrams, tech/config tables, roadmap, citations.
+
+### Changed
+- `/health` version now reports `0.3.0`.
+
+## [0.2.0] - 2026-07-17
+
+Consolidation release following a July 2026 architecture audit. No user-facing
+behavior changed except the two new features (conversation persistence, the
+watcher's wiki auto-compile going from documented-but-missing to real); the
+rest is structure, documentation, and roadmap descoping.
+
+### Added
+- **Conversation persistence** — `conversations`/`messages` tables in Postgres; `POST/GET/DELETE /conversations` and `POST /conversations/{id}/messages` so chats survive a page refresh. Untitled chats auto-title from the first user message.
+- **Golden-set RAG evaluation** — `tests/eval/` (`pytest -m eval`): deterministic refusal-contract cases plus DeepEval `FaithfulnessMetric` judged by the local Ollama model (no cloud judge).
+- **`docs/adr/adr-006-wiki-layer.md`** and **`adr-007-descoping.md`** — decision records for the wiki layer (grounded in RAPTOR/GraphRAG) and the deliberate roadmap cuts.
+- **`docs/research.md`** — 14 verified citations behind the RAG + wiki design, each with limitations/future-work notes translated into roadmap actions.
+
+### Changed
+- **Roadmap collapsed from 6 phases to 3** (ADR-007): Foundation, Consolidate & Complete (current), Retrieval Quality. Terraform, the Qdrant/BGE-M3 swap, and ElevenLabs TTS are cut permanently; Kubernetes is no longer a phase.
+- **`main.py` split into `app/api/{health,ingest,wiki,watcher,google_drive,query,conversations}.py`** — the 996-line god-module is now a ~65-line app factory; each feature module owns its own endpoints and background state.
+- **One shared background-task pattern** (`app/core/jobs.py`: `StatusStore` + `SingletonTask`) replaces three separately-invented ad-hoc global state machines (ingest status, wiki compile state, watcher poll loop).
+- **Wiki auto-compile now real**, not just documented: watcher-detected changes and successful ingests schedule a debounced compile; `POST /wiki/compile` remains a manual override.
+- **AGENTS.md reduced to a pointer at CLAUDE.md** — the two files had drifted (different LLM model, different env vars, different phase tables); one source of truth replaces both.
+- **16 documentation contradictions fixed** — see the July 2026 audit: model name, chunk-size units (characters not tokens), top-k defaults, Google Drive token-path defaults and disabled-by-default status, stale test counts, phantom ADR filenames referenced in CLAUDE.md's old project tree, and more.
+- **Google Drive connector documented honestly** as experimental/disabled-by-default (it was already real OAuth, not a stub — the docs were the ones out of sync).
+
+### Removed
+- **Compatibility shims kept alive only for old tests**: the `_rag_*` wrapper functions in `main.py`, the nested `try/except TypeError` retriever/answerer signature adapters in `RagService`, the `_reset_ingest_status` wrapper, and the dead `IngestResponse` "future synchronous mode" schema. Test fakes now implement the real protocol signatures instead.
+- **Empty `infra/k8s/` and `infra/terraform/` scaffolding** — no code ever lived there.
 
 ## [0.1.0] - 2026-06-09
 

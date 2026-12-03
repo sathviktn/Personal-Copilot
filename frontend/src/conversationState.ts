@@ -33,6 +33,27 @@ export type Conversation = {
   title: string;
   messages: Message[];
   artifacts: ConversationArtifact[];
+  /**
+   * Id of the persisted `conversations` row backing this chat, once one
+   * exists. Undefined until the first message is sent — a chat is only
+   * persisted once it has content, so "New chat" clicks never litter the
+   * backend with empty rows.
+   */
+  backendId?: string;
+  /**
+   * Whether `messages` reflects the full backend history. Conversations
+   * loaded from `GET /conversations` start un-hydrated (summary only);
+   * `selectConversation` fetches full history on first visit.
+   */
+  hydrated?: boolean;
+  /**
+   * Message count from the `GET /conversations` summary, known instantly
+   * (no round-trip needed) even before this chat hydrates. Exists so
+   * "is this chat actually empty?" never has to guess from `messages`
+   * alone — an un-hydrated chat's `messages` is always `[]`, which would
+   * otherwise be indistinguishable from a genuinely empty new chat.
+   */
+  messageCount?: number;
 };
 
 /** Apply a conversation update to the active chat or an explicit target chat. */

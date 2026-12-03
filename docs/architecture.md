@@ -1,44 +1,45 @@
 # Architecture
 
-Personal Copilot is a local-first retrieval-augmented generation system. Phase 1 keeps the architecture deliberately narrow: one local document source, one vector database, one FastAPI backend, and one React frontend. The goal is to prove the full private RAG loop end-to-end before adding automation, cloud connectors, durable conversations, or orchestration complexity.
+Personal Copilot is a local-first retrieval-augmented generation system, deliberately built as one modular monolith (FastAPI + Postgres/pgvector + Ollama), not microservices — see [ADR-007](adr/adr-007-descoping.md) for why that's the right call at solo, single-user scale.
 
-## Phase 1 System Flow
+## Phase 2 Core Flow
 
 ```text
-Browser folder picker or workspace/
-  -> LocalFolderConnector
+workspace/
+  -> SourceConnector / LocalFolderConnector
   -> Markdown/PDF loaders
   -> chunk_documents()
   -> OllamaEmbeddings(nomic-embed-text)
-  -> ChunkRecord rows in PostgreSQL + pgvector
-  -> RetrievalService cosine search
+  -> ChunkRecord(namespace="raw") rows in PostgreSQL + pgvector
+  -> WikiCompiler (manual via POST /wiki/compile; debounced auto-compile when WIKI_AUTO_COMPILE_ENABLED=true)
+  -> ChunkRecord(namespace="wiki") rows in PostgreSQL + pgvector
+  -> hybrid retrieval: pgvector cosine + Postgres full-text, RRF-fused
+  -> RagService wiki-first/raw-fallback routing (optional HyDE probe)
   -> ChatOllama(qwen3:14b) with strict grounding prompt
   -> FastAPI QueryResponse
-  -> React chat UI with conversations, citations, and artifacts
+  -> ConversationRecord/MessageRecord persisted in PostgreSQL
+  -> React chat UI with citations, restored from history on reload
 ```
 
-## Runtime Surfaces
+## Module Map
 
-| Surface | Responsibility |
-|---|---|
-| FastAPI `/health` | Dependency probe for Ollama and Postgres |
-| FastAPI `/ingest` | Host-path ingest for scripts and tests |
-| FastAPI `/ingest/upload` | Browser folder-picker ingest using multipart uploads |
-| FastAPI `/ingest/status` | Single-user ingest progress plus per-file artifact rows |
-| FastAPI `/query` | Greeting fast path, retrieval, strict-grounded local generation, and citations |
-| React left rail | New chat, conversation switching, health status, settings |
-| React chat pane | Message history, query mode, composer, folder button beside input |
-| React artifacts pane | Current chat folder label, ingested files, failed files |
-| React settings page | Chunk size and overlap overrides for the next folder ingest |
+Each endpoint family in `backend/app/api/` owns its own routes and any
+process-local background state it needs, built on two shared primitives
+in `app/core/jobs.py` (`StatusStore`, a lock-protected status dict; and
+`SingletonTask`, an owner of at-most-one asyncio task with
+ensure/reschedule/cancel semantics). This replaced three independently
+hand-rolled state machines with one pattern used three ways: the ingest
+progress store, the wiki compiler's running/pending state, and the
+watcher's poll loop.
 
 ## Load-Bearing Decisions
 
 - **Privacy first:** documents, embeddings, vector search, and generation all run locally by default.
 - **Typed storage:** pgvector rows use explicit metadata columns instead of an opaque JSON blob so ingestion, retrieval, and future source summaries remain easy to query.
-- **Small Phase 1 surface:** local folders only, no auth, no cloud, no durable conversation persistence, and no hosted live demo. The app is designed for one local user and a portfolio-quality engineering story.
+- **Small ingestion surface:** browser-uploaded local folders, plus an experimental, disabled-by-default Google Drive connector. There is still no app auth, no multi-user mode, and no hosted live demo.
 - **Grounding over fluency:** the assistant refuses unsupported questions instead of filling gaps with model knowledge.
-- **Visible ingest failures:** corrupt or unsupported files are skipped per file and shown in the artifacts pane so one bad file does not hide the rest of the folder.
-- **Shared corpus, chat-local hints:** all ingested chunks live in one local vector table; the active chat's recent messages and artifact names are used only to improve retrieval recall for follow-up questions.
+- **Namespace separation:** raw and wiki chunks share one table but are separated by `namespace`, which keeps retrieval reusable and migration to a future vector store simple.
+- **Chats persist, memory doesn't get clever:** conversations are plain CRUD rows in Postgres, not LLM-managed memory — see docs/research.md's MemGPT entry for why that restraint matters on a local 14B model.
 
 ## Tech Stack — ADR Summary Table
 
@@ -51,13 +52,14 @@ Browser folder picker or workspace/
 | 005 | Local model runner | Ollama (MLX) | OpenAI API, HuggingFace, LM Studio | Runs on M5 GPU; zero cost; 100% private; easy model swap |
 | 006 | Embedding model | Nomic Embed v2 | OpenAI text-embedding-3-small, BGE-M3 | Free, local, top-10 MTEB quality, 8K context, runs on CPU |
 | 007 | LLM (generation) | qwen3:14b | llama3.3, gemma3, gpt-4o-mini | Best instruction-following + reasoning locally on 24GB M5 |
-| 008 | Vector store | pgvector (Postgres) | Qdrant, Pinecone, ChromaDB | One DB for everything; SQL joins; clear upgrade path to Qdrant |
+| 008 | Vector store | pgvector (Postgres) | Qdrant, Pinecone, ChromaDB | One DB for everything; SQL joins; typed metadata columns |
 | 009 | Frontend | React + TypeScript + Vite | Streamlit, Gradio, Vue, Next.js | Production-grade; AU market standard; type-safe |
-| 010 | Containers | Docker + Compose (ARM64) | Manual install, Podman | One-command setup; identical env on any machine; native M5 |
-| 011 | Orchestration (Phase 3) | Kubernetes (kind local) | Docker Compose only, Nomad | Proves DevOps skills; StatefulSet, CronJob, Ingress |
-| 012 | IaC (Phase 4) | Terraform | Pulumi, AWS CDK, manual | AU DevOps standard; cloud-agnostic; version-controlled infra |
+| 010 | Containers | Docker + Compose (ARM64) | Manual install, Podman, Kubernetes | One-command setup; identical env on any machine; native M5; K8s/Terraform deliberately descoped (ADR-007) |
 | 013 | CI/CD | GitHub Actions | CircleCI, Jenkins, GitLab CI | Free for public repos; native GitHub integration; badges |
-| 014 | Testing | Pytest + DeepEval | unittest, RAGAS, manual | TDD discipline + LLM-as-judge eval = AI Engineer differentiator |
+| 014 | Testing | Pytest + small DeepEval golden set | unittest, RAGAS, manual | TDD discipline + lightweight LLM-as-judge eval |
+
+(Old rows 011 — Kubernetes and 012 — Terraform were removed when the roadmap
+was collapsed to three phases; see [ADR-007](adr/adr-007-descoping.md).)
 
 ---
 
@@ -66,12 +68,14 @@ Browser folder picker or workspace/
 > **1. Privacy-first, local-first** — personal data never leaves the machine by default.
 > **2. Simple now, upgradeable later** — every component swappable with one config change.
 
-### Planned Upgrade Path
+### Upgrade Paths (documented, not scheduled)
 
-| Current | Phase 6 Upgrade | Trigger |
+These are escape hatches recorded in the ADRs, not roadmap items. None has a
+realistic trigger at single-user scale, which is exactly why they were cut from
+the roadmap ([ADR-007](adr/adr-007-descoping.md)).
+
+| Current | Possible upgrade | Would-be trigger |
 |---|---|---|
-| pgvector | Qdrant | When vectors exceed 1M or need higher concurrency |
-| Nomic Embed v2 | BGE-M3 | When retrieval quality needs improvement |
-| qwen3:14b (local) | gpt-4o-mini (OpenAI) | When API cost is acceptable and quality ceiling matters |
-| Docker Compose | Kubernetes | Phase 3 — already planned |
-| Local Terraform | GCP/AWS via Terraform | Phase 4 — already planned |
+| pgvector | dedicated vector store | vectors exceed ~1M or multi-user concurrency (unreachable for one user's notes) |
+| nomic-embed-text | stronger local embedding model | golden-set eval shows recall is embedding-bound |
+| qwen3:14b | larger local model | golden-set eval shows answer quality is model-bound |

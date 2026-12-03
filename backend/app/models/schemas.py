@@ -11,48 +11,59 @@ When adding a field, also update:
 * ``frontend/src/api/client.ts`` — the TypeScript mirror
 """
 
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
+
+
+class LocalSourceConfig(BaseModel):
+    """Typed config for the local-folder connector."""
+
+    type: Literal["local"] = "local"
+    folder_path: str
+
+
+class GoogleDriveSourceConfig(BaseModel):
+    """Typed config for the Google Drive connector."""
+
+    type: Literal["google_drive"] = "google_drive"
+    folder_id: str
+
+
+SourceConfig = Annotated[
+    LocalSourceConfig | GoogleDriveSourceConfig,
+    Field(discriminator="type"),
+]
 
 
 class IngestRequest(BaseModel):
     """Body of ``POST /ingest``."""
 
-    # Absolute path on the host running the API. Browsers can't see
-    # absolute paths, so the frontend's IngestPanel asks the user to
-    # type/correct this themselves.
-    folder_path: str
+    source: SourceConfig
 
-    # Which connector to use. Phase 1 only ships ``"local"``; the others
-    # are reserved for Phase 2 to keep the contract stable.
-    source_type: str = "local"
-
-
-class IngestResponse(BaseModel):
-    """Body of ``POST /ingest`` when ingestion runs synchronously.
-
-    The current implementation kicks ingestion off as a FastAPI
-    ``BackgroundTask`` and returns ``{"status": "started"}`` immediately,
-    leaving this schema as a forward-compatible shape for a future
-    synchronous mode.
-    """
-
-    status: str
-    documents: int = 0
-    chunks: int = 0
+    @model_validator(mode="before")
+    @classmethod
+    def coerce_legacy_local_payload(cls, data):
+        """Keep legacy `{folder_path, source_type}` clients working."""
+        if isinstance(data, dict) and "source" not in data and "folder_path" in data:
+            source_type = data.get("source_type", "local")
+            if source_type == "local":
+                data = {
+                    **data,
+                    "source": {"type": "local", "folder_path": data["folder_path"]},
+                }
+        return data
 
 
 class QueryRequest(BaseModel):
     """Body of ``POST /query``."""
 
-    # The user's natural-language question. No length cap server-side;
-    # context-window limits are enforced implicitly by retrieval.
+    # The user's natural-language question. Context-window limits are
+    # enforced implicitly by retrieval.
     question: str = Field(min_length=1)
 
-    # Retrieval depth mode. The backend maps each mode to a fixed top_k,
-    # num_ctx, and answer-style instruction so the frontend only needs one
-    # knob. "fast" optimises for speed, "high" for depth.
+    # Retrieval depth mode. Phase 2 still sends this through RagService,
+    # which maps it to top-k/context-window behavior internally.
     mode: Literal["fast", "medium", "high"] = "medium"
 
     # Explicit top_k override kept for API backwards compatibility and
@@ -79,13 +90,12 @@ class QueryRequest(BaseModel):
 class QuerySource(BaseModel):
     """One citation entry in a query response.
 
-    Only ``file_path`` is currently surfaced. ``page_number`` /
-    ``chunk_index`` / ``score`` will follow once the frontend has a
-    place to show them; the backend already has them on
-    :class:`~app.models.chunk.ChunkRecord`.
+    Phase 2 includes the namespace and optional row metadata so the UI
+    can distinguish wiki citations from raw document citations.
     """
 
     file_path: str
+    namespace: str = "raw"
     page_number: int | None = None
     chunk_index: int | None = None
     score: float | None = None
@@ -114,3 +124,132 @@ class HealthResponse(BaseModel):
     version: str
     ollama: bool
     db: bool
+
+
+class SourceCreateRequest(BaseModel):
+    """Body of ``POST /sources``: a durable, named connection to add."""
+
+    label: str = Field(min_length=1, max_length=255)
+    source: SourceConfig
+
+
+class SourceSummary(BaseModel):
+    """One row in the Sources dashboard."""
+
+    id: str
+    type: str
+    label: str
+    detail: str
+    status: str
+    progress: int = 0
+    documents: int = 0
+    chunks: int = 0
+    error: str | None = None
+    last_synced_at: str | None = None
+    created_at: str
+
+
+class SourceListResponse(BaseModel):
+    """Body of ``GET /sources``."""
+
+    sources: list[SourceSummary]
+
+
+class ConversationCreateRequest(BaseModel):
+    """Body of ``POST /conversations``."""
+
+    # Optional explicit title; untitled chats get "New chat" and are
+    # auto-titled from the first user message.
+    title: str | None = None
+
+
+class MessageCreateRequest(BaseModel):
+    """Body of ``POST /conversations/{id}/messages``."""
+
+    # Only end-user-visible turns are persisted; system prompts are
+    # rebuilt per query and never stored.
+    role: Literal["user", "assistant"]
+    content: str = Field(min_length=1)
+    sources: list[QuerySource] = Field(default_factory=list)
+
+
+class MessageOut(BaseModel):
+    """One persisted message in a conversation detail response."""
+
+    id: str
+    role: str
+    content: str
+    sources: list[QuerySource] = Field(default_factory=list)
+    created_at: str
+
+
+class ConversationSummary(BaseModel):
+    """Sidebar row for one conversation."""
+
+    id: str
+    title: str
+    updated_at: str
+    message_count: int
+
+
+class ConversationListResponse(BaseModel):
+    """Body of ``GET /conversations``."""
+
+    conversations: list[ConversationSummary]
+
+
+class ConversationDetail(BaseModel):
+    """Body of ``GET /conversations/{id}`` — the full message history."""
+
+    id: str
+    title: str
+    created_at: str
+    messages: list[MessageOut]
+
+
+class GoogleDriveAuthUrlResponse(BaseModel):
+    """Response from `GET /google-drive/auth/url`."""
+
+    authorization_url: str
+
+
+class GoogleDriveAuthCallbackResponse(BaseModel):
+    """Response from the Google Drive OAuth callback endpoint."""
+
+    status: str
+    token_saved: bool
+    token_path: str
+
+
+class GoogleDriveStatusResponse(BaseModel):
+    """Response from `GET /google-drive/status`."""
+
+    connected: bool
+    token_path: str
+
+
+class WikiCompileResponse(BaseModel):
+    """Response from `POST /wiki/compile`."""
+
+    status: str
+    pages: int = 0
+    chunks: int = 0
+
+
+class WikiStatusResponse(BaseModel):
+    """Snapshot of the current wiki compiler lifecycle state."""
+
+    state: str
+    pages: int
+    chunks: int
+    last_compiled_at: str | None = None
+    error: str | None = None
+
+
+class WatcherStatusResponse(BaseModel):
+    """Snapshot of the opt-in folder watcher state."""
+
+    state: str
+    folder_path: str | None = None
+    last_event_path: str | None = None
+    error: str | None = None

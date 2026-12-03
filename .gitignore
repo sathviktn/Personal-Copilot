@@ -218,6 +218,7 @@ __marimo__/
 .streamlit/secrets.toml
 
 # Environment
+.local/
 .env
 *.env
 
@@ -244,3 +245,5 @@ infra/terraform/.terraform/
 infra/terraform/*.tfstate
 infra/terraform/*.tfstate.backup
 .DS_Store
+.deepeval/
+.claude/settings.local.json

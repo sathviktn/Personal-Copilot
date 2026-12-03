@@ -137,3 +137,40 @@ async def init_db() -> None:
         # ``run_sync`` is required because ``Base.metadata.create_all`` is a
         # sync API; SQLAlchemy gives us a sync ``Connection`` view here.
         await conn.run_sync(Base.metadata.create_all)
+        # Phase 2 is still local-first/pre-production, so we avoid a full
+        # Alembic migration stack. These idempotent ALTERs keep existing
+        # Phase 1 dev databases usable after pulling the branch.
+        await conn.execute(
+            text(
+                "ALTER TABLE chunks "
+                "ADD COLUMN IF NOT EXISTS namespace VARCHAR(32) NOT NULL "
+                "DEFAULT 'raw'"
+            )
+        )
+        await conn.execute(
+            text(
+                "ALTER TABLE chunks "
+                "ADD COLUMN IF NOT EXISTS file_hash VARCHAR(64) NOT NULL "
+                "DEFAULT ''"
+            )
+        )
+        # Phase 3 hybrid search: GIN index for the full-text leg. At
+        # personal-corpus scale a seq scan would also work, but the index
+        # keeps keyword queries flat as the corpus grows.
+        await conn.execute(
+            text(
+                "CREATE INDEX IF NOT EXISTS ix_chunks_content_fts "
+                "ON chunks USING gin(to_tsvector('english', content))"
+            )
+        )
+        # Multi-source dashboard: which SourceRecord produced this chunk.
+        # No FK constraint (see ChunkRecord.source_id docstring).
+        await conn.execute(
+            text("ALTER TABLE chunks ADD COLUMN IF NOT EXISTS source_id UUID")
+        )
+        await conn.execute(
+            text(
+                "CREATE INDEX IF NOT EXISTS ix_chunks_source_id "
+                "ON chunks (source_id)"
+            )
+        )

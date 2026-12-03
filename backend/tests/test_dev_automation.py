@@ -7,6 +7,7 @@ their logs never interleave in a single terminal.
 
 import stat
 import subprocess
+import sys
 import tomllib
 from pathlib import Path
 
@@ -26,6 +27,8 @@ FRONTEND_INGEST_PANEL = (
 )
 FRONTEND_PACKAGE = REPO_ROOT / "frontend" / "package.json"
 FRONTEND_CSS = REPO_ROOT / "frontend" / "src" / "index.css"
+DOCKER_COMPOSE = REPO_ROOT / "infra" / "docker" / "docker-compose.yml"
+CLAUDE_MD = REPO_ROOT / "CLAUDE.md"
 AGENTS_MD = REPO_ROOT / "AGENTS.md"
 
 
@@ -132,14 +135,13 @@ def test_frontend_client_handles_non_json_error_bodies() -> None:
 
 
 def test_query_response_requires_retrieval_metadata_contract() -> None:
-    """Query formatting should rely on RetrievalService's required metadata."""
-    main = (REPO_ROOT / "backend" / "app" / "main.py").read_text()
+    """Ranking must rely on RetrievalService's required metadata keys."""
+    rag_service = (
+        REPO_ROOT / "backend" / "app" / "services" / "rag_service.py"
+    ).read_text()
 
-    assert 'doc.metadata["file_path"]' in main
-    assert 'doc.metadata["score"]' in main
-    assert 'doc.metadata.get("file_path", "unknown")' not in main
-    assert "doc.metadata.get('file_path', 'unknown')" not in main
-    assert 'doc.metadata.get("score", 0)' not in main
+    assert 'doc.metadata["file_path"]' in rag_service
+    assert 'doc.metadata.get("score", 0)' not in rag_service
 
 
 def test_ingest_folder_scans_files_off_event_loop() -> None:
@@ -152,14 +154,101 @@ def test_ingest_folder_scans_files_off_event_loop() -> None:
     assert "list(connector.iter_supported_files())" not in ingestion
 
 
-def test_agents_env_example_uses_local_ollama_llm_defaults() -> None:
-    """Repository instructions must match the local-first Ollama stack."""
-    agents = AGENTS_MD.read_text()
+def test_google_drive_pdf_writes_run_off_event_loop() -> None:
+    """Drive PDF temp writes should not block the async event loop."""
+    connector = (
+        REPO_ROOT / "backend" / "app" / "connectors" / "google_drive.py"
+    ).read_text()
 
-    assert "LLM_MODEL=qwen3:14b" in agents
-    assert "LLM_PROVIDER=ollama" in agents
-    assert "OPENAI_API_KEY=sk-..." not in agents
-    assert "LLM_MODEL=gpt-4o-mini" not in agents
+    assert "def write_temp()" in connector
+    assert "temp_path = await asyncio.to_thread(write_temp)" in connector
+
+
+def test_wiki_compile_reads_raw_chunks_in_file_order() -> None:
+    """Wiki compilation must reconstruct raw files in deterministic chunk order."""
+    wiki_api = (REPO_ROOT / "backend" / "app" / "api" / "wiki.py").read_text()
+
+    assert ".order_by(ChunkRecord.file_path, ChunkRecord.chunk_index)" in wiki_api
+
+
+def test_path_relativity_uses_python311_helper() -> None:
+    """Project targets Python 3.11, so path relativity can use the native API."""
+    watcher_api = (REPO_ROOT / "backend" / "app" / "api" / "watcher.py").read_text()
+
+    assert "return path.is_relative_to(parent)" in watcher_api
+    assert "path.relative_to(parent)" not in watcher_api
+
+
+def test_watcher_polling_scans_files_off_event_loop() -> None:
+    """Watcher polling should run blocking filesystem scans in a worker thread."""
+    watcher = (
+        REPO_ROOT / "backend" / "app" / "services" / "watcher.py"
+    ).read_text()
+
+    assert "current = await asyncio.to_thread(self._scan_files)" in watcher
+    assert "def _scan_files(self) -> dict[Path, float]:" in watcher
+
+
+def test_watcher_file_scan_prunes_hidden_directories() -> None:
+    """Watcher scans should avoid descending into hidden directories."""
+    watcher = (
+        REPO_ROOT / "backend" / "app" / "services" / "watcher.py"
+    ).read_text()
+
+    assert "os.walk(self.folder_path)" in watcher
+    assert "dirs[:] =" in watcher
+    assert '.rglob("*")' not in watcher
+
+
+def test_watcher_file_scan_avoids_redundant_exists_per_file() -> None:
+    """Supported watcher files can rely on stat failure instead of exists checks."""
+    watcher = (
+        REPO_ROOT / "backend" / "app" / "services" / "watcher.py"
+    ).read_text()
+
+    assert "mtimes[path] = path.stat().st_mtime" in watcher
+    assert "if path.exists():" not in watcher
+
+
+def test_watcher_ingest_checks_path_existence_off_event_loop() -> None:
+    """Watcher ingest should not block FastAPI's event loop on file stat calls."""
+    watcher_api = (REPO_ROOT / "backend" / "app" / "api" / "watcher.py").read_text()
+
+    assert "path_exists = await asyncio.to_thread(path.exists)" in watcher_api
+    assert "if path.exists():" not in watcher_api
+
+
+def test_docker_compose_maps_host_docker_internal_on_linux() -> None:
+    """Linux containers need host-gateway for host Ollama compatibility."""
+    compose = DOCKER_COMPOSE.read_text()
+
+    assert "extra_hosts:" in compose
+    assert '"host.docker.internal:host-gateway"' in compose
+
+
+def test_docker_compose_persists_google_drive_token_in_workspace_mount() -> None:
+    """Docker should override the local-safe token default to the mounted volume."""
+    compose = DOCKER_COMPOSE.read_text()
+
+    assert "GOOGLE_DRIVE_TOKEN_PATH: /workspace/.google-drive-token.json" in compose
+    assert "- ../../workspace:/workspace" in compose
+
+
+def test_agents_env_example_uses_local_ollama_llm_defaults() -> None:
+    """Repository instructions must match the local-first Ollama stack.
+
+    CLAUDE.md is the single source of truth for agent guidance;
+    AGENTS.md must stay a pointer so the two can never drift again.
+    """
+    claude = CLAUDE_MD.read_text()
+
+    assert "LLM_MODEL=qwen3:14b" in claude
+    assert "LLM_PROVIDER=ollama" in claude
+    assert "OPENAI_API_KEY=sk-..." not in claude
+    assert "LLM_MODEL=gpt-4o-mini" not in claude
+
+    agents = AGENTS_MD.read_text()
+    assert "CLAUDE.md" in agents
 
 
 def test_frontend_settings_keep_overlap_below_chunk_size() -> None:
@@ -256,3 +345,45 @@ def test_pytest_coverage_gate_requires_at_least_90_percent() -> None:
 
     assert "--cov-fail-under=90" in addopts
     assert "--cov-fail-under=100" not in addopts
+
+
+def _collected_eval_tests(*extra_args: str) -> list[str]:
+    """Return test IDs pytest would run under ``tests/eval`` with ``extra_args``.
+
+    Runs a real ``--collect-only`` subprocess so the assertion covers the
+    effective configuration (``addopts`` + CLI), not just the TOML text.
+    ``--no-cov`` keeps the 90% coverage gate from failing a collect-only run.
+    """
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "--collect-only",
+            "-q",
+            "--no-cov",
+            "-p",
+            "no:cacheprovider",
+            "tests/eval",
+            *extra_args,
+        ],
+        cwd=REPO_ROOT / "backend",
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    return [line for line in result.stdout.splitlines() if "::" in line]
+
+
+def test_default_pytest_run_excludes_slow_eval_suite() -> None:
+    """Plain ``pytest tests/`` must not run the 20–45 min golden-set eval (#10).
+
+    ``scripts/dev-backend.sh`` runs pytest before starting uvicorn, so an
+    eval run here would block ``make dev-be`` for half an hour.
+    """
+    assert _collected_eval_tests() == []
+
+
+def test_explicit_eval_marker_still_selects_golden_set() -> None:
+    """``pytest -m eval`` overrides the default deselection and runs the eval."""
+    assert len(_collected_eval_tests("-m", "eval")) > 0

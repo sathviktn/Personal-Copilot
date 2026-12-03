@@ -7,7 +7,7 @@
  */
 import "@testing-library/jest-dom/vitest";
 
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -39,9 +39,28 @@ describe("App conversation async updates", () => {
       ollama: true,
       db: true,
     });
+    // Conversation persistence is exercised in useChat.test.ts; here it
+    // just needs to not hit the network.
+    vi.spyOn(api, "listConversations").mockResolvedValue({
+      conversations: [],
+    });
+    vi.spyOn(api, "createConversation").mockResolvedValue({
+      id: "backend-test-id",
+      title: "New chat",
+      updated_at: "2026-07-20T00:00:00Z",
+      message_count: 0,
+    });
+    vi.spyOn(api, "appendMessage").mockResolvedValue({
+      id: "msg-test-id",
+      role: "user",
+      content: "",
+      sources: [],
+      created_at: "2026-07-20T00:00:00Z",
+    });
   });
 
   afterEach(() => {
+    cleanup();
     vi.restoreAllMocks();
   });
 
@@ -80,7 +99,8 @@ describe("App conversation async updates", () => {
     );
     expect(screen.queryByText("Sat is an AI engineer.")).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: /who is sat/i }));
+    // ^ anchor: the row's delete button is also named "…Who is Sat?".
+    await user.click(screen.getByRole("button", { name: /^who is sat/i }));
 
     const transcript = screen.getByText("Sat is an AI engineer.").closest("main");
     expect(transcript).not.toBeNull();
@@ -104,5 +124,73 @@ describe("App conversation async updates", () => {
       { id: "active", title: "Active", messages: [], artifacts: [] },
       { id: "target", title: "Updated target", messages: [], artifacts: [] },
     ]);
+  });
+
+  it("does not create another blank chat when the current chat is still empty", async () => {
+    vi.spyOn(api, "query").mockResolvedValue({
+      answer: "unused",
+      sources: [],
+    });
+
+    render(<App />);
+
+    const user = userEvent.setup();
+    expect(screen.getAllByRole("button", { name: /^new chat/i })).toHaveLength(2);
+
+    await user.click(screen.getByRole("button", { name: /^new chat$/i }));
+
+    expect(screen.getAllByRole("button", { name: /^new chat/i })).toHaveLength(2);
+  });
+
+  it("shows a single ingest control that opens folder, file, and drive actions", async () => {
+    vi.spyOn(api, "query").mockResolvedValue({
+      answer: "unused",
+      sources: [],
+    });
+
+    render(<App />);
+    const user = userEvent.setup();
+
+    expect(screen.getAllByRole("button", { name: /ingest into this chat/i })).toHaveLength(1);
+    await user.click(screen.getByRole("button", { name: /ingest into this chat/i }));
+    expect(screen.getByRole("button", { name: /upload folder/i })).toBeVisible();
+    expect(screen.getByRole("button", { name: /upload files/i })).toBeVisible();
+    expect(screen.queryByRole("button", { name: /open google drive/i })).not.toBeInTheDocument();
+  });
+
+  it("hides google drive actions in a new chat while the feature is gated off", async () => {
+    vi.spyOn(api, "query").mockResolvedValue({
+      answer: "unused",
+      sources: [],
+    });
+
+    render(<App />);
+    const user = userEvent.setup();
+
+    expect(
+      screen.getByText("Ask anything about your documents"),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /^upload$/i }));
+    expect(screen.getByRole("button", { name: /upload folder/i })).toBeVisible();
+    expect(screen.getByRole("button", { name: /upload files/i })).toBeVisible();
+    expect(screen.queryByRole("button", { name: /upload google drive/i })).not.toBeInTheDocument();
+  });
+
+  it("toggles theme and persists the selection", async () => {
+    vi.spyOn(api, "query").mockResolvedValue({
+      answer: "unused",
+      sources: [],
+    });
+
+    render(<App />);
+    const user = userEvent.setup();
+
+    expect(screen.getByRole("button", { name: /switch to dark theme/i })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /switch to dark theme/i }));
+
+    expect(document.documentElement.dataset.theme).toBe("dark");
+    expect(localStorage.getItem("copilot_settings")).toContain('"theme":"dark"');
+    expect(screen.getByRole("button", { name: /switch to light theme/i })).toBeInTheDocument();
   });
 });

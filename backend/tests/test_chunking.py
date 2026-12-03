@@ -108,6 +108,15 @@ def test_chunk_settings_defaults_match_documented_env_values() -> None:
     assert settings.chunk_overlap == 50
 
 
+def test_google_drive_token_default_uses_local_workspace() -> None:
+    """Default Drive token path should work outside Docker without root writes."""
+    from app.core.config import Settings
+
+    settings = Settings(_env_file=None)
+
+    assert settings.google_drive_token_path == "./workspace/.google-drive-token.json"
+
+
 def test_settings_exposes_configurable_cors_origins() -> None:
     """CORS origins should be configurable without editing FastAPI wiring."""
     from app.core.config import Settings

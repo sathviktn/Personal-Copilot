@@ -1,0 +1,415 @@
+"""Ingestion endpoints: typed folder/Drive ingest, browser upload, status.
+
+Owns the process-local ingest job state (an :class:`IngestStatusStore`
+built on the shared :class:`~app.core.jobs.StatusStore`) and the
+background-task wrappers FastAPI schedules. Successful local-folder
+ingests auto-start the watcher and request the debounced wiki compile
+(a no-op unless ``WIKI_AUTO_COMPILE_ENABLED`` is set) —
+those cross-feature calls go through the :mod:`app.api.watcher` and
+:mod:`app.api.wiki` module attributes so each module stays independently
+patchable in tests.
+"""
+
+import asyncio
+import logging
+import shutil
+import tempfile
+from copy import deepcopy
+from pathlib import Path, PureWindowsPath
+
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    File,
+    Form,
+    HTTPException,
+    UploadFile,
+)
+
+from app.api import watcher, wiki
+from app.api.google_drive import _require_google_drive_enabled
+from app.connectors.local_folder import SUPPORTED_SUFFIXES as SUPPORTED_UPLOAD_SUFFIXES
+from app.core.config import settings
+from app.core.jobs import StatusStore
+from app.models.schemas import (
+    GoogleDriveSourceConfig,
+    IngestRequest,
+    LocalSourceConfig,
+)
+from app.services.ingestion import IngestService
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter()
+
+UPLOAD_TEMP_PREFIX = "personal-copilot-upload-"
+
+
+class IngestStatusStore(StatusStore):
+    """Status store with domain methods matching the `/ingest/status` contract."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            {
+                "state": "idle",
+                "progress": 0,
+                "folder_label": None,
+                "documents": 0,
+                "documents_done": 0,
+                "chunks": 0,
+                "files": [],
+                "error": None,
+            }
+        )
+
+    def reset_running(self, folder_label: str | None = None) -> None:
+        """Force-start a new job, clearing artifacts from the previous one."""
+        self.reset(state="running", folder_label=folder_label)
+
+    def start_running(self, folder_label: str | None = None) -> bool:
+        """Start a job only if no other ingest is currently running."""
+        with self._lock:
+            if self._status["state"] == "running":
+                return False
+            self.reset(state="running", folder_label=folder_label)
+            return True
+
+    def set_initial_files(self, files: list[dict]) -> None:
+        """Record upload files that were rejected before ingestion started."""
+        self.update(files=deepcopy(files))
+
+    def mark_scanned(self, total: int) -> None:
+        """Record the file count discovered by the connector scan step."""
+        self.update(documents=total, progress=5)
+
+    def mark_progress(self, done: int, total: int) -> None:
+        """Move the progress bar through the embedding phase."""
+        with self._lock:
+            self._status["documents_done"] = done
+            self._status["documents"] = total
+            if total > 0:
+                self._status["progress"] = 5 + int((done / total) * 90)
+
+    def complete(self, result: dict) -> None:
+        """Store final service counts for a normal folder ingest."""
+        self.update(
+            state="done",
+            progress=100,
+            documents=result["documents"],
+            documents_done=result["documents"],
+            chunks=result["chunks"],
+            files=deepcopy(result.get("files", [])),
+            error=None,
+        )
+
+    def complete_uploaded(self, files: list[dict]) -> None:
+        """Store final counts for an uploaded folder ingest."""
+        failed = [item for item in files if item["status"] == "failed"]
+        self.update(
+            state="done" if not failed else "error",
+            progress=100,
+            documents=sum(1 for item in files if item["status"] == "ingested"),
+            documents_done=len(files),
+            chunks=sum(item["chunks"] for item in files),
+            files=deepcopy(files),
+            error=None
+            if not failed
+            else f"{len(failed)} file(s) could not be ingested",
+        )
+
+    def fail(self, error: str) -> None:
+        """Surface a background-task failure on the polling endpoint."""
+        self.update(state="error", error=error)
+
+
+# Process-local ingestion state. The app is single-process and
+# single-user, so a lightweight in-memory store is enough.
+_ingest_status = IngestStatusStore()
+
+
+async def _cleanup_orphan_upload_dirs() -> None:
+    """Remove temp upload folders left behind by interrupted server processes."""
+    temp_root = Path(tempfile.gettempdir())
+    for path in temp_root.glob(f"{UPLOAD_TEMP_PREFIX}*"):
+        if path.is_dir():
+            await asyncio.to_thread(shutil.rmtree, path, ignore_errors=True)
+
+
+def _on_progress(file_path: str, done: int, total: int) -> None:
+    """Progress callback handed to :meth:`IngestService.ingest_folder`.
+
+    Two event shapes:
+
+    * ``file_path == "scanned"`` is the post-scan event: we now know the
+      total file count, so we can jump the progress bar to 5%.
+    * Otherwise it's a real path with ``done`` files complete out of
+      ``total``; we map this linearly onto the 5–95% band so the bar
+      reserves the last 5% for the database write at the end.
+    """
+    if file_path == "scanned":
+        _ingest_status.mark_scanned(total)
+        return
+    _ingest_status.mark_progress(done, total)
+
+
+async def _run_ingest(
+    req_or_folder: IngestRequest | str,
+    source_type: str | None = None,
+) -> None:
+    """Background-task wrapper around :meth:`IngestService.ingest_folder`.
+
+    Maintains the process-local status store end-to-end. The wrapper is
+    what FastAPI schedules via ``BackgroundTasks``; the actual business
+    logic stays in :class:`~app.services.ingestion.IngestService` so
+    tests can drive it without an HTTP boundary.
+    """
+    log_target: object = req_or_folder
+    try:
+        watched_folder: str | None = None
+        if isinstance(req_or_folder, IngestRequest):
+            log_target = req_or_folder.source
+            result = await IngestService().ingest_source(
+                req_or_folder.source,
+                progress=_on_progress,
+            )
+            if isinstance(req_or_folder.source, LocalSourceConfig):
+                watched_folder = req_or_folder.source.folder_path
+        else:
+            result = await IngestService().ingest_folder(
+                req_or_folder,
+                source_type or "local",
+                progress=_on_progress,
+            )
+            log_target = req_or_folder
+            if (source_type or "local") == "local":
+                watched_folder = req_or_folder
+        _ingest_status.complete(result)
+        if watched_folder is not None:
+            watcher._ensure_watcher_for_folder(watched_folder)
+        wiki._schedule_wiki_compile()
+    except Exception as exc:
+        # Catch-all because this is a background task: an uncaught
+        # exception here would vanish into the FastAPI event loop with
+        # no way for the user to see what went wrong. We log the
+        # traceback AND surface the short ``str(exc)`` on the polling
+        # endpoint so the UI can show it inline.
+        logger.exception("ingest failed for %s", log_target)
+        _ingest_status.fail(str(exc))
+
+
+async def _run_uploaded_ingest(
+    folder_path: str,
+    folder_label: str,
+    initial_files: list[dict],
+    chunk_size: int | None = None,
+    chunk_overlap: int | None = None,
+) -> None:
+    """Ingest a temporary upload folder, then remove the temp tree.
+
+    Browser folder pickers provide file bytes and relative paths, not an
+    absolute host path. The upload endpoint writes those bytes into a
+    temporary folder and this task runs the normal local-folder ingest
+    over that tree.
+    """
+    try:
+        result = await IngestService().ingest_folder(
+            folder_path,
+            "local",
+            progress=_on_progress,
+            chunk_size=chunk_size,
+            chunk_overlap=chunk_overlap,
+        )
+        files = [*initial_files, *result.get("files", [])]
+        _ingest_status.complete_uploaded(files)
+        wiki._schedule_wiki_compile()
+    except Exception as exc:
+        logger.exception("uploaded ingest failed for %s", folder_label)
+        _ingest_status.fail(str(exc))
+    finally:
+        await asyncio.to_thread(shutil.rmtree, folder_path, ignore_errors=True)
+
+
+def _safe_relative_path(path: str) -> Path | None:
+    """Return a safe relative path for uploaded files, or ``None``.
+
+    Browsers send `webkitRelativePath` for folder uploads. We reject
+    absolute paths and parent traversal so a malicious client cannot
+    write outside the temporary ingest folder.
+    """
+    if not path.strip() or path == ".":
+        return None
+    normalized_path = path.replace("\\", "/")
+    if normalized_path.startswith("/"):
+        return None
+    windows_candidate = PureWindowsPath(normalized_path)
+    if windows_candidate.drive or windows_candidate.anchor:
+        return None
+    candidate = Path(normalized_path)
+    if candidate.is_absolute() or candidate.anchor or ".." in candidate.parts:
+        return None
+    return candidate
+
+
+def _save_upload_file(upload: UploadFile, destination: Path, max_bytes: int) -> None:
+    """Stream one uploaded file to disk while enforcing a byte limit.
+
+    Runs inside ``asyncio.to_thread`` because it performs blocking file
+    I/O. The function never materializes the whole upload in memory.
+    """
+    bytes_written = 0
+    upload.file.seek(0)
+    try:
+        with destination.open("wb") as output:
+            while chunk := upload.file.read(1024 * 1024):
+                bytes_written += len(chunk)
+                if bytes_written > max_bytes:
+                    raise ValueError("file too large")
+                output.write(chunk)
+    except Exception:
+        destination.unlink(missing_ok=True)
+        raise
+
+
+def _effective_chunk_settings(
+    chunk_size: int | None, chunk_overlap: int | None
+) -> tuple[int, int]:
+    """Resolve optional upload chunk settings against configured defaults."""
+    effective_size = (
+        chunk_size if isinstance(chunk_size, int) else settings.chunk_size
+    )
+    effective_overlap = (
+        chunk_overlap if isinstance(chunk_overlap, int) else settings.chunk_overlap
+    )
+    return effective_size, effective_overlap
+
+
+@router.post("/ingest")
+async def ingest(req: IngestRequest, background: BackgroundTasks) -> dict:
+    """Kick off a re-ingest and return immediately.
+
+    The actual work runs in a ``BackgroundTask`` so the HTTP request
+    doesn't block on a multi-minute ingest. The frontend then polls
+    ``/ingest/status`` for progress.
+    """
+    folder_label = getattr(req.source, "folder_path", None)
+    if isinstance(req.source, GoogleDriveSourceConfig):
+        _require_google_drive_enabled()
+        folder_label = f"Google Drive: {req.source.folder_id}"
+    if not _ingest_status.start_running(folder_label):
+        raise HTTPException(
+            status_code=409,
+            detail="An ingestion job is already running",
+        )
+    background.add_task(_run_ingest, req)
+    return {"status": "started"}
+
+
+@router.post("/ingest/upload")
+async def ingest_upload(
+    background: BackgroundTasks,
+    folder_label: str = Form("Selected folder"),
+    relative_paths: list[str] = Form(default=[]),
+    files: list[UploadFile] = File(...),
+    chunk_size: int | None = Form(default=None),
+    chunk_overlap: int | None = Form(default=None),
+) -> dict:
+    """Accept browser-selected folder files and start an ingest job.
+
+    The frontend sends every selected file plus its relative path inside
+    the folder. Unsupported formats are reported as failed artifacts so
+    the user can see exactly what was skipped.
+    """
+    effective_size, effective_overlap = _effective_chunk_settings(
+        chunk_size, chunk_overlap
+    )
+    if effective_overlap >= effective_size:
+        raise HTTPException(
+            status_code=400,
+            detail="chunk_overlap must be smaller than chunk_size",
+        )
+
+    if not _ingest_status.start_running(folder_label):
+        raise HTTPException(
+            status_code=409,
+            detail="An ingestion job is already running",
+        )
+    tmp_root = Path(tempfile.mkdtemp(prefix=UPLOAD_TEMP_PREFIX))
+    initial_files: list[dict] = []
+    max_upload_bytes = settings.max_upload_file_mb * 1024 * 1024
+
+    try:
+        for index, upload in enumerate(files):
+            raw_relative = (
+                relative_paths[index]
+                if index < len(relative_paths)
+                else upload.filename or f"file-{index}"
+            )
+            relative = _safe_relative_path(raw_relative)
+            if relative is None:
+                initial_files.append(
+                    {
+                        "file_path": raw_relative,
+                        "status": "failed",
+                        "chunks": 0,
+                        "error": "Unsafe file path",
+                    }
+                )
+                continue
+            if relative.suffix.lower() not in SUPPORTED_UPLOAD_SUFFIXES:
+                initial_files.append(
+                    {
+                        "file_path": str(relative),
+                        "status": "failed",
+                        "chunks": 0,
+                        "error": "Unsupported file type",
+                    }
+                )
+                continue
+            destination = tmp_root / relative
+            await asyncio.to_thread(
+                destination.parent.mkdir, parents=True, exist_ok=True
+            )
+            try:
+                await asyncio.to_thread(
+                    _save_upload_file, upload, destination, max_upload_bytes
+                )
+            except ValueError as exc:
+                if str(exc) != "file too large":
+                    raise
+                await asyncio.to_thread(destination.unlink, missing_ok=True)
+                initial_files.append(
+                    {
+                        "file_path": str(relative),
+                        "status": "failed",
+                        "chunks": 0,
+                        "error": (
+                            f"File exceeds {settings.max_upload_file_mb} MB limit"
+                        ),
+                    }
+                )
+    except Exception:
+        _ingest_status.fail("Upload staging failed")
+        await asyncio.to_thread(shutil.rmtree, tmp_root, ignore_errors=True)
+        raise
+
+    _ingest_status.set_initial_files(initial_files)
+    background.add_task(
+        _run_uploaded_ingest,
+        str(tmp_root),
+        folder_label,
+        initial_files,
+        chunk_size,
+        chunk_overlap,
+    )
+    return {"status": "started"}
+
+
+@router.get("/ingest/status")
+async def ingest_status() -> dict:
+    """Return a snapshot of the current ingest status.
+
+    Returns a deep copy so the caller can't mutate process-local status
+    by accident. The frontend polls this every second; cheap because the
+    dict is tiny and never touches the database.
+    """
+    return _ingest_status.snapshot()

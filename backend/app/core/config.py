@@ -26,6 +26,10 @@ from typing import Self
 from pydantic import AliasChoices, Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+# Surfaced in ``/health`` so the frontend can warn when API and UI fall
+# out of sync after a deploy. Bump on every breaking schema change.
+APP_VERSION = "0.5.0"
+
 
 class Settings(BaseSettings):
     """Strongly-typed settings object, populated from env vars / .env.
@@ -48,8 +52,8 @@ class Settings(BaseSettings):
     )
 
     # Characters per chunk fed into LangChain's character splitter. The
-    # default is intentionally small for Phase 1 demos; larger local
-    # corpora can raise CHUNK_SIZE without changing code.
+    # default is intentionally small for local demos; larger corpora can
+    # raise CHUNK_SIZE without changing code.
     chunk_size: int = Field(
         default=400,
         gt=0,
@@ -83,6 +87,34 @@ class Settings(BaseSettings):
         validation_alias=AliasChoices("RETRIEVAL_MIN_SCORE", "retrieval_min_score"),
     )
 
+    # Phase 3 hybrid search: run a Postgres full-text ranking beside the
+    # pgvector ranking and merge with Reciprocal Rank Fusion. On by
+    # default — exact identifiers (project names, acronyms) are common in
+    # personal corpora and dense embeddings alone miss them.
+    hybrid_search_enabled: bool = Field(
+        default=True,
+        validation_alias=AliasChoices(
+            "HYBRID_SEARCH_ENABLED", "hybrid_search_enabled"
+        ),
+    )
+
+    # RRF constant from Cormack et al. (SIGIR 2009). 60 is the published
+    # default and needs no tuning at personal-corpus scale.
+    rrf_k: int = Field(
+        default=60,
+        ge=1,
+        validation_alias=AliasChoices("RRF_K", "rrf_k"),
+    )
+
+    # Phase 3 HyDE (Gao et al., ACL 2023): embed an LLM-generated
+    # hypothetical answer instead of the raw question. Off by default —
+    # it adds one full LLM round-trip per query, which is a real latency
+    # cost on a local 14B model. Flip on to trade speed for recall.
+    hyde_enabled: bool = Field(
+        default=False,
+        validation_alias=AliasChoices("HYDE_ENABLED", "hyde_enabled"),
+    )
+
     # Maximum number of files embedded at the same time during folder
     # ingestion. Ollama runs locally, so a small cap improves throughput
     # without swamping the model server or opening too many DB sessions.
@@ -90,6 +122,30 @@ class Settings(BaseSettings):
         default=4,
         ge=1,
         validation_alias=AliasChoices("INGEST_CONCURRENCY", "ingest_concurrency"),
+    )
+
+    # Maximum number of wiki pages generated against Ollama at once. Wiki
+    # compilation fans out per source file, so this cap prevents one large
+    # corpus from flooding the local model server.
+    wiki_compile_concurrency: int = Field(
+        default=2,
+        ge=1,
+        validation_alias=AliasChoices(
+            "WIKI_COMPILE_CONCURRENCY", "wiki_compile_concurrency"
+        ),
+    )
+
+    # Off by default: an automatic wiki recompile after every ingest/watcher
+    # change queues chat prompts behind a local LLM job (wiki compilation
+    # fans out one generation call per source file against qwen3:14b).
+    # Raw-document RAG ingestion is unaffected either way; flip this on to
+    # get the old auto-refresh behaviour, or compile explicitly via
+    # ``POST /wiki/compile``.
+    wiki_auto_compile_enabled: bool = Field(
+        default=False,
+        validation_alias=AliasChoices(
+            "WIKI_AUTO_COMPILE_ENABLED", "wiki_auto_compile_enabled"
+        ),
     )
 
     # Base URL of the Ollama HTTP server (model serving + embeddings).
@@ -128,15 +184,62 @@ class Settings(BaseSettings):
         ),
     )
 
+    # Default local document root used by watcher/wiki endpoints when the
+    # caller does not supply a path. The frontend still sends explicit
+    # absolute paths for ingestion because browsers cannot reveal them.
+    docs_folder: str = Field(
+        default="./workspace",
+        validation_alias=AliasChoices("DOCS_FOLDER", "docs_folder"),
+    )
+
+    # Google Drive OAuth stays opt-in for Phase 2.x. Empty credentials
+    # keep the connector disabled while still allowing deterministic
+    # auth-service tests with explicitly injected values.
+    google_drive_client_id: str = Field(
+        default="",
+        validation_alias=AliasChoices(
+            "GOOGLE_CLIENT_ID", "google_drive_client_id"
+        ),
+    )
+    google_drive_client_secret: str = Field(
+        default="",
+        validation_alias=AliasChoices(
+            "GOOGLE_CLIENT_SECRET", "google_drive_client_secret"
+        ),
+    )
+    google_drive_redirect_uri: str = Field(
+        default="http://localhost:8000/google-drive/auth/callback",
+        validation_alias=AliasChoices(
+            "GOOGLE_REDIRECT_URI", "google_drive_redirect_uri"
+        ),
+    )
+    google_drive_token_path: str = Field(
+        default="./workspace/.google-drive-token.json",
+        validation_alias=AliasChoices(
+            "GOOGLE_DRIVE_TOKEN_PATH", "google_drive_token_path"
+        ),
+    )
+    google_drive_enabled: bool = Field(
+        default=False,
+        validation_alias=AliasChoices(
+            "GOOGLE_DRIVE_ENABLED", "google_drive_enabled"
+        ),
+    )
+
     # CORS origins allowed to call the local API. The default covers
-    # Vite's common dev ports on localhost and loopback; deployments can
-    # override this with a JSON list in ``CORS_ORIGINS``.
+    # Vite's common dev ports and the Docker Compose nginx frontend (:3000,
+    # see infra/docker/docker-compose.yml) on localhost and loopback;
+    # deployments can override this with a JSON list in ``CORS_ORIGINS``.
     cors_origins: list[str] = Field(
         default=[
+            "http://localhost:5175",
+            "http://127.0.0.1:5175",
             "http://localhost:5173",
             "http://localhost:5174",
             "http://127.0.0.1:5173",
             "http://127.0.0.1:5174",
+            "http://localhost:3000",
+            "http://127.0.0.1:3000",
         ],
         validation_alias=AliasChoices("CORS_ORIGINS", "cors_origins"),
     )
