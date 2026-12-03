@@ -95,9 +95,10 @@ Full design: [docs/proactive-assistant.md](../proactive-assistant.md).
   extraction golden set adds a second, measurable eval surface;
   everything stays local and deletable.
 - Negative: first external write-free-but-read-sensitive integration;
-  Google OAuth for a restricted scope has operational friction (see
-  "Open questions" in the design doc: testing-mode refresh tokens expire
-  after 7 days); local 14B extraction will make mistakes, so the UI must
+  Google OAuth for a restricted scope has operational friction — the app
+  deliberately stays in Google's "Testing" status, so refresh tokens
+  expire after 7 days and the user reconnects weekly (see "Decisions
+  (2026-12-03)" in the design doc); local 14B extraction will make mistakes, so the UI must
   ask rather than assert when confidence is low.
 - Reversal path: `GMAIL_ENABLED=false` (the default) disables the whole
   layer; the disconnect-and-delete action removes all of its data; the
