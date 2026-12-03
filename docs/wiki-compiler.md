@@ -67,7 +67,7 @@ Raw chunks keep `namespace = "raw"`.
 
 ## Query Behaviour
 
-`POST /query` asks the wiki namespace first. If no wiki chunks exist, or if the wiki answer is the exact refusal sentence, the API falls back to raw RAG. This keeps answers grounded and prevents a stale or sparse wiki from hiding useful raw evidence.
+`POST /query` asks the wiki namespace first. If no wiki chunks exist, or if the wiki answer is the exact refusal sentence, the API falls back to raw RAG. This keeps answers grounded and prevents a stale or sparse wiki from hiding useful raw evidence. `GET /wiki/status` reports `stale: true` when raw chunks are newer than the last compile (#52), and the sidebar shows a recompile hint.
 
 ## Related
 - [Architecture](architecture.md)

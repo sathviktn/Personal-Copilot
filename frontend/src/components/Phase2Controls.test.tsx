@@ -105,4 +105,50 @@ describe("Phase2Controls", () => {
 
     expect(api.wikiStatus).toHaveBeenCalledTimes(2);
   });
+
+  it("hints next to Compile wiki when raw documents changed since the last compile (#52)", async () => {
+    vi.spyOn(api, "wikiStatus").mockResolvedValue({
+      ...wikiStatus,
+      state: "done",
+      stale: true,
+      raw_updated_at: "2026-12-03T05:00:00+00:00",
+      wiki_updated_at: "2026-12-01T05:00:00+00:00",
+    });
+    vi.spyOn(api, "watcherStatus").mockResolvedValue(watcherStatus);
+
+    render(<Phase2Controls />);
+
+    const hint = await screen.findByRole("note");
+    expect(hint).toHaveTextContent("Wiki is out of date");
+    expect(hint).toHaveTextContent("documents changed since the last compile");
+  });
+
+  it("says the wiki was never built when there are documents but no wiki", async () => {
+    vi.spyOn(api, "wikiStatus").mockResolvedValue({
+      ...wikiStatus,
+      stale: true,
+      raw_updated_at: "2026-12-03T05:00:00+00:00",
+      wiki_updated_at: null,
+    });
+    vi.spyOn(api, "watcherStatus").mockResolvedValue(watcherStatus);
+
+    render(<Phase2Controls />);
+
+    expect(await screen.findByRole("note")).toHaveTextContent("not compiled yet");
+  });
+
+  it("shows no hint when the wiki is fresh, unknown, or compiling", async () => {
+    for (const status of [
+      { ...wikiStatus, stale: false },
+      { ...wikiStatus, stale: null },
+      { ...wikiStatus, state: "running" as const, stale: true },
+    ]) {
+      vi.spyOn(api, "wikiStatus").mockResolvedValue(status);
+      vi.spyOn(api, "watcherStatus").mockResolvedValue(watcherStatus);
+      render(<Phase2Controls />);
+      await screen.findAllByText(status.state);
+      expect(screen.queryByRole("note")).not.toBeInTheDocument();
+      cleanup();
+    }
+  });
 });

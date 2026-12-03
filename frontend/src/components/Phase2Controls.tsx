@@ -152,6 +152,15 @@ export function Phase2Controls({ theme = "light" }: { theme?: ThemeMode }) {
           )}
           {wikiRunning ? "Compiling wiki…" : "Compile wiki"}
         </button>
+        {wiki?.stale === true && !wikiRunning && (
+          // #52: with auto-compile off (default), wiki-first answers can lag
+          // behind the raw documents; say so right next to the fix.
+          <p role="note" className={dark ? "text-[11px] text-amber-400" : "text-[11px] text-amber-700"}>
+            {wiki.wiki_updated_at
+              ? "Wiki is out of date: documents changed since the last compile."
+              : "Wiki not compiled yet: compile to use it for answers."}
+          </p>
+        )}
 
         <button
           type="button"
