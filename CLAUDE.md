@@ -278,7 +278,7 @@ development, iteration speed, and retrieval quality — not infrastructure bread
 | Phase | What gets built | Key skills demonstrated |
 |---|---|---|
 | 1 — Foundation | TDD ingestion + RAG + FastAPI + React + Docker Compose + CI | LangChain, pgvector, TDD, FastAPI, Docker |
-| 2 — Consolidate & Complete (current) | LLM Wiki layer + watcher with debounced wiki auto-compile + local upload + experimental Google Drive connector + conversation persistence (PostgreSQL) + doc/code consolidation + small DeepEval golden set | Karpathy Wiki pattern, pragmatic descoping, eval-driven development |
+| 2 — Consolidate & Complete (current) | LLM Wiki layer + watcher with opt-in debounced wiki auto-compile + local upload + experimental Google Drive connector + conversation persistence (PostgreSQL) + doc/code consolidation + small DeepEval golden set | Karpathy Wiki pattern, pragmatic descoping, eval-driven development |
 | 3 — Retrieval Quality (core shipped) | Hybrid full-text + vector search with RRF ✔; HyDE behind a flag ✔; golden set as regression gate; cross-encoder reranking only if the golden set proves it's needed | Hybrid retrieval, evaluation, evidence-driven tuning |
 
 Cut deliberately (ADR-007): Terraform, Qdrant/BGE-M3 swap, ElevenLabs TTS

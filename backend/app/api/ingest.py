@@ -3,7 +3,8 @@
 Owns the process-local ingest job state (an :class:`IngestStatusStore`
 built on the shared :class:`~app.core.jobs.StatusStore`) and the
 background-task wrappers FastAPI schedules. Successful local-folder
-ingests auto-start the watcher and schedule the debounced wiki compile —
+ingests auto-start the watcher and request the debounced wiki compile
+(a no-op unless ``WIKI_AUTO_COMPILE_ENABLED`` is set) —
 those cross-feature calls go through the :mod:`app.api.watcher` and
 :mod:`app.api.wiki` module attributes so each module stays independently
 patchable in tests.

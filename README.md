@@ -57,7 +57,7 @@ flowchart LR
     subgraph Backend[FastAPI monolith]
         C[Connectors] --> CH[Chunker<br/>400 chars / 50 overlap]
         CH --> E[nomic-embed-text<br/>via Ollama]
-        WC[🪄 Wiki Compiler<br/>debounced auto-compile]
+        WC[🪄 Wiki Compiler<br/>on demand / opt-in auto-compile]
         R[Retrieval<br/>cosine top-k] --> RS[RagService<br/>wiki-first → raw fallback]
         RS --> LLM[qwen3:14b<br/>via Ollama<br/>strict grounding prompt]
         FW[👁 Folder watcher<br/>mtime polling] -.re-ingest.-> C
@@ -227,7 +227,7 @@ Deliberately collapsed from six phases to three after an architecture review ([A
 | Phase | Ships | Status |
 |---|---|---|
 | **1 — Foundation** | TDD ingestion + RAG + FastAPI + React + Docker Compose + CI | ✅ shipped |
-| **2 — Consolidate & Complete** | LLM Wiki layer, watcher with debounced wiki auto-compile, browser upload + experimental Drive connector, conversation persistence, golden-set evaluation, doc/code consolidation | ✅ core shipped |
+| **2 — Consolidate & Complete** | LLM Wiki layer, watcher with opt-in debounced wiki auto-compile, browser upload + experimental Drive connector, conversation persistence, golden-set evaluation, doc/code consolidation | ✅ core shipped |
 | **3 — Retrieval Quality** | Hybrid search (Postgres full-text + pgvector merged with Reciprocal Rank Fusion) ✔, optional HyDE flag ✔, eval-gated cross-encoder reranking (only if the golden set proves it's needed) | ✅ core shipped |
 
 Cut on purpose: Terraform, Qdrant/BGE-M3 migration, ElevenLabs TTS (cloud TTS contradicts local-first; any future voice will be local-only). Kubernetes survives only as a possible one-weekend portfolio demo, never a phase.

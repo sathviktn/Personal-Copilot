@@ -4,7 +4,8 @@ Owns the wiki compiler's process-local state: a :class:`StatusStore`
 for the ``/wiki/status`` contract, a queued-follow-up flag so a compile
 requested mid-run happens exactly once afterwards, and a
 :class:`SingletonTask` implementing the debounce that the watcher and
-ingest flows use to auto-refresh the wiki after changes settle.
+ingest flows use to auto-refresh the wiki after changes settle — only
+when ``WIKI_AUTO_COMPILE_ENABLED`` is set (default off, #7).
 """
 
 import asyncio
