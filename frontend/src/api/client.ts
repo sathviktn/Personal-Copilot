@@ -572,3 +572,105 @@ export const api = {
   deleteSource: (id: string) =>
     request<null>(`/sources/${id}`, { method: "DELETE" }),
 };
+
+// ---------------------------------------------------------------------------
+// Reminders (#79)
+//
+// Mirrors the "Reminders (#79)" block in `backend/app/models/schemas.py` and
+// the Reminders section of `docs/api.md`. Kept as its own block (and its own
+// `remindersApi` object) so it merges independently of the `api` object above;
+// an object rather than bare functions so hook tests can `vi.spyOn` it.
+// ---------------------------------------------------------------------------
+
+/** Reminder lifecycle state; planner owns the first three, the user the rest. */
+export type ReminderState =
+  | "needs_review"
+  | "scheduled"
+  | "due"
+  | "done"
+  | "dismissed"
+  | "snoozed";
+
+/** One reminder for the Upcoming panel, joined with its email fact (citation). */
+export interface Reminder {
+  id: string;
+  /** The `email_facts` row this reminder was planned from. */
+  fact_id: string;
+  /** e.g. "Southbank Energy: AUD 184.20 due 18 Dec 2026 (autopay)". */
+  title: string;
+  state: ReminderState;
+  /** `YYYY-MM-DD`. For an undated `needs_review` bill: the day the email arrived. */
+  due_date: string;
+  /** ISO-8601 UTC instant the reminder surfaces (09:00 Melbourne, day before by default). */
+  remind_at: string;
+  /** ISO-8601 UTC; set while `snoozed`, `null` otherwise. */
+  snooze_until: string | null;
+  /** The due date had passed (local date) when last planned/confirmed/edited. */
+  overdue: boolean;
+  is_autopay: boolean;
+  payee: string | null;
+  /** Decimal string with two places ("184.20") — never a float. */
+  amount: string | null;
+  /** ISO 4217, upper-case. */
+  currency: string | null;
+  /** Validator band: "low" facts start in `needs_review`. */
+  confidence: "high" | "low";
+  /** Verbatim sentence from the email that grounds the amount/date. */
+  evidence: string;
+  sender: string;
+  subject: string;
+  /** ISO-8601 UTC. */
+  received_at: string;
+  /** Gmail ids, for an "open in Gmail" link. */
+  gmail_message_id: string;
+  gmail_thread_id: string;
+  created_at: string;
+  updated_at: string;
+}
+
+/** Response of `GET /reminders`, ordered by `remind_at`. */
+export interface ReminderListResponse {
+  reminders: Reminder[];
+}
+
+/**
+ * Body of `PATCH /reminders/{id}`, discriminated on `action`.
+ *
+ * `edit` fields are optional but at least one is required; `snooze_until`
+ * must include a UTC offset and be in the future (else 422). Invalid state
+ * transitions come back as a 409 `ApiError` whose message is readable.
+ */
+export type ReminderUpdateRequest =
+  | { action: "confirm" }
+  | {
+      action: "edit";
+      payee?: string;
+      /** Decimal string, e.g. "199.95". */
+      amount?: string;
+      currency?: string;
+      /** `YYYY-MM-DD`. */
+      due_date?: string;
+    }
+  | { action: "done" }
+  | { action: "dismiss" }
+  | { action: "snooze"; snooze_until: string };
+
+/** Typed helpers for the Reminders endpoints. */
+export const remindersApi = {
+  /** List reminders; no `states` = everything except `dismissed`. */
+  listReminders: (states: ReminderState[] = []) => {
+    const params = new URLSearchParams();
+    for (const state of states) params.append("state", state);
+    const query = params.toString();
+    return request<ReminderListResponse>(
+      query ? `/reminders?${query}` : "/reminders",
+    );
+  },
+
+  /** Apply one action (confirm/edit/done/dismiss/snooze); returns the updated row. */
+  updateReminder: (id: string, req: ReminderUpdateRequest) =>
+    request<Reminder>(`/reminders/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify(req),
+    }),
+};

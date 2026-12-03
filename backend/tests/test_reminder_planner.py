@@ -462,3 +462,72 @@ async def test_amount_change_replaces_stale_reminder(plan_session) -> None:
     rows = await reminders_for(plan_session, fact_id)
     assert [r.id for r in rows] == [new.id]
     assert "190.00" in new.title
+
+
+# ---------------------------------------------------------------------------
+# Public timing/identity helpers shared with the Reminders API (#79)
+# ---------------------------------------------------------------------------
+
+
+def _bill(**overrides: Any) -> EmailFactRecord:
+    """In-memory (unsaved) bill fact for the pure helpers below."""
+    fields: dict[str, Any] = {
+        "payee": "Southbank Energy",
+        "amount": Decimal("184.20"),
+        "currency": "AUD",
+        "due_date": date(2026, 12, 18),
+        "is_autopay": False,
+    }
+    fields.update(overrides)
+    return EmailFactRecord(**fields)
+
+
+def test_timing_for_future_bill_is_scheduled() -> None:
+    planner = ReminderPlanner(clock=fixed_clock(NOW))
+
+    timing = planner.timing_for(date(2026, 12, 18))
+
+    assert timing.remind_at == datetime(2026, 12, 16, 22, 0, tzinfo=UTC)
+    assert timing.state == "scheduled"
+    assert timing.overdue is False
+
+
+def test_timing_for_passed_remind_time_is_due_not_overdue() -> None:
+    planner = ReminderPlanner(clock=fixed_clock(NOW))
+
+    timing = planner.timing_for(date(2026, 12, 4))
+
+    assert (timing.state, timing.overdue) == ("due", False)
+
+
+def test_timing_for_past_due_date_is_due_and_overdue() -> None:
+    planner = ReminderPlanner(clock=fixed_clock(NOW))
+
+    timing = planner.timing_for(date(2026, 12, 2))
+
+    assert (timing.state, timing.overdue) == ("due", True)
+
+
+def test_fact_dedupe_key_uses_content_when_complete() -> None:
+    from app.services.reminder_planner import fact_dedupe_key
+
+    assert fact_dedupe_key(_bill()) == dedupe_key(
+        "Southbank Energy", Decimal("184.20"), "AUD", date(2026, 12, 18)
+    )
+
+
+def test_fact_dedupe_key_falls_back_to_fact_id() -> None:
+    from app.services.reminder_planner import fact_dedupe_key
+
+    fact = _bill(amount=None, id=UUID("00000000-0000-0000-0000-000000000079"))
+
+    assert fact_dedupe_key(fact) == "fact:00000000-0000-0000-0000-000000000079"
+
+
+def test_fact_title_formats_money_date_and_autopay() -> None:
+    from app.services.reminder_planner import fact_title
+
+    assert (
+        fact_title(_bill(is_autopay=True))
+        == "Southbank Energy: AUD 184.20 due 18 Dec 2026 (autopay)"
+    )

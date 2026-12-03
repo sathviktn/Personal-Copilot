@@ -271,6 +271,17 @@ LLM errors propagate so the history cursor does not advance.
 | GET | `/reminders?state=…` | list for the panel (due, upcoming, needs_review) |
 | PATCH | `/reminders/{id}` | confirm / edit fields / mark done / dismiss / snooze |
 
+Reminders routes shipped in #79 (`app/api/reminders.py`; contract in
+[api.md](api.md#reminders-endpoints)). The transition table is data
+(`ALLOWED_FROM`): `confirm` only from `needs_review`; `edit`/`done`/`dismiss`
+from any open state; `snooze` only once confirmed, so the scheduler's
+`snoozed → due` flip can never skip review; `done`/`dismissed` are terminal.
+Anything else is a 409. `confirm` and `edit` reuse the planner's
+`ReminderPlanner.timing_for`, so user actions schedule exactly like the
+pipeline. `edit` corrects the email fact (payee/amount/currency/due date live
+there) and recomputes the reminder's title, dedupe key, `remind_at` and
+`overdue`; an edit that collides with another reminder's key is a 409.
+
 ### 7. Frontend
 
 - `useReminders` hook (polls `/reminders` every 60 s, same style as

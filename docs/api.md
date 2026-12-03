@@ -268,6 +268,64 @@ DELETE /conversations/{id}                 -> 204 (messages cascade)
 - The first user message auto-titles an untitled chat (truncated to 60 chars).
 - `sources` stores the citation payload of assistant turns for redisplay.
 
+## Reminders Endpoints
+
+Bill reminders planned from Gmail facts ([ADR-009](adr/adr-009-proactive-assistant.md), [design §5–6](proactive-assistant.md), #79). These routes are always mounted; with Gmail disabled the list is simply empty. Each item is a reminder joined with the `email_facts` row that grounds it, so the UI can show the evidence quote and open the original email.
+
+```http
+GET   /reminders                              -> {"reminders": [...]} ordered by remind_at (every state except dismissed)
+GET   /reminders?state=due&state=needs_review -> filter; repeat the param or comma-separate (?state=due,needs_review)
+PATCH /reminders/{id}                         {"action": ...} -> 200 updated reminder
+```
+
+```json
+{
+  "id": "4f0c…",
+  "fact_id": "a81e…",
+  "title": "Southbank Energy: AUD 184.20 due 18 Dec 2026 (autopay)",
+  "state": "scheduled",
+  "due_date": "2026-12-18",
+  "remind_at": "2026-12-16T22:00:00Z",
+  "snooze_until": null,
+  "overdue": false,
+  "is_autopay": true,
+  "payee": "Southbank Energy",
+  "amount": "184.20",
+  "currency": "AUD",
+  "confidence": "high",
+  "evidence": "Total amount due: $184.20 by 18 December 2026",
+  "sender": "billing@southbank.example.com.au",
+  "subject": "Your December bill",
+  "received_at": "2026-12-01T03:00:00Z",
+  "gmail_message_id": "18c2…",
+  "gmail_thread_id": "18c1…",
+  "created_at": "2026-12-01T03:00:05Z",
+  "updated_at": "2026-12-01T03:00:05Z"
+}
+```
+
+- `state` is `needs_review` | `scheduled` | `due` | `done` | `dismissed` | `snoozed`. An unknown `?state=` value is a `422`.
+- `amount` is a decimal **string** with two places so money never passes through a float; `payee`/`amount`/`currency` are `null` when the extractor couldn't read them.
+- `remind_at` is `REMINDER_LEAD_DAYS` before `due_date` at `REMINDER_TIME_OF_DAY` in `REMINDER_TIMEZONE` (default 09:00 Melbourne, the day before), returned in UTC. For a `needs_review` reminder with no due date, `due_date` is the day the email arrived and `remind_at` is when it was planned.
+- `overdue` means the due date had already passed (by the local date) when the reminder was last planned, confirmed or edited.
+
+`PATCH /reminders/{id}` takes one action, discriminated on `action`; unknown fields are rejected:
+
+| `action` | Body | Allowed from | Result |
+|---|---|---|---|
+| `confirm` | — | `needs_review` | `scheduled`, or `due` if `remind_at` has passed or the bill is overdue. `409` if the bill has no due date yet (edit it first). |
+| `edit` | any of `payee`, `amount`, `currency` (ISO 4217, case-insensitive), `due_date` | `needs_review`, `scheduled`, `due`, `snoozed` | Corrects the email fact, then recomputes `title`, `remind_at`, `overdue` and the dedupe key. `scheduled`/`due` are re-evaluated; `needs_review` and `snoozed` keep their state. `409` if the edited bill matches another reminder. |
+| `done` | — | `needs_review`, `scheduled`, `due`, `snoozed` | `done` (terminal); clears `snooze_until`. |
+| `dismiss` | — | `needs_review`, `scheduled`, `due`, `snoozed` | `dismissed` (terminal); hidden from the default list. |
+| `snooze` | `snooze_until` (ISO-8601 **with** offset) | `scheduled`, `due`, `snoozed` | `snoozed`; the scheduler flips it back to `due` once `snooze_until` passes. `422` if it isn't in the future or has no offset. |
+
+```json
+{"action": "edit", "amount": "199.95", "due_date": "2027-01-15"}
+{"action": "snooze", "snooze_until": "2026-12-05T22:00:00Z"}
+```
+
+Errors: `404 {"detail": "Reminder not found"}` for an unknown id; `409` with a readable `detail` (e.g. `"Cannot confirm a reminder that is 'done'; confirm is allowed from: needs_review"`) for a transition the state machine forbids; `422` for a malformed body. The row is locked for the update, so the scheduler tick can't race a user action.
+
 ## `POST /query`
 
 Embeds the question (or, with `HYDE_ENABLED=true`, an LLM-generated hypothetical answer passage), retrieves wiki chunks first, and asks the local LLM (`qwen3:14b`) to answer using only retrieved context. Retrieval is hybrid by default (`HYBRID_SEARCH_ENABLED=true`): the pgvector cosine ranking is fused with a Postgres full-text ranking via Reciprocal Rank Fusion, so exact identifiers match even when embedding similarity is weak. If the wiki layer is empty or refuses, the API falls back to raw chunks. If the answer still is not in context, it returns the exact refusal sentence.
