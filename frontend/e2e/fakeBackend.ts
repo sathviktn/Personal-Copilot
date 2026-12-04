@@ -214,8 +214,19 @@ export async function installFakeBackend(
       const key = `${method} ${pathname}`;
 
       switch (key) {
+        // Everything up and both models pulled (#207), so the first-run
+        // guide's readiness step reads "Ready".
         case "GET /health":
-          return json(route, { status: "ok", version: "e2e", ollama: true, db: true });
+          return json(route, {
+            status: "ok",
+            version: "e2e",
+            ollama: true,
+            db: true,
+            models: [
+              { role: "embedding", name: "nomic-embed-text", present: true },
+              { role: "chat", name: "qwen3:14b", present: true },
+            ],
+          });
         case "GET /wiki/status":
           return json(route, { state: "idle", pages: 0, chunks: 0, last_compiled_at: null, error: null });
         case "GET /watcher/status":

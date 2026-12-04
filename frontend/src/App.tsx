@@ -41,12 +41,21 @@
  * what was ingested from that chat, not a hard retrieval boundary. The
  * Sources dashboard is a separate, durable, global concept — connecting a
  * folder there is independent of which chat (if any) is open.
+ *
+ * First run (#207): while `useFirstRun` says the app has nothing indexed
+ * and no chats, the chat pane shows `FirstRunGuide` in place of its empty
+ * state. The shell feeds it `/health`, the knowledge summary and the
+ * shared `IngestPanel`'s status (mirrored through the Artifacts pane), and
+ * its buttons reuse the existing pickers, the Sources view and the
+ * composer, so the guide adds no second upload or chat path.
  */
 import { useEffect, useRef, useState } from "react";
 import { FileText, Menu } from "lucide-react";
 import type { IngestStatus } from "./api/client";
+import { conversationMessageCount } from "./conversationState";
 import { ArtifactPanel } from "./components/ArtifactPanel";
 import { ChatView } from "./components/ChatView";
+import { FirstRunGuide } from "./components/FirstRunGuide";
 import { GoogleDriveModal } from "./components/GoogleDriveModal";
 import { IndexedFilesPanel } from "./components/IndexedFilesPanel";
 import type { IngestPanelHandle } from "./components/IngestPanel";
@@ -57,6 +66,7 @@ import { ToastStack } from "./components/ToastStack";
 import { UpcomingPanel } from "./components/UpcomingPanel";
 import { useArtifactPane } from "./hooks/useArtifactPane";
 import { useChat } from "./hooks/useChat";
+import { useFirstRun } from "./hooks/useFirstRun";
 import { useGmail } from "./hooks/useGmail";
 import { GOOGLE_DRIVE_ENABLED, useGoogleDrive } from "./hooks/useGoogleDrive";
 import { useHealth } from "./hooks/useHealth";
@@ -100,6 +110,14 @@ function App() {
   // which keeps the experimental feature out of sight until it's confirmed.
   const gmail = useGmail(toasts.pushToast);
   const upcomingEnabled = gmail.status !== null;
+  // Mirrored from the shared IngestPanel for the first-run guide (#207).
+  const [ingestStatus, setIngestStatus] = useState<IngestStatus | null>(null);
+  const firstRun = useFirstRun({
+    knowledgeLoading: knowledge.loading,
+    summary: knowledge.summary,
+    knowledgeError: knowledge.error,
+    hasChats: chat.conversations.some((c) => conversationMessageCount(c) > 0),
+  });
   const artifacts = chat.activeConversation?.artifacts ?? [];
   const artifactPane = useArtifactPane(chat.activeId, artifacts.length);
   const drive = useGoogleDrive(ingestPanelRef, () => {
@@ -109,6 +127,15 @@ function App() {
     setEmptyUploadMenuOpen(false);
     artifactPane.setOpen(true);
   });
+
+  // The index isn't polled: if it failed to load (backend or database down),
+  // re-read it once health says the database is back, so the first-run
+  // guide can see whether anything is indexed.
+  const dbUp = health?.db === true;
+  const { refresh: refreshKnowledge, error: knowledgeError } = knowledge;
+  useEffect(() => {
+    if (dbUp && knowledgeError) void refreshKnowledge();
+  }, [dbUp, knowledgeError, refreshKnowledge]);
 
   // Escape closes the drawer: its backdrop covers the menu button, so
   // keyboard users need a way out that isn't a pointer tap.
@@ -309,6 +336,22 @@ function App() {
             onCloseEmptyUploadMenu={() => setEmptyUploadMenuOpen(false)}
             onOpenLocalUploadMenu={openLocalUploadMenu}
             onOpenGoogleDrive={drive.openModal}
+            firstRunGuide={
+              firstRun.visible ? (
+                <FirstRunGuide
+                  health={health}
+                  indexedFiles={knowledge.summary?.files ?? 0}
+                  files={knowledge.files}
+                  ingest={ingestStatus}
+                  theme={settings.theme}
+                  onChooseFolder={() => ingestPanelRef.current?.openFolderPicker()}
+                  onChooseFiles={() => ingestPanelRef.current?.openFilePicker()}
+                  onAddFolderPath={() => showView("sources")}
+                  onUsePrompt={chat.setInput}
+                  onDismiss={firstRun.dismiss}
+                />
+              ) : undefined
+            }
           />
         )}
       </main>
@@ -318,6 +361,7 @@ function App() {
         open={artifactPane.open}
         onOpenChange={artifactPane.setOpen}
         onIngestComplete={handleIngestComplete}
+        onIngestStatusChange={setIngestStatus}
         ingestPanelRef={ingestPanelRef}
         chunkSize={settings.chunkSize}
         chunkOverlap={settings.chunkOverlap}
