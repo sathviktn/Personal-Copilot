@@ -74,7 +74,6 @@ function renderPanel(overrides: Partial<UpcomingPanelProps> = {}) {
     groups: groups(),
     loading: false,
     error: null,
-    theme: "light",
     onAct: vi.fn().mockResolvedValue(true),
     onClose: vi.fn(),
     ...overrides,
@@ -579,7 +578,6 @@ describe("UpcomingPanel wired to useReminders", () => {
         groups={reminders.groups}
         loading={reminders.loading}
         error={reminders.error}
-        theme="light"
         onAct={reminders.act}
         onClose={() => {}}
       />

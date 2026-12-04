@@ -42,7 +42,6 @@ function setup(stats: AdminStats = STATS, admin: Partial<AdminApi> = {}) {
       admin={bound}
       stats={stats}
       sources={[]}
-      dark={false}
       onDone={onDone}
       describeError={describeError}
     />,

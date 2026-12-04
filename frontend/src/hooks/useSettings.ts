@@ -15,7 +15,7 @@
  * before #160 carry no `version`; in those, the old defaults are read as
  * "unset" so they stop silently overriding the backend.
  */
-import { useEffect, useState } from "react";
+import { useLayoutEffect, useState } from "react";
 import type { AppSettings } from "../components/SettingsPage";
 import { isDarkTheme } from "../theme";
 
@@ -83,8 +83,10 @@ export function useSettings(): UseSettingsResult {
   const [settings, setSettings] = useState<AppSettings>(loadSettings);
   const dark = isDarkTheme(settings.theme);
 
-  // Mirror the theme onto <html data-theme="..."> for global CSS hooks.
-  useEffect(() => {
+  // Mirror the theme onto <html data-theme="...">: the colour tokens in
+  // index.css switch on it. A layout effect runs before the first paint, so a
+  // dark-theme user never sees one frame of the light palette.
+  useLayoutEffect(() => {
     document.documentElement.dataset.theme = settings.theme;
   }, [settings.theme]);
 

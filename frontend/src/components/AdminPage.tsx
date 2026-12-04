@@ -19,8 +19,11 @@
  * (read-only, `AdminSections.tsx`) and Actions (destructive, typed
  * confirmation, `AdminActions.tsx`). A conversation's answer links to its
  * trace and a trace back to its conversation.
+ *
+ * Styling uses theme tokens (`ui/styles`), so it reads as the same product
+ * as the chat app: `dark` from `useSettings` only picks the Sun/Moon icon.
  */
-import { Lock, Loader2, Moon, RefreshCw, Sun } from "lucide-react";
+import { Lock, Loader2, Moon, RefreshCw, Sparkles, Sun } from "lucide-react";
 import { useState } from "react";
 import type { FormEvent } from "react";
 import { useAdmin } from "../hooks/useAdmin";
@@ -34,17 +37,14 @@ import {
   SourcesSection,
   TracesSection,
 } from "./AdminSections";
+import { buttonClass, cardClass, cx, iconButtonClass, inputClass } from "./ui/styles";
 
 /** Sections in nav order. */
 const SECTIONS = ["Overview", "Conversations", "Knowledge base", "Sources", "Traces", "Actions"] as const;
 type Section = (typeof SECTIONS)[number];
 
-/** Icon button class for the header. */
-function iconButton(dark: boolean): string {
-  return dark
-    ? "inline-flex items-center gap-1 rounded-md px-2 py-1.5 text-sm text-neutral-300 hover:bg-neutral-800"
-    : "inline-flex items-center gap-1 rounded-md px-2 py-1.5 text-sm text-neutral-600 hover:bg-neutral-100";
-}
+/** Text button in the header (Back to app, Lock). */
+const HEADER_BUTTON = buttonClass("ghost", "sm");
 
 /** The admin page: unlock form, then the sections. */
 export default function AdminPage() {
@@ -53,43 +53,42 @@ export default function AdminPage() {
   return (
     <div
       data-testid="admin-page"
-      className={
-        dark
-          ? "min-h-dvh w-full bg-neutral-950 text-neutral-100"
-          : "min-h-dvh w-full bg-white text-neutral-900"
-      }
+      className="min-h-dvh w-full bg-surface text-text"
     >
       <div className="mx-auto max-w-5xl p-4 sm:p-6">
         <header className="mb-4 flex flex-wrap items-center justify-between gap-2">
-          <h1 className="text-lg font-semibold">Personal Copilot admin</h1>
+          <div className="flex min-w-0 items-center gap-2">
+            <Sparkles size={18} className="shrink-0 text-accent-text" aria-hidden="true" />
+            <h1 className="text-lg font-semibold">Personal Copilot admin</h1>
+          </div>
           <div className="flex flex-wrap items-center gap-1">
-            <a href="#" className={iconButton(dark)}>
+            <a href="#" className={HEADER_BUTTON}>
               Back to app
             </a>
-            <button type="button" onClick={toggleTheme} aria-label="Toggle theme" className={iconButton(dark)}>
-              {dark ? <Sun size={16} /> : <Moon size={16} />}
+            <button type="button" onClick={toggleTheme} aria-label="Toggle theme" className={iconButtonClass("sm")}>
+              {dark ? <Sun size={16} aria-hidden="true" /> : <Moon size={16} aria-hidden="true" />}
             </button>
             {admin.unlocked && (
               <>
-                <button type="button" onClick={() => void admin.refresh()} aria-label="Refresh" className={iconButton(dark)}>
-                  <RefreshCw size={16} />
+                <button type="button" onClick={() => void admin.refresh()} aria-label="Refresh" className={iconButtonClass("sm")}>
+                  <RefreshCw size={16} aria-hidden="true" />
                 </button>
-                <button type="button" onClick={admin.lock} className={iconButton(dark)}>
-                  <Lock size={16} />
+                <button type="button" onClick={admin.lock} className={HEADER_BUTTON}>
+                  <Lock size={14} aria-hidden="true" />
                   Lock
                 </button>
               </>
             )}
           </div>
         </header>
-        {admin.unlocked ? <Unlocked admin={admin} dark={dark} /> : <UnlockForm admin={admin} dark={dark} />}
+        {admin.unlocked ? <Unlocked admin={admin} /> : <UnlockForm admin={admin} />}
       </div>
     </div>
   );
 }
 
 /** The token form shown while locked. */
-function UnlockForm({ admin, dark }: { admin: UseAdminResult; dark: boolean }) {
+function UnlockForm({ admin }: { admin: UseAdminResult }) {
   const [typed, setTyped] = useState("");
 
   function submit(event: FormEvent) {
@@ -101,17 +100,15 @@ function UnlockForm({ admin, dark }: { admin: UseAdminResult; dark: boolean }) {
   return (
     <form
       onSubmit={submit}
-      className={
-        dark
-          ? "max-w-md space-y-3 rounded-lg border border-neutral-800 p-4"
-          : "max-w-md space-y-3 rounded-lg border border-neutral-200 p-4"
-      }
+      className={cx(cardClass(), "max-w-md space-y-3 p-5")}
     >
-      <p className={dark ? "text-sm text-neutral-400" : "text-sm text-neutral-500"}>
+      <p className="text-sm text-text-muted">
         Type the admin token (the server's ADMIN_API_TOKEN). It stays in this tab's memory only and is
         forgotten when you lock, reload or leave the page.
       </p>
-      <label htmlFor="admin-token" className="block text-sm font-medium">
+      {/* The label doubles as the panel heading (styled like a panel title;
+          kept a <label> so the input's accessible name is unchanged). */}
+      <label htmlFor="admin-token" className="block text-base font-semibold text-text">
         Admin token
       </label>
       <input
@@ -122,25 +119,17 @@ function UnlockForm({ admin, dark }: { admin: UseAdminResult; dark: boolean }) {
         autoComplete="off"
         spellCheck={false}
         autoFocus
-        className={
-          dark
-            ? "w-full rounded-md border border-neutral-700 bg-neutral-900 px-3 py-1.5 text-sm"
-            : "w-full rounded-md border border-neutral-300 bg-white px-3 py-1.5 text-sm"
-        }
+        className={cx(inputClass(), "font-mono")}
       />
       {admin.error && (
-        <p role="alert" className="text-sm text-red-600">
+        <p role="alert" className="text-sm text-danger">
           {admin.error}
         </p>
       )}
       <button
         type="submit"
         disabled={admin.checking || typed.trim() === ""}
-        className={
-          dark
-            ? "inline-flex items-center gap-1 rounded-md bg-neutral-100 px-3 py-1.5 text-sm font-medium text-neutral-900 hover:bg-white disabled:opacity-50"
-            : "inline-flex items-center gap-1 rounded-md bg-neutral-900 px-3 py-1.5 text-sm font-medium text-white hover:bg-neutral-700 disabled:opacity-50"
-        }
+        className={buttonClass("primary")}
       >
         {admin.checking && <Loader2 size={14} className="animate-spin" />}
         Unlock
@@ -150,18 +139,20 @@ function UnlockForm({ admin, dark }: { admin: UseAdminResult; dark: boolean }) {
 }
 
 /** Section nav plus the open section. */
-function Unlocked({ admin, dark }: { admin: UseAdminResult; dark: boolean }) {
+function Unlocked({ admin }: { admin: UseAdminResult }) {
   const [section, setSection] = useState<Section>("Overview");
   const [conversationId, setConversationId] = useState<string | null>(null);
   const [traceId, setTraceId] = useState<string | null>(null);
   const bound = admin.admin;
   if (bound === null || admin.stats === null) return null;
-  const common = { admin: bound, dark, describeError: admin.describeError };
+  const common = { admin: bound, describeError: admin.describeError };
 
   function tab(name: Section): string {
     const active = name === section;
-    if (dark) return active ? "rounded-md bg-neutral-800 px-3 py-1.5 text-sm font-medium" : "rounded-md px-3 py-1.5 text-sm text-neutral-400 hover:bg-neutral-900";
-    return active ? "rounded-md bg-neutral-200 px-3 py-1.5 text-sm font-medium" : "rounded-md px-3 py-1.5 text-sm text-neutral-600 hover:bg-neutral-100";
+    return cx(
+      "rounded-md px-3 py-1.5 text-sm transition-colors duration-150",
+      active ? "bg-accent-soft font-medium text-text" : "text-text-muted hover:bg-surface-hover",
+    );
   }
 
   return (
@@ -184,7 +175,7 @@ function Unlocked({ admin, dark }: { admin: UseAdminResult; dark: boolean }) {
         ))}
       </nav>
       {admin.error && (
-        <p role="alert" className="mb-3 text-sm text-red-600">
+        <p role="alert" className="mb-3 text-sm text-danger">
           {admin.error}
         </p>
       )}
@@ -201,7 +192,7 @@ function Unlocked({ admin, dark }: { admin: UseAdminResult; dark: boolean }) {
         />
       )}
       {section === "Knowledge base" && <KnowledgeSection {...common} />}
-      {section === "Sources" && <SourcesSection sources={admin.sources} dark={dark} />}
+      {section === "Sources" && <SourcesSection sources={admin.sources} />}
       {section === "Traces" && (
         <TracesSection
           {...common}

@@ -1,0 +1,384 @@
+<!doctype html>
+<!--
+  Personal Copilot: three visual directions for the design pass (stage 1).
+  Standalone mockup, not product code and not shipped (the frontend image
+  builds from frontend/ only). Every frame is real HTML/CSS drawn from one
+  token set per direction, so what you see here is what the tokens would give.
+
+  Fonts: nothing is downloaded. Each direction names the self-hostable font
+  it would ship (OFL), and falls back to a local stand-in here:
+    Margin -> Source Serif 4 (answers)   stand-in: ui-serif (New York on macOS)
+    Index  -> IBM Plex Sans + Plex Mono  stand-in: system-ui + ui-monospace
+    Hearth -> Atkinson Hyperlegible Next stand-in: ui-rounded (SF Pro Rounded)
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Personal Copilot: visual directions</title>
+<style>
+  /* ---------- page chrome (not part of any direction) ---------- */
+  body { margin: 0; background: #e9eaec; color: #1d1f23; font: 15px/1.5 system-ui, sans-serif; }
+  .page { max-width: 1240px; margin: 0 auto; padding: 32px 24px 64px; }
+  .page > h1 { font-size: 26px; margin: 0 0 4px; }
+  .page > p { margin: 0 0 24px; color: #4a4f57; max-width: 70ch; }
+  section.dir { background: #fff; border-radius: 12px; padding: 24px; margin-bottom: 32px; }
+  section.dir header h2 { margin: 0; font-size: 22px; }
+  section.dir header p { margin: 6px 0 0; max-width: 80ch; color: #3d424a; }
+  dl.spec { display: grid; grid-template-columns: 150px 1fr; gap: 4px 16px; margin: 16px 0 20px; font-size: 13.5px; }
+  dl.spec dt { color: #6a7079; } dl.spec dd { margin: 0; }
+  .sw { display: inline-block; width: 12px; height: 12px; border-radius: 3px; vertical-align: -1px; margin-right: 4px; border: 1px solid #0002; }
+  .grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 16px; }
+  .cell { min-width: 0; }
+  .cell figcaption { font-size: 12.5px; color: #6a7079; margin-bottom: 6px; }
+  .scaler { width: 100%; aspect-ratio: 960 / 600; overflow: hidden; border-radius: 8px; box-shadow: 0 0 0 1px #0000001a; }
+  .scaler { position: relative; }
+  .scaler > .frame { transform-origin: 0 0; position: absolute; top: 0; left: 0; }
+
+  /* ---------- shared frame skeleton ---------- */
+  .frame {
+    width: 960px; height: 600px; display: grid; grid-template-columns: 236px 1fr;
+    background: var(--surface); color: var(--text); font-family: var(--font-ui);
+    font-size: 14px; line-height: 1.5; overflow: hidden; position: relative;
+  }
+  .frame svg { width: 16px; height: 16px; stroke: currentColor; fill: none; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+  .side { display: flex; flex-direction: column; padding: 16px 12px; gap: 12px; min-height: 0; }
+  .brand { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 15px; padding: 0 4px; }
+  .brand .dot { margin-left: auto; width: 8px; height: 8px; border-radius: 50%; background: var(--success); }
+  .chats { display: flex; flex-direction: column; gap: 2px; flex: 1; }
+  .chat-row { padding: 7px 10px; border-radius: var(--r-sm); }
+  .chat-row small { display: block; color: var(--text-muted); font-size: 11.5px; }
+  .nav a { display: flex; align-items: center; gap: 10px; padding: 7px 10px; color: var(--text); text-decoration: none; border-radius: var(--r-sm); }
+  .kb { font-size: 12.5px; color: var(--text-muted); }
+  .kb b { color: var(--text); font-weight: 600; display: block; font-size: 13px; }
+  .main { display: flex; flex-direction: column; min-width: 0; }
+  .topbar { padding: 14px 28px; border-bottom: 1px solid var(--border); }
+  .topbar b { font-weight: 600; }
+  .topbar small { display: block; color: var(--text-muted); font-size: 12px; }
+  .body { flex: 1; overflow: hidden; padding: 24px 28px; }
+  .composer { display: flex; gap: 8px; align-items: center; padding: 12px 28px 16px; }
+  .composer .input { flex: 1; padding: 10px 14px; color: var(--text-muted); background: var(--surface-raised); border: 1px solid var(--border); border-radius: var(--r-md); }
+  .composer .icon-btn, .composer .mode { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 40px; min-width: 40px; padding: 0 10px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface-raised); color: var(--text); }
+  .btn { display: inline-flex; align-items: center; gap: 6px; height: 36px; padding: 0 14px; border-radius: var(--r-md); border: 1px solid transparent; font-weight: 500; white-space: nowrap; }
+  .btn.primary { background: var(--accent); color: var(--accent-contrast); }
+  .btn.secondary { background: var(--surface-raised); border-color: var(--border); color: var(--text); }
+  .muted { color: var(--text-muted); }
+  .ok { color: var(--success); }
+
+  /* ======================= A. MARGIN (calm editorial) ======================= */
+  .margin {
+    --font-ui: system-ui, -apple-system, "Segoe UI", sans-serif;
+    --font-read: "Source Serif 4", ui-serif, "New York", Charter, Georgia, serif;
+    --r-sm: 6px; --r-md: 8px; --r-lg: 10px;
+  }
+  .margin.light { --surface:#F6F7F9; --surface-raised:#FFFFFF; --border:#DDE1E8; --text:#1C2230; --text-muted:#5B6474; --accent:#2B4C9B; --accent-soft:#E6ECF8; --accent-contrast:#FFFFFF; --success:#1F7A4D; }
+  .margin.dark  { --surface:#12151C; --surface-raised:#1A1F29; --border:#2A3140; --text:#E6E9EF; --text-muted:#9AA3B2; --accent:#9DB4F0; --accent-soft:#1E2840; --accent-contrast:#0E1630; --success:#5FC48E; }
+  .margin .side { border-right: 1px solid var(--border); }
+  .margin .brand { font-family: var(--font-read); font-size: 17px; font-weight: 600; letter-spacing: -0.01em; }
+  .margin .newchat { color: var(--accent); display: flex; gap: 8px; align-items: center; padding: 6px 10px; font-weight: 500; }
+  .margin .chat-row.active { background: var(--surface-raised); box-shadow: inset 2px 0 0 var(--accent); border-radius: 0 var(--r-sm) var(--r-sm) 0; }
+  .margin .kb { border-top: 1px solid var(--border); padding: 12px 10px 0; }
+  .margin .topbar { border-bottom-color: transparent; }
+  .margin .body { padding: 8px 0 0; }
+  .margin .read { max-width: 600px; margin: 0 auto; }
+  .margin .q { font-size: 20px; font-weight: 600; letter-spacing: -0.01em; margin: 0 0 14px; }
+  .margin .q small { display: block; font-size: 12.5px; font-weight: 400; color: var(--text-muted); letter-spacing: 0; margin-bottom: 2px; }
+  .margin .ans { font-family: var(--font-read); font-size: 17px; line-height: 1.65; margin: 0; }
+  .margin .ans sup { font-family: var(--font-ui); font-size: 11px; color: var(--accent); font-weight: 600; padding-left: 1px; }
+  .margin .refs { margin: 20px 0 0; padding: 12px 0 0; border-top: 1px solid var(--border); list-style: none; display: grid; gap: 8px; }
+  .margin .refs li { display: grid; grid-template-columns: 18px 1fr 90px 36px; align-items: center; gap: 10px; font-size: 13.5px; }
+  .margin .refs .n { color: var(--accent); font-weight: 600; font-size: 12px; }
+  .margin .refs .path { color: var(--text-muted); font-size: 12px; }
+  .margin .meter { height: 3px; background: var(--border); border-radius: 2px; overflow: hidden; }
+  .margin .meter i { display: block; height: 100%; background: var(--accent); }
+  .margin .refs .pct { text-align: right; color: var(--text-muted); font-variant-numeric: tabular-nums; font-size: 12px; }
+  .margin .composer { max-width: 660px; width: 100%; margin: 0 auto; padding: 12px 28px 20px; }
+  .margin .composer .input { border-radius: var(--r-lg); box-shadow: 0 1px 2px #0000000d, 0 4px 16px #0000000a; }
+  .margin .fr h1 { font-family: var(--font-read); font-weight: 500; font-size: 34px; letter-spacing: -0.015em; line-height: 1.15; margin: 28px 0 8px; }
+  .margin .fr > p { color: var(--text-muted); margin: 0 0 22px; max-width: 52ch; }
+  .margin .steps { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--border); }
+  .margin .steps li { display: grid; grid-template-columns: 28px 1fr auto; gap: 4px 12px; padding: 14px 0; border-bottom: 1px solid var(--border); }
+  .margin .steps .n { font-family: var(--font-read); color: var(--accent); font-size: 18px; line-height: 1.2; }
+  .margin .steps h3 { margin: 0; font-size: 14.5px; font-weight: 600; }
+  .margin .steps p { margin: 2px 0 0; color: var(--text-muted); font-size: 13px; grid-column: 2; }
+  .margin .steps .state { font-size: 12.5px; }
+  .margin .steps .row { grid-column: 2 / 4; display: flex; gap: 8px; margin-top: 8px; }
+
+  /* ======================= B. INDEX (crisp technical) ======================= */
+  .index {
+    --font-ui: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+    --font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+    --r-sm: 4px; --r-md: 6px; --r-lg: 8px;
+    grid-template-rows: 1fr 28px; font-size: 13.5px;
+  }
+  .index.light { --surface:#F4F6F6; --surface-raised:#FFFFFF; --surface-sunken:#E9EDED; --border:#D3DADA; --text:#0F1A1C; --text-muted:#506060; --accent:#0B6E75; --accent-soft:#DDF0F0; --accent-contrast:#FFFFFF; --success:#1D7A46; }
+  .index.dark  { --surface:#0D1314; --surface-raised:#141C1E; --surface-sunken:#091011; --border:#26332F; --text:#E3ECEB; --text-muted:#8FA3A1; --accent:#4FD1C5; --accent-soft:#11302E; --accent-contrast:#04201E; --success:#5ED39A; }
+  .index .side { background: var(--surface-sunken); border-right: 1px solid var(--border); }
+  .index .brand svg { color: var(--accent); }
+  .index .newchat { justify-content: center; }
+  .index .label { font-size: 11.5px; color: var(--text-muted); font-weight: 500; padding: 0 10px; margin-top: 4px; }
+  .index .chat-row.active { background: var(--accent-soft); color: var(--text); }
+  .index .chat-row.active small { color: var(--text-muted); }
+  .index .kb { border: 1px solid var(--border); border-radius: var(--r-md); padding: 10px; background: var(--surface-raised); }
+  .index .kb .num { font-family: var(--font-mono); font-size: 12px; color: var(--text); }
+  .index .msg-user { margin-left: auto; max-width: 70%; background: var(--surface-raised); border: 1px solid var(--border); border-radius: var(--r-lg); padding: 8px 12px; width: fit-content; }
+  .index .ans-block { margin-top: 18px; max-width: 640px; }
+  .index .ans-head { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-muted); margin-bottom: 6px; }
+  .index .ans-head .chip { display: inline-flex; gap: 5px; align-items: center; color: var(--accent); background: var(--accent-soft); border-radius: 999px; padding: 1px 8px; font-weight: 500; }
+  .index .ans-head .chip svg { width: 12px; height: 12px; }
+  .index .ans { margin: 0; font-size: 14.5px; line-height: 1.6; }
+  .index .cites { display: grid; gap: 6px; margin-top: 12px; }
+  .index .cite { display: grid; grid-template-columns: auto 1fr auto auto; gap: 10px; align-items: center; border: 1px solid var(--border); border-left: 3px solid var(--accent); border-radius: var(--r-sm); background: var(--surface-raised); padding: 7px 10px; }
+  .index .ext { font-family: var(--font-mono); font-size: 10.5px; padding: 1px 5px; border-radius: 3px; background: var(--surface-sunken); color: var(--text-muted); border: 1px solid var(--border); }
+  .index .cite .path { font-family: var(--font-mono); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .index .cite .path span { color: var(--text-muted); }
+  .index .seg { display: flex; gap: 2px; } .index .seg i { width: 6px; height: 10px; border-radius: 1px; background: var(--border); }
+  .index .seg i.on { background: var(--accent); }
+  .index .cite .pct { font-family: var(--font-mono); font-size: 12px; width: 32px; text-align: right; }
+  .index .status { grid-column: 1 / -1; display: flex; align-items: center; gap: 18px; padding: 0 14px; font-size: 11.5px; color: var(--text-muted); border-top: 1px solid var(--border); background: var(--surface-sunken); }
+  .index .status .live { color: var(--success); display: inline-flex; align-items: center; gap: 6px; font-weight: 500; }
+  .index .status .live::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+  .index .status code { font-family: var(--font-mono); color: var(--text); font-size: 11.5px; }
+  .index .fr h1 { font-size: 22px; font-weight: 600; margin: 4px 0 4px; letter-spacing: -0.01em; }
+  .index .fr > p { margin: 0 0 16px; color: var(--text-muted); }
+  .index .panel { border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--surface-raised); margin-bottom: 12px; }
+  .index .panel-h { display: flex; align-items: center; gap: 8px; padding: 9px 12px; border-bottom: 1px solid var(--border); font-weight: 600; font-size: 13px; }
+  .index .panel-h .n { font-family: var(--font-mono); color: var(--text-muted); font-weight: 400; }
+  .index .panel-h .tag { margin-left: auto; font-weight: 500; font-size: 11.5px; }
+  .index .checks { display: grid; grid-template-columns: 1fr 1fr; }
+  .index .checks div { display: flex; gap: 8px; align-items: center; padding: 8px 12px; font-size: 13px; border-top: 1px solid var(--border); }
+  .index .checks div:nth-child(-n+2) { border-top: 0; }
+  .index .checks div:nth-child(odd) { border-right: 1px solid var(--border); }
+  .index .checks code { margin-left: auto; font-family: var(--font-mono); font-size: 11.5px; color: var(--text-muted); }
+  .index .drop { margin: 12px; border: 1.5px dashed var(--border); border-radius: var(--r-md); padding: 14px; display: flex; gap: 8px; align-items: center; }
+  .index .drop .muted { margin-right: auto; font-size: 13px; }
+  .index .panel.dim { opacity: .6; }
+
+  /* ======================= C. HEARTH (warm personal) ======================= */
+  .hearth {
+    --font-ui: "Atkinson Hyperlegible Next", ui-rounded, "SF Pro Rounded", system-ui, sans-serif;
+    --r-sm: 10px; --r-md: 14px; --r-lg: 20px;
+    font-size: 14.5px;
+  }
+  .hearth.light { --surface:#F6F4F8; --surface-raised:#FFFFFF; --border:#E4DEE8; --text:#231A27; --text-muted:#6B5F70; --accent:#7B3B6E; --accent-soft:#F3E6EF; --accent-contrast:#FFFFFF; --success:#2E7D4F; --shadow: 0 1px 2px #4a1d4012, 0 8px 24px #4a1d4014; }
+  .hearth.dark  { --surface:#17131A; --surface-raised:#221B26; --border:#362C3B; --text:#EFE8F1; --text-muted:#AB9EB1; --accent:#E3A3D2; --accent-soft:#3A2335; --accent-contrast:#2A0F24; --success:#7ED3A0; --shadow: 0 1px 2px #0006, 0 8px 24px #0005; }
+  .hearth .side { margin: 10px 0 10px 10px; background: var(--surface-raised); border-radius: var(--r-lg); box-shadow: var(--shadow); }
+  .hearth .brand svg { color: var(--accent); }
+  .hearth .btn { border-radius: 999px; }
+  .hearth .newchat { justify-content: center; height: 38px; }
+  .hearth .chat-row.active { background: var(--accent-soft); }
+  .hearth .kb { background: var(--surface); border-radius: var(--r-md); padding: 10px 12px; }
+  .hearth .topbar { border: 0; padding: 18px 32px 6px; }
+  .hearth .body { padding: 12px 32px; }
+  .hearth .msg-user { margin-left: auto; width: fit-content; max-width: 70%; background: var(--accent); color: var(--accent-contrast); padding: 9px 16px; border-radius: 18px 18px 6px 18px; }
+  .hearth .ans-card { margin-top: 16px; max-width: 600px; background: var(--surface-raised); border-radius: 6px 20px 20px 20px; padding: 16px 18px; box-shadow: var(--shadow); }
+  .hearth .ans { margin: 0; line-height: 1.6; }
+  .hearth .from { margin: 14px 0 8px; font-size: 12.5px; color: var(--text-muted); }
+  .hearth .papers { display: flex; gap: 10px; }
+  .hearth .paper { position: relative; flex: 1; background: var(--surface); border-radius: var(--r-sm) 0 var(--r-sm) var(--r-sm); padding: 10px 12px 10px 12px; }
+  .hearth .paper::after { content: ""; position: absolute; top: 0; right: 0; width: 14px; height: 14px; background: linear-gradient(225deg, var(--surface-raised) 50%, var(--fold) 50%); border-bottom-left-radius: 4px; }
+  .hearth .paper.md { --fold: #9B7BD8; } .hearth .paper.pdf { --fold: #E07A6B; }
+  .hearth .paper b { display: block; font-weight: 600; font-size: 13.5px; }
+  .hearth .paper small { color: var(--text-muted); font-size: 12px; }
+  .hearth .paper .strength { display: inline-block; margin-top: 6px; font-size: 11.5px; font-weight: 600; color: var(--accent); }
+  .hearth .composer { padding: 10px 32px 18px; }
+  .hearth .composer .input { border-radius: 999px; box-shadow: var(--shadow); border-color: transparent; padding: 10px 18px; }
+  .hearth .composer .icon-btn, .hearth .composer .mode { border-radius: 999px; }
+  .hearth .composer .send { border-radius: 999px; }
+  .hearth .fr h1 { font-size: 30px; font-weight: 700; letter-spacing: -0.015em; margin: 18px 0 6px; }
+  .hearth .fr > p { margin: 0 0 22px; color: var(--text-muted); max-width: 50ch; }
+  .hearth .cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+  .hearth .card { background: var(--surface-raised); border-radius: var(--r-lg); padding: 16px; box-shadow: var(--shadow); display: flex; flex-direction: column; gap: 6px; }
+  .hearth .card .n { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; background: var(--accent-soft); color: var(--accent); font-size: 13px; }
+  .hearth .card.done .n { background: var(--success); color: var(--surface-raised); }
+  .hearth .card h3 { margin: 4px 0 0; font-size: 15px; }
+  .hearth .card p { margin: 0; font-size: 13px; color: var(--text-muted); }
+  .hearth .card .btn { margin-top: 6px; align-self: flex-start; height: 34px; }
+  .hearth .card.later { opacity: .65; }
+  .hearth .progress { height: 6px; background: var(--border); border-radius: 999px; margin: 0 0 18px; overflow: hidden; }
+  .hearth .progress i { display: block; height: 100%; width: 33%; background: var(--accent); border-radius: 999px; }
+</style>
+</head>
+<body>
+<div class="page">
+  <h1>Personal Copilot: three visual directions</h1>
+  <p>Same two screens in each direction (a chat with a cited answer, and the empty first-run state), light and dark. Fonts are local stand-ins; each direction names the self-hosted font it would ship.</p>
+  <div id="dirs"></div>
+</div>
+
+<script>
+  // Tiny inline icon set (Lucide-style strokes) so the mockup needs nothing external.
+  const I = {
+    spark: '<svg viewBox="0 0 24 24"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/></svg>',
+    plus: '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>',
+    folder: '<svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>',
+    gear: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/></svg>',
+    upload: '<svg viewBox="0 0 24 24"><path d="M12 16V4M7 9l5-5 5 5M4 20h16"/></svg>',
+    send: '<svg viewBox="0 0 24 24"><path d="M4 12l16-8-6 16-2-7z"/></svg>',
+    check: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8 12l3 3 5-6"/></svg>',
+    file: '<svg viewBox="0 0 24 24"><path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8z"/><path d="M14 3v5h5"/></svg>',
+    db: '<svg viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg>',
+  };
+  const ANSWER = "Your notes say a <b>pod</b> is the smallest deployable unit in Kubernetes: one or more containers that share a network namespace and storage. Deployments manage replica sets of pods, so you rarely create pods directly.";
+  const CHATS = [["What is a pod?", "2 messages"], ["Tax return checklist", "6 messages"], ["Trip to Hobart", "4 messages"]];
+
+  /** Sidebar shared by all three, with per-direction touches. */
+  function side(d, empty) {
+    const newchat = d === "margin"
+      ? `<div class="newchat">${I.plus} New chat</div>`
+      : `<div class="btn primary newchat">${I.plus} New chat</div>`;
+    const rows = (empty ? [["New chat", "No messages yet"]] : CHATS)
+      .map(([t, s], i) => `<div class="chat-row ${i === 0 ? "active" : ""}">${t}<small>${s}</small></div>`).join("");
+    const kbText = empty ? "Nothing indexed yet" : (d === "index"
+      ? `<span class="num">2</span> files, <span class="num">39</span> passages, wiki up to date`
+      : "2 files, 39 passages, wiki up to date");
+    return `<aside class="side">
+      <div class="brand">${d === "margin" ? "" : I.spark}Personal Copilot<span class="dot" title="All services running"></span></div>
+      ${newchat}
+      ${d === "index" ? '<div class="label">Chats</div>' : ""}
+      <div class="chats">${rows}</div>
+      <nav class="nav"><a>${I.folder} Sources</a><a>${I.gear} Settings</a></nav>
+      <div class="kb"><b>Knowledge base</b>${kbText}</div>
+    </aside>`;
+  }
+
+  function composer(d, disabled) {
+    return `<div class="composer">
+      <span class="icon-btn" title="Add files">${I.upload}</span>
+      <span class="input">Ask about your documents</span>
+      <span class="mode">Medium</span>
+      <span class="btn primary send" style="height:40px${disabled ? ";opacity:.5" : ""}">${I.send} Send</span>
+    </div>`;
+  }
+
+  /** Chat with a cited answer: where the three directions differ most. */
+  function chatBody(d) {
+    if (d === "margin") return `<div class="read">
+        <p class="q"><small>You asked</small>What is a pod?</p>
+        <p class="ans">${ANSWER}</p>
+        <ol class="refs">
+          <li><span class="n">1</span><span>kubernetes-basics.md <span class="path">in notes</span></span><span class="meter"><i style="width:92%"></i></span><span class="pct">92%</span></li>
+          <li><span class="n">2</span><span>platform-runbook.pdf <span class="path">in work</span></span><span class="meter"><i style="width:81%"></i></span><span class="pct">81%</span></li>
+        </ol></div>`;
+    if (d === "index") {
+      const seg = (n) => `<span class="seg">${[1,2,3,4,5].map(i => `<i class="${i <= n ? "on" : ""}"></i>`).join("")}</span>`;
+      return `<div class="msg-user">What is a pod?</div>
+        <div class="ans-block">
+          <div class="ans-head"><span class="chip">${I.check} Grounded in 2 files</span></div>
+          <p class="ans">${ANSWER}</p>
+          <div class="cites">
+            <div class="cite"><span class="ext">MD</span><span class="path"><span>notes/</span>kubernetes-basics.md</span>${seg(5)}<span class="pct">92%</span></div>
+            <div class="cite"><span class="ext">PDF</span><span class="path"><span>work/</span>platform-runbook.pdf</span>${seg(4)}<span class="pct">81%</span></div>
+          </div></div>`;
+    }
+    return `<div class="msg-user">What is a pod?</div>
+      <div class="ans-card"><p class="ans">${ANSWER}</p>
+        <p class="from">From your documents</p>
+        <div class="papers">
+          <div class="paper md"><b>kubernetes-basics.md</b><small>notes</small><br><span class="strength">Strong match, 92%</span></div>
+          <div class="paper pdf"><b>platform-runbook.pdf</b><small>work</small><br><span class="strength">Good match, 81%</span></div>
+        </div></div>`;
+  }
+
+  /** Empty first-run state (same content as FirstRunGuide: setup, add documents, first question). */
+  function firstRunBody(d) {
+    const add = `<span class="btn secondary">${I.folder} Choose a folder</span><span class="btn secondary">${I.file} Choose files</span><span class="btn secondary">Add a folder by path</span>`;
+    if (d === "margin") return `<div class="read fr">
+        <h1>Ask your own documents.</h1>
+        <p>Three steps to a first cited answer. Your files, their index and the language models all stay on this computer.</p>
+        <ol class="steps">
+          <li><span class="n">1</span><h3>Check your setup</h3><span class="state ok">Ready</span><p>Database, Ollama, embedding model and chat model are running.</p></li>
+          <li><span class="n">2</span><h3>Add your documents</h3><span class="state" style="color:var(--accent)">Next</span><p>Markdown, text, PDF, Word or PowerPoint. They are split into passages and indexed here.</p><div class="row">${add}</div></li>
+          <li><span class="n">3</span><h3>Ask a first question</h3><span class="state muted">After step 2</span><p>Example questions appear once your documents are indexed.</p></li>
+        </ol></div>`;
+    if (d === "index") return `<div class="fr">
+        <h1>Set up your copilot</h1>
+        <p>Everything runs on this machine. Nothing is sent anywhere.</p>
+        <div class="panel"><div class="panel-h"><span class="n">1</span> Check your setup <span class="tag ok">4 of 4 ready</span></div>
+          <div class="checks">
+            <div><span class="ok">${I.check}</span>Database<code>running</code></div>
+            <div><span class="ok">${I.check}</span>Ollama<code>running</code></div>
+            <div><span class="ok">${I.check}</span>Embedding model<code>nomic-embed-text</code></div>
+            <div><span class="ok">${I.check}</span>Chat model<code>qwen3:14b</code></div>
+          </div></div>
+        <div class="panel"><div class="panel-h"><span class="n">2</span> Add your documents <span class="tag" style="color:var(--accent)">Next</span></div>
+          <div class="drop"><span class="muted">Markdown, text, PDF, Word, PowerPoint</span>${add}</div></div>
+        <div class="panel dim"><div class="panel-h"><span class="n">3</span> Ask a first question <span class="tag muted">After step 2</span></div></div>
+      </div>`;
+    return `<div class="fr">
+        <h1>Good evening. Let's get your notes ready.</h1>
+        <p>Three steps, then ask anything about your own documents. They never leave this computer.</p>
+        <div class="progress"><i></i></div>
+        <div class="cards">
+          <div class="card done"><span class="n">✓</span><h3>Setup is ready</h3><p>Database, Ollama and both models are running.</p></div>
+          <div class="card"><span class="n">2</span><h3>Add your documents</h3><p>A folder or a few files: Markdown, PDF, Word, PowerPoint.</p><span class="btn primary">${I.folder} Choose a folder</span><span class="btn secondary" style="margin-top:0">${I.file} Choose files</span></div>
+          <div class="card later"><span class="n">3</span><h3>Ask a first question</h3><p>Example questions appear once your documents are indexed.</p></div>
+        </div></div>`;
+  }
+
+  function frame(d, theme, screen) {
+    const chat = screen === "chat";
+    const top = chat
+      ? `<div class="topbar"><b>What is a pod?</b>${d === "hearth" ? "" : "<small>Answers from your indexed documents</small>"}</div>`
+      : `<div class="topbar"><b>New chat</b></div>`;
+    const status = d === "index"
+      ? `<div class="status"><span class="live">Local</span><span>Model <code>qwen3:14b</code></span><span>Embeddings <code>nomic-embed-text</code></span><span>Index <code>${chat ? "2 files, 39 passages" : "empty"}</code></span><span style="margin-left:auto">Runs on this machine</span></div>`
+      : "";
+    return `<div class="frame ${d} ${theme}">${side(d, !chat)}
+      <div class="main">${top}<div class="body">${chat ? chatBody(d) : firstRunBody(d)}</div>${composer(d, !chat)}</div>${status}</div>`;
+  }
+
+  const DIRS = [
+    { id: "margin", name: "A. Margin (calm editorial)",
+      idea: "The answer is the page. Chrome recedes to hairlines, answers are set in a reading serif, and sources sit under the answer like a book's numbered references, each with a thin relevance rule.",
+      spec: [
+        ["Accent", '<span class="sw" style="background:#2B4C9B"></span>#2B4C9B ink blue (light), <span class="sw" style="background:#9DB4F0"></span>#9DB4F0 (dark)'],
+        ["Neutrals", "Cool paper #F6F7F9 / white / border #DDE1E8 / text #1C2230. Dark: #12151C / #1A1F29 / #2A3140 / #E6E9EF"],
+        ["Type", "Answers: Source Serif 4 (SIL OFL 1.1, Adobe), latin subset, 2 weights, about 70 KB woff2. UI: system sans (0 KB)"],
+        ["Radius, elevation", "6 / 8 / 10 px. Flat: borders and hairlines; one soft shadow, on the composer only"],
+        ["Citations", "Numbered list under a rule: rank, file name, folder, 3 px relevance bar, percentage"],
+        ["Signature", "Question as a heading, answer in serif at 17 px: chats read like a well-set page of notes"],
+      ] },
+    { id: "index", name: "B. Index (crisp technical)",
+      idea: "A precise instrument that shows its work. Every answer says what grounded it, paths are set as paths, and a status strip keeps the local-only promise visible on every screen.",
+      spec: [
+        ["Accent", '<span class="sw" style="background:#0B6E75"></span>#0B6E75 deep teal (light), <span class="sw" style="background:#4FD1C5"></span>#4FD1C5 (dark)'],
+        ["Neutrals", "Blue-green greys #F4F6F6 / white / sunken #E9EDED / border #D3DADA / text #0F1A1C. Dark: #0D1314 / #141C1E / #091011 / #26332F / #E3ECEB"],
+        ["Type", "IBM Plex Sans + IBM Plex Mono (SIL OFL 1.1, IBM), latin subset, 3 files, about 75 KB woff2. Mono only for paths, model names and counts"],
+        ["Radius, elevation", "4 / 6 / 8 px. No shadows; borders, a sunken sidebar and status bar"],
+        ["Citations", "Full-width rows: file-type tag, folder/file path in mono, 5-step relevance meter, percentage; accent left edge"],
+        ["Signature", "The status strip: Local, model, embeddings, index size, “Runs on this machine”. Also a “Grounded in 2 files” chip on each answer"],
+      ] },
+    { id: "hearth", name: "C. Hearth (warm personal)",
+      idea: "A companion for your own notes rather than a tool. Soft, rounded, generous spacing; it greets you, and sources look like little paper notes with a folded corner coloured by file type.",
+      spec: [
+        ["Accent", '<span class="sw" style="background:#7B3B6E"></span>#7B3B6E plum (light), <span class="sw" style="background:#E3A3D2"></span>#E3A3D2 (dark)'],
+        ["Neutrals", "Lilac grey #F6F4F8 / white / border #E4DEE8 / text #231A27. Dark aubergine: #17131A / #221B26 / #362C3B / #EFE8F1"],
+        ["Type", "Atkinson Hyperlegible Next (SIL OFL 1.1, Braille Institute), latin subset, 2 weights, about 60 KB woff2"],
+        ["Radius, elevation", "10 / 14 / 20 px, pill buttons and composer. Plum-tinted soft shadows; floating sidebar card"],
+        ["Citations", "Paper cards side by side: folded corner by file type, name, folder, “Strong match, 92%” in words and number"],
+        ["Signature", "Time-aware greeting and a step progress bar on first run; the asymmetric answer bubble"],
+      ] },
+  ];
+
+  document.getElementById("dirs").innerHTML = DIRS.map((d) => `
+    <section class="dir" id="${d.id}">
+      <header><h2>${d.name}</h2><p>${d.idea}</p></header>
+      <dl class="spec">${d.spec.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl>
+      <div class="grid">
+        ${["chat", "first"].flatMap((s) => ["light", "dark"].map((t) => `
+          <figure class="cell" style="margin:0"><figcaption>${s === "chat" ? "Chat with a cited answer" : "First run, empty"}, ${t}</figcaption>
+            <div class="scaler">${frame(d.id, t, s)}</div></figure>`)).join("")}
+      </div>
+    </section>`).join("");
+
+  // Scale each 960x600 frame to its cell width.
+  function fit() {
+    document.querySelectorAll(".scaler").forEach((el) => {
+      el.firstElementChild.style.transform = `scale(${el.clientWidth / 960})`;
+    });
+  }
+  addEventListener("resize", fit); fit();
+</script>
+</body>
+</html>

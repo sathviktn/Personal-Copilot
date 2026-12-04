@@ -42,6 +42,9 @@ export default defineConfig({
   },
   test: {
     environment: "jsdom",
+    // Vitest stubs CSS imports to "" by default; the design-token test reads
+    // index.css as raw text (`?raw`) to check contrast, so let that one through.
+    css: { include: [/index\.css/] },
     // `npm run test` passes --coverage so CI logs a per-file table (#34).
     // Report-only for now: no thresholds until the untested modules
     // (SettingsPage, GoogleDriveModal, ArtifactPanel, …) have tests.
