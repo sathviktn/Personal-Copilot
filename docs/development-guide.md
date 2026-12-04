@@ -103,18 +103,21 @@ make compose-up   # mkdir -p workspace + docker compose ... up --build
 # DB tests auto-skip if Postgres isn't up)
 cd backend && uv run pytest tests/ -v
 
-# Fast golden-set gate: same cases, same Postgres retrieval, embeddings +
-# LLM stubbed deterministically. Runs by default (incl. CI), ~10 s, no Ollama.
+# Fast golden-set gate: same 42 cases, same Postgres retrieval, embeddings +
+# LLM stubbed deterministically. Runs by default (incl. CI), ~3 s, no Ollama.
 cd backend && uv run pytest tests/eval/test_golden_set_fast.py -v
 
-# Golden-set RAG evaluation (slow; needs Ollama + Postgres running)
+# Retrieval metrics (needs Postgres + Ollama embeddings, no chat model, seconds):
+# top-1/top-5/MRR by file, chunk@1/chunk@5 by chunk, per category.
+make eval-retrieval                                   # one run -> .local/retrieval-metrics.json
+make eval-retrieval-compare FLAG=HYBRID_SEARCH_ENABLED # off vs on, with the diff
+
+# Golden-set RAG answers (slow; needs Ollama + Postgres running)
 # Scores the refusal contract deterministically and grounded-answer
-# faithfulness with a local Ollama judge via DeepEval. Each grounded
-# case makes 3 qwen3:14b calls (answer + 2 judge extractions), so the
-# full 9-case suite typically takes 20-45+ minutes on a MacBook — the
-# per-attempt timeout is generously set to 600s for this reason; this
-# is a real hardware-speed cost of local-only judging, not a bug.
-cd backend && uv run pytest -m eval -v
+# faithfulness with the local model as judge (thinking off, the app's
+# context size), about 20–45 minutes for 42 cases on the reference machine.
+# Method and recorded baseline: docs/evaluation.md.
+cd backend && uv run pytest -m eval tests/eval/test_golden_set.py -v --no-cov
 
 # Bill-extraction golden set (proactive layer, 30 synthetic emails).
 # Fast gates run by default with the rest of tests/eval (~4 s, no Ollama);

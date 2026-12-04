@@ -1,4 +1,4 @@
-.PHONY: setup setup-check lint test test-backend reset-db dev dev-be dev-fe dev-postgres dev-ollama compose-up compose-check
+.PHONY: setup setup-check lint test test-backend eval-retrieval eval-retrieval-compare reset-db dev dev-be dev-fe dev-postgres dev-ollama compose-up compose-check
 
 # First run on a new machine (#205): checks Docker, uv, Node, Ollama, models,
 # memory (recommends a model tier, #206) and ports; creates the env file from
@@ -19,6 +19,25 @@ test:
 
 test-backend:
 	cd backend && uv run pytest tests/ -v
+
+# Retrieval metrics on the golden set (#168): real Ollama embeddings, no chat
+# model, a few seconds. Prints the table, writes .local/retrieval-metrics.json.
+eval-retrieval:
+	mkdir -p .local
+	cd backend && RETRIEVAL_METRICS_JSON=../.local/retrieval-metrics.json \
+		uv run pytest -m eval tests/eval/test_retrieval_metrics.py -q -s --no-cov
+
+# The same metrics with a boolean setting off, then on, and the per-category
+# change (#169, #170). Example: make eval-retrieval-compare FLAG=HYBRID_SEARCH_ENABLED
+eval-retrieval-compare:
+	@test -n "$(FLAG)" || { echo "usage: make eval-retrieval-compare FLAG=SETTING_NAME"; exit 2; }
+	mkdir -p .local
+	cd backend && $(FLAG)=false RETRIEVAL_METRICS_JSON=../.local/retrieval-$(FLAG)-off.json \
+		uv run pytest -m eval tests/eval/test_retrieval_metrics.py -q --no-cov
+	cd backend && $(FLAG)=true RETRIEVAL_METRICS_JSON=../.local/retrieval-$(FLAG)-on.json \
+		uv run pytest -m eval tests/eval/test_retrieval_metrics.py -q --no-cov
+	cd backend && uv run python -m tests.eval.retrieval_metrics diff \
+		../.local/retrieval-$(FLAG)-off.json ../.local/retrieval-$(FLAG)-on.json
 
 reset-db:
 	cd backend && uv run python -m app.core.reset_db
