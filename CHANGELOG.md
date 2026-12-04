@@ -6,6 +6,9 @@ this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+- **CI costs about 60% fewer Actions minutes for the same checks** (#213). The repository is private, so minutes are metered, and December's allowance was 90% used in days. Pushes now trigger workflows only on `main`, `develop` and `phase-*`; an issue branch is tested once through its pull request instead of twice. The Security workflow's three scans share one job (each job is billed as a whole minute), and a newer push to a pull request cancels the run it supersedes. Every change is still tested and scanned before and after it merges.
+
 ### Fixed
 - **The backend container no longer runs as root** (#100, security finding S3): `backend/Dockerfile` creates an `app` user (UID/GID 1000) and switches to it after the build steps, so uvicorn and every document parser run unprivileged with the code and venv read-only. Verified under Compose: folder sync, browser upload, the Google Drive token write (0600, owned by UID 1000) and cited answers all work.
 - **The Docker Compose path works from a fresh clone** (#204), verified end to end with the real local model: a cited answer, the exact refusal sentence, a streamed answer, and chats and index that survive `down` / `up`. Compose no longer requires an env file (it exited 1 before building anything); the backend always allows the :3000 frontend through CORS, even when an env file copied from the example sets `CORS_ORIGINS`; the ingest allowlist is the `/workspace` mount, and a refused path's 403 now names the folders that do work; `make compose-up` creates `workspace/` first. A model that is not pulled now gets the `ollama pull` commands in the chat instead of "ensure Ollama is running". New `make compose-check` and a `Compose` CI workflow validate the Compose file, build both images and smoke-test the stack whenever an image input changes.

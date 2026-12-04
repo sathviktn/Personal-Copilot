@@ -82,3 +82,74 @@ def test_actions_without_major_tags_are_pinned_to_full_versions() -> None:
             assert re.fullmatch(r"[\w.-]+/[\w.-]+@v\d+\.\d+\.\d+", uses), (
                 f"{name}: {uses} must pin an exact version (no `vN` tag exists)"
             )
+
+
+# --- Actions minutes (#213) --------------------------------------------------
+# The repo is private, so every job is billed, rounded up to a whole minute.
+# These guards keep three cost multipliers from creeping back in.
+
+# Branches whose pushes are tested directly. Everything else is an issue
+# branch and is tested once, through its pull request.
+LONG_LIVED_BRANCHES = ["main", "develop", "phase-*"]
+
+# Workflows that test or scan code (close-linked-issues only reacts to merges).
+CODE_WORKFLOWS = ("ci-backend.yml", "ci-frontend.yml", "security.yml", "compose.yml")
+
+
+def _workflow(name: str) -> dict:
+    """One workflow file, parsed."""
+    parsed: dict = yaml.safe_load((WORKFLOWS / name).read_text())
+    return parsed
+
+
+def _triggers(name: str) -> dict:
+    """The ``on:`` block (PyYAML reads the bare ``on`` key as boolean True)."""
+    workflow = _workflow(name)
+    triggers: dict = workflow.get("on", workflow.get(True))
+    return triggers
+
+
+@pytest.mark.parametrize("name", CODE_WORKFLOWS)
+def test_push_runs_only_on_long_lived_branches(name: str) -> None:
+    """An issue-branch commit is tested once (pull request), not twice.
+
+    With an unfiltered ``push`` trigger, every push to a branch that has an
+    open PR started two identical runs of each workflow.
+    """
+    triggers = _triggers(name)
+    assert "pull_request" in triggers, f"{name}: issue branches need the PR run"
+    assert (triggers["push"] or {}).get("branches") == LONG_LIVED_BRANCHES, name
+
+
+@pytest.mark.parametrize("name", CODE_WORKFLOWS)
+def test_superseded_pull_request_runs_are_cancelled(name: str) -> None:
+    """A second push to a PR cancels the run for the first.
+
+    Runs on long-lived branches are never cancelled: each merge there must
+    keep its own result.
+    """
+    concurrency = _workflow(name)["concurrency"]
+    assert "github.workflow" in concurrency["group"], name
+    assert "github.ref" in concurrency["group"], name
+    assert concurrency["cancel-in-progress"] == (
+        "${{ github.event_name == 'pull_request' }}"
+    ), name
+
+
+def test_security_scans_share_one_job() -> None:
+    """Three ~15 s scans in three jobs bill three minutes; one job bills one.
+
+    Each scan step still runs when an earlier one fails, so one finding
+    cannot hide another.
+    """
+    jobs = _workflow("security.yml")["jobs"]
+    assert len(jobs) == 1, f"security.yml has {len(jobs)} jobs; keep the scans in one"
+    (job,) = jobs.values()
+    scans = [
+        s
+        for s in job["steps"]
+        if s.get("name") in {"pip-audit", "npm audit", "gitleaks"}
+    ]
+    assert len(scans) == 3, [s.get("name") for s in job["steps"]]
+    for step in scans:
+        assert step.get("if") == "${{ !cancelled() }}", step["name"]

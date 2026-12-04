@@ -4,9 +4,11 @@ Dependency and secret scanning only help if they run on every change and
 fail the build. These tests parse ``.github/workflows/security.yml`` as YAML
 and pin the contract:
 
-* it runs on every push and pull request (no ``paths:`` filter — a leaked
-  secret or a vulnerable lockfile can arrive in any file) and on a weekly
-  schedule (new CVEs are published against lockfiles that haven't changed);
+* it runs on every pull request and on every push to a long-lived branch,
+  with no ``paths:`` filter (a leaked secret or a vulnerable lockfile can
+  arrive in any file), and on a weekly schedule (new CVEs are published
+  against lockfiles that haven't changed). Issue branches are scanned through
+  their pull request, once, instead of twice (#213);
 * ``pip-audit`` audits the locked backend dependencies with hashes;
 * ``npm audit`` fails at ``high`` severity;
 * gitleaks scans the full history (``fetch-depth: 0``) and the step refuses
@@ -46,7 +48,7 @@ def _all_run_scripts(workflow: dict[Any, Any]) -> str:
     )
 
 
-def test_runs_on_every_push_and_pr_without_path_filters(
+def test_runs_on_pushes_and_prs_without_path_filters(
     workflow: dict[Any, Any],
 ) -> None:
     """Scanning is not skipped for changes outside backend/ or frontend/."""
@@ -83,7 +85,7 @@ def test_gitleaks_scans_full_history_and_rejects_empty_scans(
     workflow: dict[Any, Any],
 ) -> None:
     """Full clone for gitleaks, and a zero-commit scan is treated as failure."""
-    job = workflow["jobs"]["secrets"]
+    job = workflow["jobs"]["scan"]
     checkout = next(s for s in job["steps"] if "actions/checkout" in s.get("uses", ""))
     assert checkout["with"]["fetch-depth"] == 0
     script = "\n".join(str(s.get("run", "")) for s in job["steps"])
