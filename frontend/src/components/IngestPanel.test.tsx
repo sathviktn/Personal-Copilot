@@ -95,4 +95,89 @@ describe("IngestPanel", () => {
     );
     expect(await screen.findByText("Drive ingest failed")).toBeVisible();
   });
+
+  it("does not send chunk settings the user never overrode", async () => {
+    vi.spyOn(api, "ingestUpload").mockResolvedValue({ status: "started" });
+    vi.spyOn(api, "ingestStatus").mockResolvedValue(doneStatus);
+
+    render(<IngestPanel chunkSize={null} chunkOverlap={null} />);
+
+    const note = new File(["# Note"], "note.md", { type: "text/markdown" });
+    fireEvent.change(screen.getByLabelText("Choose files to ingest"), {
+      target: { files: [note] },
+    });
+
+    await waitFor(() =>
+      expect(api.ingestUpload).toHaveBeenCalledWith([note], "note.md", undefined, undefined),
+    );
+  });
+
+  it("sends chunk overrides when the user set them", async () => {
+    vi.spyOn(api, "ingestUpload").mockResolvedValue({ status: "started" });
+    vi.spyOn(api, "ingestStatus").mockResolvedValue(doneStatus);
+
+    render(<IngestPanel chunkSize={600} chunkOverlap={null} />);
+
+    const note = new File(["# Note"], "note.md", { type: "text/markdown" });
+    fireEvent.change(screen.getByLabelText("Choose files to ingest"), {
+      target: { files: [note] },
+    });
+
+    await waitFor(() =>
+      expect(api.ingestUpload).toHaveBeenCalledWith([note], "note.md", 600, undefined),
+    );
+  });
+
+  it("reports a partial upload as added + skipped, not as an error", async () => {
+    const partial: IngestStatus = {
+      ...doneStatus,
+      state: "partial",
+      documents: 2,
+      documents_done: 3,
+      chunks: 4,
+      failed: 1,
+      files: [
+        { file_path: "a.md", status: "ingested", chunks: 2, error: null },
+        { file_path: "b.md", status: "ingested", chunks: 2, error: null },
+        { file_path: "photo.png", status: "failed", chunks: 0, error: "Unsupported file type" },
+      ],
+    };
+    vi.spyOn(api, "ingestUpload").mockResolvedValue({ status: "started" });
+    vi.spyOn(api, "ingestStatus").mockResolvedValue(partial);
+    const onIngestComplete = vi.fn();
+
+    render(<IngestPanel onIngestComplete={onIngestComplete} />);
+    fireEvent.change(screen.getByLabelText("Choose files to ingest"), {
+      target: { files: [new File(["x"], "a.md")] },
+    });
+
+    expect(
+      await screen.findByText("2 files added · 1 skipped · 4 chunks", undefined, { timeout: 3000 }),
+    ).toBeVisible();
+    expect(screen.getByText("Skipped")).toBeVisible();
+    expect(onIngestComplete).toHaveBeenCalledWith(partial);
+  });
+
+  it("keeps an all-failed upload as an error", async () => {
+    const allFailed: IngestStatus = {
+      ...doneStatus,
+      state: "error",
+      documents: 0,
+      chunks: 0,
+      failed: 1,
+      files: [{ file_path: "photo.png", status: "failed", chunks: 0, error: "Unsupported file type" }],
+      error: "None of the 1 file(s) could be added",
+    };
+    vi.spyOn(api, "ingestUpload").mockResolvedValue({ status: "started" });
+    vi.spyOn(api, "ingestStatus").mockResolvedValue(allFailed);
+
+    render(<IngestPanel />);
+    fireEvent.change(screen.getByLabelText("Choose files to ingest"), {
+      target: { files: [new File(["x"], "photo.png")] },
+    });
+
+    expect(
+      await screen.findByText("None of the 1 file(s) could be added", undefined, { timeout: 3000 }),
+    ).toBeVisible();
+  });
 });

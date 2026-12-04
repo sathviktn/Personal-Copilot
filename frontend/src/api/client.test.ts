@@ -7,7 +7,7 @@
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { ApiError, remindersApi } from "./client";
+import { ApiError, api, remindersApi } from "./client";
 import type { Reminder, ReminderListResponse } from "./client";
 
 const reminder: Reminder = {
@@ -99,5 +99,18 @@ describe("remindersApi", () => {
     expect(err).toBeInstanceOf(ApiError);
     expect((err as ApiError).status).toBe(409);
     expect((err as ApiError).message).toContain("Cannot confirm");
+  });
+});
+
+describe("api.ingestDefaults", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("reads the server chunk defaults from GET /ingest/defaults (#160)", async () => {
+    const fetchMock = stubFetch(200, { chunk_size: 400, chunk_overlap: 50 });
+
+    await expect(api.ingestDefaults()).resolves.toEqual({ chunk_size: 400, chunk_overlap: 50 });
+    expect(fetchMock.mock.calls[0][0]).toBe("/ingest/defaults");
   });
 });

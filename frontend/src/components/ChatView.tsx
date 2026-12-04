@@ -14,6 +14,7 @@ import {
   FileUp,
   FolderOpen,
   Link2,
+  Loader2,
   MessageSquareText,
   SendHorizonal,
   UploadCloud,
@@ -25,8 +26,34 @@ import { ChatMessage } from "./ChatMessage";
 import type { IngestPanelHandle } from "./IngestPanel";
 import type { ThemeMode } from "./SettingsPage";
 
-/** Assistant placeholder while waiting for `/query`. */
-const LOADING_PLACEHOLDER = "...";
+/**
+ * What the transcript announces while `/query` runs (#160). Retrieval runs
+ * first and the local model then writes the answer; this names the step the
+ * user can picture instead of a bare "...".
+ */
+const WAITING_LABEL = "Searching your documents…";
+
+/**
+ * Light, accessible waiting row shown in place of the assistant's answer.
+ *
+ * `role="status"` is an implicit polite live region, so screen readers
+ * announce the label once without interrupting. The spinner is decorative.
+ */
+function WaitingStatus({ dark }: { dark: boolean }) {
+  return (
+    <div
+      role="status"
+      className={
+        dark
+          ? "flex items-center gap-2 px-1 text-sm text-neutral-400"
+          : "flex items-center gap-2 px-1 text-sm text-neutral-500"
+      }
+    >
+      <Loader2 size={14} className="animate-spin" aria-hidden="true" />
+      <span>{WAITING_LABEL}</span>
+    </div>
+  );
+}
 
 /** Props for {@link ChatView}. */
 export interface ChatViewProps {
@@ -177,13 +204,7 @@ export function ChatView({
             />
           ))
         )}
-        {loading && (
-          <ChatMessage
-            role="assistant"
-            content={LOADING_PLACEHOLDER}
-            theme={theme}
-          />
-        )}
+        {loading && <WaitingStatus dark={dark} />}
       </div>
 
       <div className={dark ? "border-t border-neutral-800 bg-neutral-900 px-3 py-3 sm:px-6 sm:py-4" : "border-t border-neutral-200 bg-white px-3 py-3 sm:px-6 sm:py-4"}>

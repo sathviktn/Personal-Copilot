@@ -386,6 +386,32 @@ describe("App conversation async updates", () => {
     expect(screen.getByRole("heading", { name: "Artifacts" })).toBeVisible();
   });
 
+  it("opens the Artifacts pane for a partial upload and shows the skipped file", async () => {
+    vi.spyOn(api, "ingestUpload").mockResolvedValue({ status: "started" });
+    vi.spyOn(api, "ingestStatus").mockResolvedValue({
+      ...INGEST_DONE,
+      state: "partial",
+      documents: 2,
+      files: [
+        ...INGEST_DONE.files,
+        { file_path: "scan.pdf", status: "failed", chunks: 0, error: "No text found" },
+      ],
+    });
+
+    render(<App />);
+
+    fireEvent.change(screen.getByLabelText("Choose files to ingest"), {
+      target: {
+        files: [new File(["# Notes"], "notes.md"), new File(["%PDF"], "scan.pdf")],
+      },
+    });
+
+    expect(
+      await screen.findByText("1 added · 1 skipped", {}, { timeout: 3000 }),
+    ).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Artifacts" })).toBeVisible();
+  });
+
   it("opens the sidebar as a drawer from the menu button and closes it on navigation", async () => {
     render(<App />);
     const user = userEvent.setup();

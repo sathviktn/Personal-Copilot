@@ -118,6 +118,9 @@ export async function installFakeBackend(
           return json(route, { conversations: [] });
         case "POST /conversations":
           return json(route, { id: "conv-e2e", title: "New chat", updated_at: NOW, message_count: 0 });
+        // Settings reads the server chunk defaults (#160).
+        case "GET /ingest/defaults":
+          return json(route, { chunk_size: 400, chunk_overlap: 50 });
         case "POST /ingest/upload":
           log.uploadedFiles.push(...multipartFileNames(request));
           ingestPolls = 0;
@@ -140,6 +143,7 @@ export async function installFakeBackend(
             documents_done: running ? 0 : files.length,
             chunks: running ? 0 : files.length * 3,
             files: running ? [] : files,
+            failed: 0,
             error: null,
           });
         }
