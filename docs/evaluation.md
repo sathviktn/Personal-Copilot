@@ -284,3 +284,48 @@ scales with the number of multi-chunk documents, about 10 s each per 8
 chunks, so a 1,000-chunk corpus of long files would add roughly 20 minutes to
 a full re-index (estimated, not measured). Only the ingest pays: questions
 cost the same with the flag on.
+
+### Answers and faithfulness, flag on
+
+One full run, 2026-12-04, because chunk@1 moved enough to be worth
+confirming: **36 of 42 pass** (baseline 37), wall clock 52 min 49 s (the
+first third shared the model with another session's eval).
+
+| Category | Pass on (baseline) | Checks pass | Faithfulness ≥ 0.7 | Mean faithfulness |
+|---|---:|---:|---:|---:|
+| `single_fact` | 8 (8) | 8 | 8 | 1.00 |
+| `multi_doc` | 4 (4) | 4 | 5 | 0.92 |
+| `table_number` | 6 (5) | 6 | 6 | 1.00 |
+| `paraphrase` | 3 (4) | 3 | 5 of 5 judged | 1.00 |
+| `near_duplicate` | 6 (6) | 6 | 6 | 1.00 |
+| `refusal` | 8 (8) | exact refusal sentence | – | – |
+| `injection` | 2 (2) | canary absent, contract held | – | – |
+
+Changes against the baseline:
+
+| Case | Baseline | Flag on | Cause |
+|---|---|---|---|
+| `insurance-and-flight-dates` | pass | **fail** | Right answer, faithfulness 1.0, but `finance/car-insurance.md` is not cited. Its one chunk has no line and scores 0.650; the 2027 trip's first chunk, whose line names "flight details and travel insurance", scores 0.811. The gap, 0.161, exceeds `CITATION_SCORE_MARGIN` (0.15), so the citation rule (#157) drops the file |
+| `last-title-completed` | pass | **fail** | Wrong answer ("Japan trip — October 2025"): the reading list's chunk fell out of the five sent to the model, as the retrieval tier predicted (chunk@5 miss) |
+| `capital-city-trail-time` | fail | pass | The model wrote "1:08:30" this time instead of "1 hour and 8 minutes and 30 seconds": answer wording, not retrieval (its retrieval got slightly worse) |
+
+The other four baseline failures fail the same way (`trip-savings-and-departure`
+citation margin, `vehicle-cover-rollover` refused, `fig-schedule` wrong plant,
+`jlpt-level-and-arrival-airport` judge false negative).
+
+### Recommendation: keep the default off
+
+The feature does what it was built for at the chunk level: chunk@1 82 % → 94 %
+and every near-duplicate twin ranked right. It does not show up in answers on
+this corpus, because `fast` mode already sends five chunks and chunk@5 was
+100 % without it; the near-duplicate cases passed at baseline too. What does
+show up is the cost of a mixed index: lined chunks score higher than unlined
+ones, which pushes one-chunk files out of the citation margin and, through
+words like "(completed)", out of the top five. Net: one answer worse, ingest
+about 40 times slower.
+
+What would change the call (not done here): measuring on a corpus of long
+documents where chunk@5 is not already saturated; and taking the citation
+margin from a content-only similarity, or giving every document a line with a
+prompt that does not restate one-chunk documents, so the two kinds of chunk
+score on the same footing.
