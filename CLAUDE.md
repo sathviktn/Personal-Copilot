@@ -112,7 +112,7 @@ personal-copilot/
 │   │   │   ├── reconcile.py         ← forget files gone from a source folder + orphan wiki pages; strict listing (#175)
 │   │   │   ├── wiki_paths.py        ← wiki/<raw path> page paths ↔ originals (shared, cycle-free)
 │   │   │   ├── retrieval.py         ← namespace-aware pgvector cosine search
-│   │   │   ├── citations.py         ← chunks → one citation per file, weak files dropped, wiki → original path (#157)
+│   │   │   ├── citations.py         ← chunks → one citation per file, weak files dropped unless the answer used them, wiki → original path (#157, #234)
 │   │   │   ├── rag_service.py       ← wiki-first routing + refusal contract; query() and stream() share one tier walk (and one trace, #184)
 │   │   │   ├── answer_trace.py      ← in-memory TraceRecorder: exclusive stage timings, tiers, passage references, outcome (#184)
 │   │   │   ├── trace_store.py       ← background TraceWriter, link to saved message, retention prune loop (#184)
@@ -224,7 +224,8 @@ WIKI_AUTO_COMPILE_ENABLED=false  # off by default: auto-recompile would queue ch
 
 # Retrieval
 RETRIEVAL_MIN_SCORE=0.5
-CITATION_SCORE_MARGIN=0.15   # citations only (#157): drop files scoring > margin under the best cited file
+CITATION_SCORE_MARGIN=0.15   # citations only (#157): drop files scoring > margin under the best cited file,
+                             # unless a passage holds a fact the answer states (#234)
 HYBRID_SEARCH_ENABLED=true   # pgvector + Postgres full-text, RRF-fused
 RRF_K=60
 HYDE_ENABLED=false           # hypothetical-answer embedding; costs one LLM call

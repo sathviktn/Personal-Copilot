@@ -290,3 +290,49 @@ def test_cli_diff_reads_two_json_files(tmp_path: Path, capsys) -> None:
 def test_cli_rejects_unknown_command(capsys) -> None:
     assert rm.main(["nope"]) == 2
     assert "usage" in capsys.readouterr().err
+
+
+# --- citation recall and precision (#234) ----------------------------------
+
+
+def test_reference_answer_states_every_fact_the_case_needs() -> None:
+    """Multi-document cases name one fact per file; others their first keyword."""
+    multi = {"expected_all_keywords": ["400", "3 April"], "expected_any_keywords": []}
+    single = {"expected_any_keywords": ["Wednesday", "Wed"]}
+
+    assert rm.reference_answer(multi) == "From your notes: 400 and 3 April."
+    assert rm.reference_answer(single) == "From your notes: Wednesday."
+
+
+def test_citation_score_counts_expected_hits_and_extra_files() -> None:
+    hits, extras = rm.citation_score(("a.md", "b.md"), ["a.md", "c.md", "d.md"])
+    assert (hits, extras) == (1, 2)
+    assert rm.citation_score(("a.md",), []) == (0, 0)
+
+
+def test_citation_summary_and_table_per_category() -> None:
+    rows = [
+        {"category": "multi_doc", "expected": 2, "hits": 1, "extras": 0},
+        {"category": "multi_doc", "expected": 2, "hits": 2, "extras": 1},
+        {"category": "single_fact", "expected": 1, "hits": 1, "extras": 0},
+    ]
+
+    summary = rm.summarise_citations(rows)
+
+    assert summary["multi_doc"] == {
+        "n": 2,
+        "complete": 1,
+        "hits": 3,
+        "expected": 4,
+        "extras": 1,
+    }
+    assert summary["overall"]["complete"] == 2
+    table = rm.format_citation_table(summary)
+    assert table.splitlines()[0].split() == [
+        "category",
+        "n",
+        "all-cited",
+        "recall",
+        "extra-files",
+    ]
+    assert "multi_doc" in table and "1/2" in table and "3/4" in table

@@ -26,7 +26,7 @@ def _doc(
         "chunk_index": chunk_index,
         "score": score,
     }
-    return Document(page_content="chunk text", metadata=metadata)
+    return Document(page_content=extra.pop("text", "chunk text"), metadata=metadata)
 
 
 @pytest.fixture(autouse=True)
@@ -239,3 +239,110 @@ def test_wiki_index_is_kept_when_it_is_the_only_source() -> None:
 
     assert _paths(sources) == ["wiki/index.md"]
     assert sources[0].namespace == "wiki"
+
+
+# --- #234: a multi-document answer cites every file it used ---------------
+#
+# Golden case trip-savings-and-departure, as the real model answered it: the
+# trip file ranks first, the budget file that holds "$400/month" scores more
+# than the margin below it and was dropped, although the answer states it.
+
+
+def _trip_savings_docs() -> list[Document]:
+    return [
+        _doc("travel/japan-trip-2027.md", 0.78, text="Flights depart 3 April 2027."),
+        _doc("travel/japan-trip-2027.md", 0.71, 1, text="Ryokan in Kyoto."),
+        _doc(
+            "finance/household-budget.md",
+            0.58,
+            text="| Japan trip fund | $400/month |",
+        ),
+        _doc("health/running-log.md", 0.57, text="Long run 15.1 km on Sunday."),
+    ]
+
+
+TRIP_QUESTION = "How much do I save each month for the trip, and when do I fly?"
+
+
+def test_answer_bearing_file_below_the_margin_is_cited() -> None:
+    """The file holding a fact the answer states is cited despite its score."""
+    from app.services.citations import citations_from_documents
+
+    answer = "You put aside $400 a month for it and fly out on 3 April 2027."
+    sources = citations_from_documents(
+        _trip_savings_docs(), answer=answer, question=TRIP_QUESTION
+    )
+
+    assert _paths(sources) == [
+        "travel/japan-trip-2027.md",
+        "finance/household-budget.md",
+    ]
+
+
+def test_without_an_answer_the_score_rule_is_unchanged() -> None:
+    """No answer given: the #157 rule alone, so the budget file is dropped."""
+    from app.services.citations import citations_from_documents
+
+    assert _paths(citations_from_documents(_trip_savings_docs())) == [
+        "travel/japan-trip-2027.md"
+    ]
+
+
+def test_bystander_is_still_dropped_when_the_answer_does_not_use_it() -> None:
+    """#157 holds: a file the answer never quotes stays out (0.57 here)."""
+    from app.services.citations import citations_from_documents
+
+    answer = "Your flights depart on 3 April 2027."
+    sources = citations_from_documents(
+        _trip_savings_docs(), answer=answer, question=TRIP_QUESTION
+    )
+
+    assert _paths(sources) == ["travel/japan-trip-2027.md"]
+
+
+def test_words_copied_from_the_question_do_not_make_a_file_answer_bearing() -> None:
+    """An anchor must come from the answer, not the question it repeats."""
+    from app.services.citations import citations_from_documents
+
+    docs = [
+        _doc("work/services.md", 0.80, text="Worker restarts at queue depth 500."),
+        _doc("notes/Kyoto.md", 0.55, text="Kyoto trip notes for April."),
+    ]
+    answer = "Unlike in Kyoto, the worker restarts once the queue passes 500."
+    sources = citations_from_documents(
+        docs, answer=answer, question="When does the worker in Kyoto restart?"
+    )
+
+    assert _paths(sources) == ["work/services.md"]
+
+
+@pytest.mark.parametrize(
+    ("answer", "passage", "bearing"),
+    [
+        ("It costs $912 a year.", "Premium: 912.00 AUD", True),
+        ("Run `restart-worker` on the box.", "Command: restart-worker --all", True),
+        ("You land at Narita.", "Arrive Narita airport, 2pm", True),
+        ("It is 3 April.", "Room 13, floor 3", False),  # "3" alone is too short
+        ("It is 400 a month.", "Version 1.400.2", False),  # inside a longer number
+        ("It is 400 a month.", "Rate 400.5 per unit", False),  # a different number
+        ("The answer is yes.", "Answer: The yes vote", False),  # sentence-initial
+        # Calendar words anchor only with their number (#234 golden set:
+        # "August" alone cited meeting notes headed "August 2026").
+        ("It moved to 26 August.", "# Meeting notes, August 2026", False),
+        ("It moved to 26 August.", "Launch: 26 August", True),
+        ("You fly on 3 April.", "Depart 3 April 2027", True),
+        ("The race is in May 2027.", "Goal race: May 2027", True),
+        ("The race is in May 2027.", "Notes from May 2026", False),
+    ],
+)
+def test_answer_anchors(answer: str, passage: str, bearing: bool) -> None:
+    """Digits, joined identifiers and mid-sentence names anchor; filler does not."""
+    from app.services.citations import citations_from_documents
+
+    docs = [
+        _doc("a.md", 0.90, text="unrelated first file"),
+        _doc("b.md", 0.55, text=passage),
+    ]
+    sources = citations_from_documents(docs, answer=answer, question="What?")
+
+    assert ("b.md" in _paths(sources)) is bearing
