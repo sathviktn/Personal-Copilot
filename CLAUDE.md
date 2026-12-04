@@ -98,7 +98,7 @@ personal-copilot/
 │   │   │   ├── gmail.py             ← OAuth, status, POST sync, DELETE disconnect & delete; owns the poll-loop tasks (#72, #73, #82)
 │   │   │   ├── reminders.py         ← GET list + PATCH confirm/edit/done/dismiss/snooze (#79)
 │   │   │   ├── knowledge.py         ← /knowledge/*: read-only summary, indexed files, paged passages; no token, user documents only (#183)
-│   │   │   └── admin.py             ← /admin/*: stats, config, files, chunks, clear, reset; 404 unless enabled, X-Admin-Token (#161)
+│   │   │   └── admin.py             ← /admin/*: stats, config, files, chunks, traces, clear, reset; 404 unless enabled, X-Admin-Token (#161, #184)
 │   │   ├── core/
 │   │   │   ├── config.py            ← Pydantic Settings (loads .env)
 │   │   │   ├── database.py          ← async SQLAlchemy + pgvector bootstrap
@@ -106,14 +106,16 @@ personal-copilot/
 │   │   │   ├── health_state.py      ← degraded-state registry behind /health (#32)
 │   │   │   ├── path_policy.py       ← ingest folder allowlist (ALLOWED_INGEST_ROOTS, symlink-safe)
 │   │   │   └── reset_db.py          ← `make reset-db` helper (drop all + re-migrate)
-│   │   ├── migrations/              ← Alembic env + versions 0001_baseline … 0003_user_ownership_stamps (inside app/ so Docker ships it; ADR-008)
+│   │   ├── migrations/              ← Alembic env + versions 0001_baseline … 0004_answer_traces (inside app/ so Docker ships it; ADR-008)
 │   │   ├── services/
 │   │   │   ├── ingestion.py         ← chunk → embed → transactional store (rows scoped by source_id)
 │   │   │   ├── reconcile.py         ← forget files gone from a source folder + orphan wiki pages; strict listing (#175)
 │   │   │   ├── wiki_paths.py        ← wiki/<raw path> page paths ↔ originals (shared, cycle-free)
 │   │   │   ├── retrieval.py         ← namespace-aware pgvector cosine search
 │   │   │   ├── citations.py         ← chunks → one citation per file, weak files dropped, wiki → original path (#157)
-│   │   │   ├── rag_service.py       ← wiki-first routing + refusal contract; query() and stream() share one tier walk
+│   │   │   ├── rag_service.py       ← wiki-first routing + refusal contract; query() and stream() share one tier walk (and one trace, #184)
+│   │   │   ├── answer_trace.py      ← in-memory TraceRecorder: exclusive stage timings, tiers, passage references, outcome (#184)
+│   │   │   ├── trace_store.py       ← background TraceWriter, link to saved message, retention prune loop (#184)
 │   │   │   ├── answer_stream.py     ← SSE event type + RefusalGate: a refusal is never streamed in part (#167)
 │   │   │   ├── wiki_compiler.py     ← LLM Wiki compile/store
 │   │   │   ├── watcher.py           ← polling watcher (mtime snapshots)
@@ -128,7 +130,7 @@ personal-copilot/
 │   │   │   ├── gmail_pipeline.py    ← MessageProcessor: prefilter → extractor → save_fact + planner (#132)
 │   │   │   ├── reminder_scheduler.py ← SingletonTask loop; fire_due_reminders() = M7 notification hook (#78)
 │   │   │   ├── knowledge_index.py   ← read-only summary/files/passages SQL for /knowledge; namespace counts shared with admin_data (#183)
-│   │   │   └── admin_data.py        ← count/list/clear SQL behind the admin API; data only, never schema (#161)
+│   │   │   └── admin_data.py        ← count/list/clear SQL behind the admin API (traces included, #184); data only, never schema (#161)
 │   │   ├── connectors/
 │   │   │   ├── base.py              ← SourceConnector Protocols + factory
 │   │   │   ├── local_folder.py      ← .md/.txt/.pdf/.docx/.pptx loader
@@ -141,6 +143,7 @@ personal-copilot/
 │   │       ├── gmail_sync_state.py  ← singleton sync-cursor row (#71)
 │   │       ├── email_fact.py        ← one validated bill fact per message, with its evidence quote (#71)
 │   │       ├── reminder.py          ← reminder state machine row; ON DELETE CASCADE from its fact (#71)
+│   │       ├── answer_trace.py      ← one answer trace per question; passages as references; cascades with its conversation (#184)
 │   │       ├── ownership.py         ← UserOwnedMixin: user_confirmed_at / user_edited_at stamps on email_facts + reminders (#145)
 │   │       └── schemas.py           ← Pydantic request/response models
 │   └── tests/                       ← 1,099 tests + 12 eval cases; require_db / require_ollama skip-gates;
@@ -259,6 +262,12 @@ REMINDER_SCHEDULER_INTERVAL_SECONDS=60
 # as the X-Admin-Token header; a shorter token keeps the routes hidden.
 ADMIN_API_ENABLED=false
 ADMIN_API_TOKEN=
+
+# Answer traces (#184): one row per question (tier, passage references, stage
+# timings), read via /admin/traces. Kept this many days; 0 = tracing off and the
+# next prune clears stored traces. Pruned at startup and on this interval.
+TRACE_RETENTION_DAYS=30
+TRACE_PRUNE_INTERVAL_MINUTES=60
 
 # App (config.py default also allows :5173/:5174 and the compose frontend on :3000)
 CORS_ORIGINS=["http://localhost:5175","http://127.0.0.1:5175"]

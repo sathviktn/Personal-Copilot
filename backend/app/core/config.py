@@ -365,6 +365,25 @@ class Settings(BaseSettings):
         ),
     )
 
+    # Answer traces (#184): one row per question recording why the answer
+    # came out the way it did (tier, passage references, stage timings).
+    # Kept this many days; ``0`` turns tracing off and the next prune
+    # removes every stored trace. The prune runs at startup and then every
+    # ``TRACE_PRUNE_INTERVAL_MINUTES``.
+    trace_retention_days: int = Field(
+        default=30,
+        ge=0,
+        le=3650,
+        validation_alias=AliasChoices("TRACE_RETENTION_DAYS", "trace_retention_days"),
+    )
+    trace_prune_interval_minutes: int = Field(
+        default=60,
+        ge=1,
+        validation_alias=AliasChoices(
+            "TRACE_PRUNE_INTERVAL_MINUTES", "trace_prune_interval_minutes"
+        ),
+    )
+
     # System/admin API (#161): inspect, clear and reset routes under
     # ``/admin/*`` for testing and operations. Off by default: every admin
     # route 404s, exactly like the Gmail and Drive routes. Turning it on

@@ -46,6 +46,7 @@ from app.core import health_state
 from app.core.config import settings
 from app.core.database import AsyncSessionLocal
 from app.models.chunk import ChunkRecord
+from app.services.answer_trace import trace_stage
 from app.services.ingestion import get_embeddings
 
 logger = logging.getLogger(__name__)
@@ -98,6 +99,17 @@ def _get_embeddings_for_running_loop() -> Any:
         embeddings = get_embeddings()
         _embeddings_cache[loop] = embeddings
     return embeddings
+
+
+async def _embed_query(question: str) -> list[float]:
+    """One round-trip to Ollama for the query vector.
+
+    The client is cached per loop because httpx/anyio async transports are
+    loop-bound. Timed as the ``embed`` stage when an answer trace is active
+    (#184).
+    """
+    with trace_stage("embed"):
+        return await _get_embeddings_for_running_loop().aembed_query(question)
 
 
 def _rows_to_documents(rows: Iterable[Any], min_score: float) -> list[Document]:
@@ -185,9 +197,7 @@ class RetrievalService:
         """
         top_k = max(1, top_k)
 
-        # One round-trip to Ollama for the query vector. Cache the client
-        # per loop because httpx/anyio async transports are loop-bound.
-        query_vec = await _get_embeddings_for_running_loop().aembed_query(question)
+        query_vec = await _embed_query(question)
 
         vector_rows = await self._vector_rows(
             query_vec, question, top_k, namespace, file_paths
