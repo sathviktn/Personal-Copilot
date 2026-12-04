@@ -380,7 +380,8 @@ ADR-009 extends Phase 3 with a second, proactive track (one new external source:
 Cut deliberately (ADR-007): Terraform, Qdrant/BGE-M3 swap, ElevenLabs TTS
 (cloud TTS contradicts local-first; any future voice must be local-only).
 Kubernetes is not a phase — at most a small optional portfolio demo later.
-Next: M6 onboarding (#41), M7 desktop notifications (#42, hooks into `fire_due_reminders`).
+Current: M6 onboarding (#41: Compose path #204, `make setup` #205, hardware tiers #206, first-run guide #207,
+indexed files view #183, README quickstart #208). Then M7 desktop notifications (#42, hooks into `fire_due_reminders`).
 Versioning: every milestone release is 0.x; **1.0.0 is reserved for the final product, once all
 phases are done** (`docs/releasing.md`). Never tag an intermediate milestone 1.0.0.
 
@@ -441,8 +442,8 @@ issue branch ──PR──▶ phase-N ──PR──▶ develop ──PR──�
 
 - **Branches:** `main` = released code only (tags `vX.Y.Z`, latest `v0.7.0`). `develop` = integration
   of finished phases. `phase-N` = the current phase. `phase-1` is a frozen snapshot.
-- **Current phase branch: `phase-4`** (milestone M5.5: core polish, shipped as v0.7.0; cut from `develop` after M5).
-  Cut the next phase branch from `develop` when the next milestone starts.
+- **Current phase branch: `phase-5`** (milestone M6: onboarding, epic #41; cut from `develop` after v0.7.0).
+  `phase-4` (M5.5: core polish, shipped as v0.7.0),
   `phase-3` (M5: proactive assistant) and `phase-2` (M2–M4) are finished and merged into `develop`.
 - **Dependabot** version updates target `develop`, never a phase branch (#173); after merging one,
   merge `develop` down into the current phase branch (back-merge rule below).
