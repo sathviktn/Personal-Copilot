@@ -230,6 +230,12 @@ export interface QueryResponse {
   answer: string;
   /** Citations in retrieval order (most relevant first). */
   sources: QuerySource[];
+  /**
+   * Id of this answer's trace (#184), or `null` when tracing is off
+   * (`TRACE_RETENTION_DAYS=0`). Optional because older backends omit it.
+   * Sent back with the saved assistant message to link the two (#227).
+   */
+  trace_id?: string | null;
 }
 
 /**
@@ -389,6 +395,11 @@ export interface MessageCreateRequest {
   role: "user" | "assistant";
   content: string;
   sources?: QuerySource[];
+  /**
+   * The answer's `trace_id` (assistant turns only, #227). Links the trace
+   * to this message so deleting the chat deletes it; omitted when absent.
+   */
+  trace_id?: string;
 }
 
 /**

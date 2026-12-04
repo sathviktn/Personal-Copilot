@@ -212,7 +212,7 @@ Every question writes one row to `answer_traces` so a bad answer can be debugged
 | Tracing breaks or slows answers | The write runs as a background task after the answer; a failure is logged and dropped | `test_a_failing_sink_never_breaks_the_answer`, `test_failed_write_is_logged_and_swallowed` |
 | Traces are read by something other than the owner | Readable only through `/admin/traces`, behind the admin gate in section 8; no user-facing route returns them | `test_enabled_admin_routes_require_the_right_header` (walks every admin route) |
 
-Residual risk: a trace that is not linked to a chat is not removed by deleting that chat, only by retention, `DELETE /admin/conversations` or `POST /admin/reset`. Until the frontend sends `trace_id` with the saved assistant message (a frontend follow-up), that is every trace.
+Residual risk: the chat UI sends `trace_id` when it saves an answer (#227), so a saved answer's trace goes with its chat. A trace that is not linked (an answer stopped before `done`, a question asked in a chat that was never saved, or a direct API call) is not removed by deleting a chat, only by retention, `DELETE /admin/conversations` or `POST /admin/reset`.
 
 ## Related
 - [AUDIT.md](AUDIT.md) — takeover audit that seeded M3
