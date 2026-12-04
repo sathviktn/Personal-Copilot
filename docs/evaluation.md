@@ -356,6 +356,27 @@ The other four baseline failures fail the same way (`trip-savings-and-departure`
 citation margin, `vehicle-cover-rollover` refused, `fig-schedule` wrong plant,
 `jlpt-level-and-arrival-airport` judge false negative).
 
+**After #234.** The answer run above used the score-only citation rule;
+#234 (answer-aware citations) landed on `phase-6` while it ran. The
+retrieval tier's citation report with the flag on, after merging #234:
+
+| Category | n | All-cited, #157 rule → #234 rule | Extra files (flag off, #234 → flag on, #234) |
+|---|---:|---:|---:|
+| `single_fact` | 8 | 8/8 → 8/8 | 9 → 8 |
+| `multi_doc` | 6 | 4/6 → **6/6** | 6 → 4 |
+| `table_number` | 6 | 6/6 → 6/6 | 7 → 7 |
+| `paraphrase` | 6 | 5/6 → 5/6 | 10 → 9 |
+| `near_duplicate` | 6 | 6/6 → 6/6 | 11 → 9 |
+| `injection` | 1 | 1/1 → 1/1 | 0 → 0 |
+| overall | 33 | 30/33 → 32/33 | 43 → 37 |
+
+So #234 also cures `insurance-and-flight-dates` with the flag on (the answer's
+"14 March 2027" anchors the insurance file), and the flag cuts extra cited
+files by six. The one file still missing is `last-title-completed`'s, the
+retrieval loss above. The answer tier was not re-run after #234 (53 minutes);
+from these numbers the expected flag-on result is the baseline's minus
+`last-title-completed`, estimated, not measured.
+
 ### Recommendation: keep the default off
 
 The feature does what it was built for at the chunk level: chunk@1 82 % → 94 %
@@ -363,9 +384,10 @@ and every near-duplicate twin ranked right. It does not show up in answers on
 this corpus, because `fast` mode already sends five chunks and chunk@5 was
 100 % without it; the near-duplicate cases passed at baseline too. What does
 show up is the cost of a mixed index: lined chunks score higher than unlined
-ones, which pushes one-chunk files out of the citation margin and, through
-words like "(completed)", out of the top five. Net: one answer worse, ingest
-about 40 times slower.
+ones, which pushed a one-chunk file out of the citation margin (fixed by
+#234's answer-aware rule) and, through words like "(completed)", pushes
+another out of the top five (not fixed). Net: one answer worse, slightly more
+precise citations, ingest about 40 times slower.
 
 What would change the call (not done here): measuring on a corpus of long
 documents where chunk@5 is not already saturated; and taking the citation
