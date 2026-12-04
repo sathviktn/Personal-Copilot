@@ -6,6 +6,9 @@ this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- **Indexed files view** (#183): the Knowledge base panel gains an **Indexed files** entry (also on the collapsed rail) with a one-line summary such as "8 files, 46 passages, wiki up to date". It opens a read-only view listing every indexed document (path, passages, last indexed, wiki page yes/no); clicking one shows its passages in reading order, 20 at a time with **Load more**. Clear empty, loading and error states; works at 800 px and 375 px in both themes. It refreshes when an upload, a source sync or removal, or a wiki compile finishes, and whenever it opens, so there is no new polling. Backed by `GET /knowledge/summary`, `/knowledge/files` and `/knowledge/files/passages`: no token, user documents only, named by citation paths, never ids or embeddings. A test now keeps the Vite proxy and the e2e fake backend in step with every backend route prefix.
+
 ### Fixed
 - **Dependabot no longer proposes a new Python for the backend image** (#198): the grouped Docker update had bundled `python:3.11-slim` → `3.15-slim`, a language-version change CI cannot check because it never builds the image. Major and minor bumps of the `python` image are now ignored; a Python upgrade stays a deliberate change to the pin, CI and the Dockerfile together.
 
