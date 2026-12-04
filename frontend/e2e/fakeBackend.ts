@@ -48,6 +48,8 @@ const BACKEND_PREFIXES = [
   "/knowledge",
   "/reminders",
   "/gmail",
+  // Admin API (#185): no spec calls it, so any call fails loudly with 599.
+  "/admin",
 ];
 
 /** Canned answer + citation the fake returns for every `/query`. */

@@ -21,6 +21,9 @@ Load-bearing decisions:
   not the ORM entity, so 768 floats per chunk are never loaded or sent.
 * **OAuth token files are out of scope.** They are files, not rows, and
   deleting one disconnects an account; ``DELETE /gmail`` owns that.
+* **Conversations are read-only here (#185).** ``list_conversations`` and
+  ``get_conversation`` give the owner's admin page every chat with its
+  stored citations and linked trace; editing stays with the normal API.
 * **Answer traces go with chat history (#184).** Clearing conversations
   clears *every* trace, linked to a chat or not: a trace holds the question
   text, so "clear my chats" must not leave the questions behind.
@@ -267,3 +270,88 @@ async def get_trace(
         key: data.pop(key) for key in (*timing_keys, "first_token_ms", "total_ms")
     }
     return data
+
+
+async def list_conversations(
+    limit: int,
+    offset: int = 0,
+    session_factory: SessionFactory = AsyncSessionLocal,
+) -> tuple[list[dict[str, Any]], int]:
+    """One page of chats, last activity first, and the total count (#185).
+
+    Message count and newest-message time come from one grouped outer join,
+    so an empty chat still appears (count 0, no last message).
+    """
+    stmt = (
+        select(
+            ConversationRecord.id,
+            ConversationRecord.title,
+            ConversationRecord.created_at,
+            ConversationRecord.updated_at,
+            func.count(MessageRecord.id).label("message_count"),
+            func.max(MessageRecord.created_at).label("last_message_at"),
+        )
+        .outerjoin(
+            MessageRecord, MessageRecord.conversation_id == ConversationRecord.id
+        )
+        .group_by(ConversationRecord.id)
+        # id breaks ties so pages never overlap or skip a row.
+        .order_by(ConversationRecord.updated_at.desc(), ConversationRecord.id)
+        .limit(limit)
+        .offset(offset)
+    )
+    async with session_factory() as session:
+        rows = (await session.execute(stmt)).mappings().all()
+        total = await _count(session, ConversationRecord)
+    return [dict(row) for row in rows], total
+
+
+async def _trace_ids_by_message(
+    session: AsyncSession, conversation_id: UUID
+) -> dict[UUID, UUID]:
+    """Map each of a chat's answer messages to its linked trace."""
+    stmt = (
+        select(AnswerTraceRecord.message_id, AnswerTraceRecord.id)
+        .where(AnswerTraceRecord.conversation_id == conversation_id)
+        .where(AnswerTraceRecord.message_id.is_not(None))
+        # Oldest first, so a (rare) second link for one message wins.
+        .order_by(AnswerTraceRecord.created_at)
+    )
+    rows = (await session.execute(stmt)).all()
+    # ``message_id`` is non-null here (filtered above); mypy cannot see that.
+    return {message: trace for message, trace in rows if message is not None}
+
+
+async def get_conversation(
+    conversation_id: UUID,
+    session_factory: SessionFactory = AsyncSessionLocal,
+) -> dict[str, Any] | None:
+    """One chat with every turn, its citations and trace link, or ``None``."""
+    async with session_factory() as session:
+        chat = await session.get(ConversationRecord, conversation_id)
+        if chat is None:
+            return None
+        stmt = (
+            select(MessageRecord)
+            .where(MessageRecord.conversation_id == conversation_id)
+            .order_by(MessageRecord.created_at, MessageRecord.id)
+        )
+        messages = (await session.execute(stmt)).scalars().all()
+        traces = await _trace_ids_by_message(session, conversation_id)
+    return {
+        "id": chat.id,
+        "title": chat.title,
+        "created_at": chat.created_at,
+        "updated_at": chat.updated_at,
+        "messages": [
+            {
+                "id": message.id,
+                "role": message.role,
+                "content": message.content,
+                "sources": message.sources or [],
+                "created_at": message.created_at,
+                "trace_id": traces.get(message.id),
+            }
+            for message in messages
+        ],
+    }
