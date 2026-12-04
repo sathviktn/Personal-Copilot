@@ -53,9 +53,9 @@ function knowledge(overrides: Partial<UseKnowledgeResult> = {}): UseKnowledgeRes
   };
 }
 
-function renderPanel(state: UseKnowledgeResult, theme: "light" | "dark" = "light") {
+function renderPanel(state: UseKnowledgeResult) {
   const onClose = vi.fn();
-  render(<IndexedFilesPanel knowledge={state} theme={theme} onClose={onClose} />);
+  render(<IndexedFilesPanel knowledge={state} onClose={onClose} />);
   return { onClose };
 }
 
@@ -176,9 +176,9 @@ describe("IndexedFilesPanel", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it("uses the dark palette in the dark theme", () => {
-    renderPanel(knowledge(), "dark");
+  it("takes its colours from the theme tokens (one class for both themes)", () => {
+    renderPanel(knowledge());
 
-    expect(screen.getByTestId("indexed-files-panel")).toHaveClass("bg-neutral-950");
+    expect(screen.getByTestId("indexed-files-panel")).toHaveClass("bg-surface");
   });
 });

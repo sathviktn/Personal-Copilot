@@ -16,9 +16,11 @@
  * 3. **Ask a first question**: neutral example prompts that fill the
  *    composer. Nothing is sent and no answer is pre-written.
  *
- * Presentational only: the shell passes data and callbacks. Theme classes
- * follow the shell's light/dark pairs (#159); buttons wrap so the card fits
- * a 375 px phone without sideways scrolling.
+ * Presentational only: the shell passes data and callbacks. Layout follows
+ * the "Index" design: a heading area, then one bordered panel per step with
+ * a status pill (`badgeClass`); a step that can't be reached yet is dimmed,
+ * never hidden. Colours are theme tokens, so nothing branches on the theme.
+ * Buttons wrap so the guide fits a 375 px phone without sideways scrolling.
  */
 import { useId } from "react";
 import type { ReactNode } from "react";
@@ -40,8 +42,8 @@ import {
   readinessRows,
 } from "../firstRunDisplay";
 import type { ReadinessRow, ReadinessState } from "../firstRunDisplay";
-import { isDarkTheme } from "../theme";
-import type { ThemeMode } from "./SettingsPage";
+import { badgeClass, buttonClass, cardClass, cx } from "./ui/styles";
+import type { BadgeTone } from "./ui/styles";
 
 /** Props for {@link FirstRunGuide}. */
 export interface FirstRunGuideProps {
@@ -53,7 +55,6 @@ export interface FirstRunGuideProps {
   files: KnowledgeFile[];
   /** Status mirrored from the shared `IngestPanel`; null before any upload. */
   ingest: IngestStatus | null;
-  theme: ThemeMode;
   /** Open the shared folder picker. */
   onChooseFolder: () => void;
   /** Open the shared file picker. */
@@ -69,24 +70,13 @@ export interface FirstRunGuideProps {
 /** Tone of a step's status pill. */
 type Tone = "done" | "active" | "waiting" | "problem";
 
-/** Colour classes for a status pill, per theme. */
-function pillClass(tone: Tone, dark: boolean): string {
-  const base = "shrink-0 rounded-full px-2 py-0.5 text-xs font-medium";
-  const tones: Record<Tone, string> = dark
-    ? {
-        done: "bg-emerald-950 text-emerald-300",
-        active: "bg-sky-950 text-sky-300",
-        waiting: "bg-neutral-800 text-neutral-400",
-        problem: "bg-amber-950 text-amber-300",
-      }
-    : {
-        done: "bg-emerald-50 text-emerald-700",
-        active: "bg-sky-50 text-sky-700",
-        waiting: "bg-neutral-100 text-neutral-500",
-        problem: "bg-amber-50 text-amber-800",
-      };
-  return `${base} ${tones[tone]}`;
-}
+/** Badge tone for each step tone: ready → success, to do → accent, waiting → neutral, problem → warning. */
+const PILL_TONE: Record<Tone, BadgeTone> = {
+  done: "success",
+  active: "accent",
+  waiting: "neutral",
+  problem: "warning",
+};
 
 /** Props for {@link Step}. */
 interface StepProps {
@@ -94,38 +84,30 @@ interface StepProps {
   title: string;
   status: string;
   tone: Tone;
-  dark: boolean;
+  /** Step can't be acted on yet: shown dimmed, never hidden. */
+  unreachable?: boolean;
   children: ReactNode;
 }
 
-/** One numbered step: heading, status pill, body. Named "Step n: title". */
-function Step({ n, title, status, tone, dark, children }: StepProps) {
+/** One numbered step panel: header row (number, title, status pill), then body. Named "Step n: title". */
+function Step({ n, title, status, tone, unreachable = false, children }: StepProps) {
   const headingId = useId();
-  const muted = dark ? "text-neutral-400" : "text-neutral-500";
   return (
-    <li aria-labelledby={headingId} className="flex gap-3">
-      <span
-        aria-hidden="true"
-        className={
-          tone === "done"
-            ? "mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-emerald-600 text-xs font-semibold text-white"
-            : dark
-              ? "mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-neutral-600 text-xs font-semibold text-neutral-300"
-              : "mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-neutral-300 text-xs font-semibold text-neutral-600"
-        }
-      >
-        {n}
-      </span>
-      <div className="min-w-0 flex-1 space-y-2">
-        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-          <h3 id={headingId} className="text-sm font-semibold">
+    <li aria-labelledby={headingId} className={cx(cardClass(), unreachable && "opacity-70")}>
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-border px-4 py-3">
+        <div className="flex min-w-0 items-baseline gap-2.5">
+          {/* Decorative: the heading's sr-only prefix already says "Step n". */}
+          <span aria-hidden="true" className="font-mono text-xs text-text-muted tabular">
+            {n}
+          </span>
+          <h3 id={headingId} className="text-sm font-semibold text-text">
             <span className="sr-only">Step {n}: </span>
             {title}
           </h3>
-          <span className={pillClass(tone, dark)}>{status}</span>
         </div>
-        <div className={`space-y-2 text-sm ${muted}`}>{children}</div>
+        <span className={badgeClass(PILL_TONE[tone])}>{status}</span>
       </div>
+      <div className="space-y-3 px-4 py-3 text-sm text-text-muted">{children}</div>
     </li>
   );
 }
@@ -133,37 +115,30 @@ function Step({ n, title, status, tone, dark, children }: StepProps) {
 /** Icon for a readiness row's state. */
 function RowIcon({ state }: { state: ReadinessState }) {
   if (state === "ready") {
-    return <CheckCircle2 size={16} className="mt-0.5 shrink-0 text-emerald-600" aria-hidden="true" />;
+    return <CheckCircle2 size={14} className="mt-0.5 shrink-0 text-success" aria-hidden="true" />;
   }
   if (state === "not_ready") {
-    return <XCircle size={16} className="mt-0.5 shrink-0 text-amber-600" aria-hidden="true" />;
+    return <XCircle size={14} className="mt-0.5 shrink-0 text-warning" aria-hidden="true" />;
   }
-  return <CircleDashed size={16} className="mt-0.5 shrink-0 text-neutral-400" aria-hidden="true" />;
+  return <CircleDashed size={14} className="mt-0.5 shrink-0 text-text-muted" aria-hidden="true" />;
 }
 
 /** One readiness check with its fix command when it is not ready. */
-function ReadinessItem({ row, dark }: { row: ReadinessRow; dark: boolean }) {
+function ReadinessItem({ row }: { row: ReadinessRow }) {
   return (
-    <li className="flex gap-2">
+    <li className="flex min-w-0 gap-2 rounded-md bg-surface px-2.5 py-2">
       <RowIcon state={row.state} />
-      <div className="min-w-0">
-        <p>
-          <span className={dark ? "font-medium text-neutral-100" : "font-medium text-neutral-900"}>
-            {row.label}
-          </span>
-          {" · "}
-          <span>{row.status}</span>
+      <div className="min-w-0 flex-1">
+        <p className="flex min-w-0 items-baseline justify-between gap-2">
+          <span className="font-medium text-text">{row.label}</span>
+          {/* Visually the status sits right-aligned; the separator stays for screen readers and text queries. */}
+          <span className="sr-only"> · </span>
+          <span className="truncate font-mono text-xs text-text-muted">{row.status}</span>
         </p>
         <p className="text-xs">{row.detail}</p>
         {row.command && (
           // break-all: a long model name must wrap, not widen the page.
-          <code
-            className={
-              dark
-                ? "mt-1 inline-block break-all rounded bg-neutral-800 px-1.5 py-0.5 text-xs text-neutral-100"
-                : "mt-1 inline-block break-all rounded bg-neutral-100 px-1.5 py-0.5 text-xs text-neutral-900"
-            }
-          >
+          <code className="mt-1 inline-block break-all rounded-sm bg-surface-sunken px-1.5 py-0.5 font-mono text-xs text-text">
             {row.command}
           </code>
         )}
@@ -192,39 +167,43 @@ function addSummary(indexedFiles: number, ingest: IngestStatus | null): { status
   return { status: "To do", tone: "active" };
 }
 
-/** Secondary button classes shared by step 2's actions and step 3's prompts. */
-function buttonClass(dark: boolean): string {
-  return dark
-    ? "flex items-center gap-2 rounded-md border border-neutral-700 bg-neutral-950 px-3 py-2 text-left text-sm text-neutral-100 hover:border-neutral-500 hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-50"
-    : "flex items-center gap-2 rounded-md border border-neutral-300 bg-white px-3 py-2 text-left text-sm text-neutral-800 hover:border-neutral-500 hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-50";
-}
+/**
+ * Step 3's example-prompt buttons. Hand-rolled rather than `buttonClass`
+ * because a prompt can wrap to two lines (the recipe is single-line, fixed height).
+ */
+const PROMPT_BUTTON =
+  "flex min-w-0 items-center gap-2 rounded-md border border-border bg-surface-raised px-3 py-2 text-left text-sm " +
+  "text-text transition-colors duration-150 hover:border-border-strong hover:bg-surface-hover active:translate-y-px";
 
-/** Step 2 body: pickers, the folder-path route, and mirrored progress. */
-function AddDocuments(props: FirstRunGuideProps & { dark: boolean }) {
-  const { indexedFiles, ingest, dark, onChooseFolder, onChooseFiles, onAddFolderPath } = props;
+/** Step 2 body: pickers in a drop-zone-style well, the folder-path route, and mirrored progress. */
+function AddDocuments(props: FirstRunGuideProps) {
+  const { indexedFiles, ingest, onChooseFolder, onChooseFiles, onAddFolderPath } = props;
   if (indexedFiles > 0) {
     return <p>Your documents are indexed. You can add more any time from the upload button below.</p>;
   }
   const running = ingest?.state === "running";
   return (
     <>
-      <p>
-        Pick a folder or a few files (Markdown, text, PDF, Word, PowerPoint). They are read, split
-        into passages and indexed here; per-file progress shows in the Artifacts pane.
-      </p>
-      <div className="flex flex-wrap gap-2">
-        <button type="button" onClick={onChooseFolder} disabled={running} className={buttonClass(dark)}>
-          <FolderOpen size={16} aria-hidden="true" />
-          Choose a folder
-        </button>
-        <button type="button" onClick={onChooseFiles} disabled={running} className={buttonClass(dark)}>
-          <FileUp size={16} aria-hidden="true" />
-          Choose files
-        </button>
-        <button type="button" onClick={onAddFolderPath} className={buttonClass(dark)}>
-          <FolderPlus size={16} aria-hidden="true" />
-          Add a folder by path
-        </button>
+      {/* Dashed well: reads as a drop zone, though the buttons open the pickers (no drag and drop here). */}
+      <div className="flex flex-col gap-3 rounded-md border border-dashed border-border-strong bg-surface p-3 sm:flex-row sm:items-center sm:justify-between">
+        <p className="min-w-0 text-xs text-text-muted">
+          Pick a folder or a few files (Markdown, text, PDF, Word, PowerPoint). They are read, split
+          into passages and indexed here; per-file progress shows in the Artifacts pane.
+        </p>
+        <div className="flex shrink-0 flex-wrap gap-2">
+          <button type="button" onClick={onChooseFolder} disabled={running} className={buttonClass("primary", "sm")}>
+            <FolderOpen size={14} aria-hidden="true" />
+            Choose a folder
+          </button>
+          <button type="button" onClick={onChooseFiles} disabled={running} className={buttonClass("secondary", "sm")}>
+            <FileUp size={14} aria-hidden="true" />
+            Choose files
+          </button>
+          <button type="button" onClick={onAddFolderPath} className={buttonClass("secondary", "sm")}>
+            <FolderPlus size={14} aria-hidden="true" />
+            Add a folder by path
+          </button>
+        </div>
       </div>
       {running && ingest && (
         <div className="space-y-1">
@@ -238,17 +217,17 @@ function AddDocuments(props: FirstRunGuideProps & { dark: boolean }) {
             aria-valuemin={0}
             aria-valuemax={100}
             aria-valuenow={Math.round(ingest.progress)}
-            className={dark ? "h-1.5 w-full overflow-hidden rounded-full bg-neutral-800" : "h-1.5 w-full overflow-hidden rounded-full bg-neutral-200"}
+            className="h-1.5 w-full overflow-hidden rounded-full bg-surface-sunken"
           >
             <div
-              className="h-full rounded-full bg-emerald-500 transition-all duration-300"
+              className="h-full rounded-full bg-accent transition-all duration-300"
               style={{ width: `${Math.min(100, Math.max(0, ingest.progress))}%` }}
             />
           </div>
         </div>
       )}
       {ingest?.state === "error" && (
-        <p role="alert" className="text-xs text-red-600">
+        <p role="alert" className="text-xs text-danger">
           {ingestProgressLine(ingest)}
         </p>
       )}
@@ -257,7 +236,7 @@ function AddDocuments(props: FirstRunGuideProps & { dark: boolean }) {
 }
 
 /** Step 3 body: example prompts once something is indexed. */
-function AskFirst({ indexedFiles, files, dark, onUsePrompt }: FirstRunGuideProps & { dark: boolean }) {
+function AskFirst({ indexedFiles, files, onUsePrompt }: FirstRunGuideProps) {
   if (indexedFiles === 0) {
     return <p>Example questions appear here after your documents are indexed.</p>;
   }
@@ -269,8 +248,8 @@ function AskFirst({ indexedFiles, files, dark, onUsePrompt }: FirstRunGuideProps
       </p>
       <div className="flex flex-wrap gap-2">
         {examplePrompts(files).map((prompt) => (
-          <button key={prompt} type="button" onClick={() => onUsePrompt(prompt)} className={buttonClass(dark)}>
-            <MessageSquareText size={16} className="shrink-0" aria-hidden="true" />
+          <button key={prompt} type="button" onClick={() => onUsePrompt(prompt)} className={PROMPT_BUTTON}>
+            <MessageSquareText size={14} className="shrink-0 text-text-muted" aria-hidden="true" />
             <span className="min-w-0 break-words">{prompt}</span>
           </button>
         ))}
@@ -279,10 +258,14 @@ function AskFirst({ indexedFiles, files, dark, onUsePrompt }: FirstRunGuideProps
   );
 }
 
-/** The first-run guide card. */
+/**
+ * The first-run guide: a heading area, then one panel per step.
+ *
+ * The region itself carries no card chrome (`bg-surface`, the page colour);
+ * each step is its own raised panel, so the sequence reads as three stacked blocks.
+ */
 export function FirstRunGuide(props: FirstRunGuideProps) {
-  const { health, indexedFiles, ingest, theme, onDismiss } = props;
-  const dark = isDarkTheme(theme);
+  const { health, indexedFiles, ingest, onDismiss } = props;
   const titleId = useId();
   const rows = readinessRows(health);
   const readiness = readinessSummary(rows);
@@ -290,59 +273,45 @@ export function FirstRunGuide(props: FirstRunGuideProps) {
   const indexed = indexedFiles > 0;
 
   return (
-    <section
-      aria-labelledby={titleId}
-      className={
-        dark
-          ? "mx-auto w-full max-w-2xl rounded-xl border border-neutral-800 bg-neutral-900 p-4 text-neutral-100 sm:p-6"
-          : "mx-auto w-full max-w-2xl rounded-xl border border-neutral-200 bg-white p-4 text-neutral-900 shadow-sm sm:p-6"
-      }
-    >
+    <section aria-labelledby={titleId} className="mx-auto w-full max-w-2xl bg-surface text-text">
       <div className="flex items-start justify-between gap-3">
-        <h2 id={titleId} className="text-base font-semibold">
+        <h2 id={titleId} className="text-lg font-semibold text-text">
           Get started
         </h2>
-        <button
-          type="button"
-          onClick={onDismiss}
-          className={
-            dark
-              ? "flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs text-neutral-400 hover:bg-neutral-800 hover:text-neutral-200"
-              : "flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs text-neutral-500 hover:bg-neutral-100 hover:text-neutral-800"
-          }
-        >
+        <button type="button" onClick={onDismiss} className={buttonClass("ghost", "sm")}>
           <X size={14} aria-hidden="true" />
           Skip guide
         </button>
       </div>
-      {/* Outside the header row so it uses the full card width on phones. */}
-      <p className={dark ? "mt-1 text-sm text-neutral-400" : "mt-1 text-sm text-neutral-500"}>
+      {/* Outside the header row so it uses the full width on phones. */}
+      <p className="mt-1 text-sm text-text-muted">
         Three steps to your first answer from your own documents. Everything runs on this
         computer: your files, their index and the language models. Nothing leaves this machine.
       </p>
 
-      <ol aria-label="Setup steps" className="mt-5 space-y-6">
-        <Step n={1} title="Check your setup" status={readiness.status} tone={readiness.tone} dark={dark}>
-          <ul aria-label="Readiness checks" className="space-y-2">
+      <ol aria-label="Setup steps" className="mt-5 space-y-3">
+        <Step n={1} title="Check your setup" status={readiness.status} tone={readiness.tone}>
+          {/* Two columns from sm up; one on phones so long model names keep room. */}
+          <ul aria-label="Readiness checks" className="grid grid-cols-1 gap-2 sm:grid-cols-2">
             {rows.map((row) => (
-              <ReadinessItem key={row.id} row={row} dark={dark} />
+              <ReadinessItem key={row.id} row={row} />
             ))}
           </ul>
           {readiness.tone !== "done" && (
             <p className="text-xs">The app checks again every 30 seconds.</p>
           )}
         </Step>
-        <Step n={2} title="Add your documents" status={add.status} tone={add.tone} dark={dark}>
-          <AddDocuments {...props} dark={dark} />
+        <Step n={2} title="Add your documents" status={add.status} tone={add.tone}>
+          <AddDocuments {...props} />
         </Step>
         <Step
           n={3}
           title="Ask a first question"
           status={indexed ? "Your turn" : "After step 2"}
           tone={indexed ? "active" : "waiting"}
-          dark={dark}
+          unreachable={!indexed}
         >
-          <AskFirst {...props} dark={dark} />
+          <AskFirst {...props} />
         </Step>
       </ol>
     </section>

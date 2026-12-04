@@ -6,6 +6,9 @@
  * here are durable and global, independent of which conversation is open,
  * and chat stays usable throughout a sync (it only ever reads whatever's
  * already indexed).
+ *
+ * Colours are theme tokens; each source's status is a `badgeClass` pill
+ * (idle neutral, syncing accent, done success, error danger).
  */
 import {
   FolderPlus,
@@ -16,7 +19,8 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 import type { SourceSummary } from "../api/client";
-import type { ThemeMode } from "./SettingsPage";
+import type { BadgeTone } from "./ui/styles";
+import { badgeClass, buttonClass, cardClass, cx, iconButtonClass, inputClass } from "./ui/styles";
 
 /** Props for {@link SourcesPanel}. */
 export interface SourcesPanelProps {
@@ -24,7 +28,6 @@ export interface SourcesPanelProps {
   loading: boolean;
   error: string | null;
   googleDriveEnabled: boolean;
-  theme: ThemeMode;
   onAdd: (
     label: string,
     source: { type: "local"; folder_path: string } | { type: "google_drive"; folder_id: string },
@@ -34,11 +37,12 @@ export interface SourcesPanelProps {
   onClose: () => void;
 }
 
-const STATUS_STYLES: Record<SourceSummary["status"], string> = {
-  idle: "text-neutral-400",
-  syncing: "text-blue-500",
-  done: "text-emerald-600",
-  error: "text-red-600",
+/** Badge tone for each source status. */
+const STATUS_TONES: Record<SourceSummary["status"], BadgeTone> = {
+  idle: "neutral",
+  syncing: "accent",
+  done: "success",
+  error: "danger",
 };
 
 /** Full-pane view for managing connected document sources. */
@@ -47,13 +51,11 @@ export function SourcesPanel({
   loading,
   error,
   googleDriveEnabled,
-  theme,
   onAdd,
   onSync,
   onDelete,
   onClose,
 }: SourcesPanelProps) {
-  const dark = theme === "dark";
   const [label, setLabel] = useState("");
   const [sourceType, setSourceType] = useState<"local" | "google_drive">(
     "local",
@@ -82,11 +84,7 @@ export function SourcesPanel({
 
   return (
     <div
-      className={
-        dark
-          ? "flex h-full flex-col overflow-y-auto bg-neutral-950 p-6 text-neutral-100"
-          : "flex h-full flex-col overflow-y-auto bg-white p-6 text-neutral-900"
-      }
+      className="flex h-full flex-col overflow-y-auto bg-surface p-6 text-text"
     >
       <div className="mb-4 flex items-center justify-between">
         <h1 className="text-lg font-semibold">Sources</h1>
@@ -94,17 +92,13 @@ export function SourcesPanel({
           type="button"
           onClick={onClose}
           aria-label="Close sources"
-          className={
-            dark
-              ? "rounded-md p-1.5 text-neutral-400 hover:bg-neutral-800"
-              : "rounded-md p-1.5 text-neutral-500 hover:bg-neutral-100"
-          }
+          className={iconButtonClass("sm")}
         >
-          <X size={18} />
+          <X size={16} aria-hidden="true" />
         </button>
       </div>
 
-      <p className={dark ? "mb-4 text-sm text-neutral-400" : "mb-4 text-sm text-neutral-500"}>
+      <p className="mb-4 text-sm text-text-muted">
         Connect folders (and, when enabled, Google Drive) so this assistant
         can answer from them. Each source syncs independently in the
         background — chat still works while a sync is running, just with
@@ -113,11 +107,7 @@ export function SourcesPanel({
 
       <form
         onSubmit={handleSubmit}
-        className={
-          dark
-            ? "mb-6 space-y-3 rounded-lg border border-neutral-800 bg-neutral-900 p-4"
-            : "mb-6 space-y-3 rounded-lg border border-neutral-200 bg-neutral-50 p-4"
-        }
+        className={cx(cardClass(), "mb-6 space-y-3 p-4")}
       >
         <div className="flex gap-2">
           <input
@@ -125,11 +115,7 @@ export function SourcesPanel({
             value={label}
             onChange={(event) => setLabel(event.target.value)}
             placeholder="Name (e.g. Work notes)"
-            className={
-              dark
-                ? "flex-1 rounded-md border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100 placeholder:text-neutral-500"
-                : "flex-1 rounded-md border border-neutral-300 bg-white px-3 py-2 text-sm"
-            }
+            className={cx(inputClass(), "min-w-0 flex-1")}
           />
           {googleDriveEnabled && (
             <select
@@ -137,11 +123,7 @@ export function SourcesPanel({
               onChange={(event) =>
                 setSourceType(event.target.value as "local" | "google_drive")
               }
-              className={
-                dark
-                  ? "rounded-md border border-neutral-700 bg-neutral-950 px-2 py-2 text-sm text-neutral-100"
-                  : "rounded-md border border-neutral-300 bg-white px-2 py-2 text-sm"
-              }
+              className={cx(inputClass(), "w-auto! shrink-0")}
             >
               <option value="local">Local folder</option>
               <option value="google_drive">Google Drive</option>
@@ -155,11 +137,7 @@ export function SourcesPanel({
             value={folderPath}
             onChange={(event) => setFolderPath(event.target.value)}
             placeholder="Absolute folder path"
-            className={
-              dark
-                ? "w-full rounded-md border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100 placeholder:text-neutral-500"
-                : "w-full rounded-md border border-neutral-300 bg-white px-3 py-2 text-sm"
-            }
+            className={cx(inputClass(), "font-mono")}
           />
         ) : (
           <input
@@ -167,70 +145,59 @@ export function SourcesPanel({
             value={folderId}
             onChange={(event) => setFolderId(event.target.value)}
             placeholder="Drive folder id (or 'root')"
-            className={
-              dark
-                ? "w-full rounded-md border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100 placeholder:text-neutral-500"
-                : "w-full rounded-md border border-neutral-300 bg-white px-3 py-2 text-sm"
-            }
+            className={cx(inputClass(), "font-mono")}
           />
         )}
 
         <button
           type="submit"
           disabled={submitting || !label.trim()}
-          className="flex w-full items-center justify-center gap-2 rounded-md bg-neutral-900 px-3 py-2 text-sm font-medium text-white hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-50"
+          className={cx(buttonClass("primary"), "w-full")}
         >
           {submitting ? (
-            <Loader2 size={16} className="animate-spin" />
+            <Loader2 size={16} className="animate-spin" aria-hidden="true" />
           ) : (
-            <FolderPlus size={16} />
+            <FolderPlus size={16} aria-hidden="true" />
           )}
           Add source
         </button>
       </form>
 
-      {error && <p className="mb-4 text-sm text-red-600">{error}</p>}
+      {error && <p className="mb-4 text-sm text-danger">{error}</p>}
 
       <div className="space-y-2">
         {loading && sources.length === 0 && (
-          <p className={dark ? "text-sm text-neutral-500" : "text-sm text-neutral-400"}>
+          <p className="text-sm text-text-muted">
             Loading sources…
           </p>
         )}
         {!loading && sources.length === 0 && (
-          <p className={dark ? "text-sm text-neutral-500" : "text-sm text-neutral-400"}>
+          <p className="text-sm text-text-muted">
             No sources connected yet.
           </p>
         )}
         {sources.map((source) => (
-          <div
-            key={source.id}
-            className={
-              dark
-                ? "flex items-center gap-3 rounded-lg border border-neutral-800 bg-neutral-900 p-3"
-                : "flex items-center gap-3 rounded-lg border border-neutral-200 bg-white p-3"
-            }
-          >
+          <div key={source.id} className={cx(cardClass(), "flex items-center gap-3 p-3")}>
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-2">
                 <span className="truncate text-sm font-medium">{source.label}</span>
-                <span className={`text-xs font-medium ${STATUS_STYLES[source.status]}`}>
+                <span className={cx(badgeClass(STATUS_TONES[source.status]), "tabular")}>
                   {source.status === "syncing"
                     ? `syncing… ${source.progress}%`
                     : source.status}
                 </span>
               </div>
-              <p className={dark ? "truncate text-xs text-neutral-500" : "truncate text-xs text-neutral-400"}>
+              <p className="truncate font-mono text-xs text-text-muted">
                 {source.detail}
               </p>
               {source.status === "done" && (
-                <p className={dark ? "text-xs text-neutral-500" : "text-xs text-neutral-400"}>
+                <p className="tabular font-mono text-xs text-text-muted">
                   {source.documents} file{source.documents === 1 ? "" : "s"} ·{" "}
                   {source.chunks} chunks
                 </p>
               )}
               {source.status === "error" && source.error && (
-                <p className="text-xs text-red-600">{source.error}</p>
+                <p className="text-xs text-danger">{source.error}</p>
               )}
             </div>
             <button
@@ -239,14 +206,11 @@ export function SourcesPanel({
               disabled={source.status === "syncing"}
               title="Refresh"
               aria-label={`Refresh ${source.label}`}
-              className={
-                dark
-                  ? "rounded-md p-1.5 text-neutral-400 hover:bg-neutral-800 disabled:opacity-40"
-                  : "rounded-md p-1.5 text-neutral-500 hover:bg-neutral-100 disabled:opacity-40"
-              }
+              className={iconButtonClass("sm")}
             >
               <RefreshCw
                 size={16}
+                aria-hidden="true"
                 className={source.status === "syncing" ? "animate-spin" : ""}
               />
             </button>
@@ -255,13 +219,9 @@ export function SourcesPanel({
               onClick={() => onDelete(source.id)}
               title="Disconnect"
               aria-label={`Disconnect ${source.label}`}
-              className={
-                dark
-                  ? "rounded-md p-1.5 text-neutral-400 hover:bg-neutral-800 hover:text-red-400"
-                  : "rounded-md p-1.5 text-neutral-500 hover:bg-neutral-100 hover:text-red-600"
-              }
+              className={cx(iconButtonClass("sm"), "hover:bg-danger-soft hover:text-danger")}
             >
-              <Trash2 size={16} />
+              <Trash2 size={16} aria-hidden="true" />
             </button>
           </div>
         ))}

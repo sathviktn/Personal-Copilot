@@ -55,6 +55,7 @@ import type { HealthResponse } from "../api/client";
 import { conversationMessageCount } from "../conversationState";
 import type { Conversation } from "../conversationState";
 import { isDarkTheme } from "../theme";
+import { buttonClass, cx } from "./ui/styles";
 import { ActionMenu } from "./ActionMenu";
 import type { ActionMenuItem } from "./ActionMenu";
 import { HealthDot } from "./HealthDot";
@@ -66,7 +67,7 @@ type View = "chat" | "settings" | "sources" | "upcoming" | "knowledge";
 
 /** Props for {@link Sidebar}. */
 export interface SidebarProps {
-  /** Active UI theme. */
+  /** Active UI theme: picks the Sun/Moon icon of the theme toggle. */
   theme: ThemeMode;
   /** Latest backend health probe, or null while checking. */
   health: HealthResponse | null;
@@ -109,29 +110,28 @@ export interface SidebarProps {
   onToggleCollapsed?: () => void;
 }
 
+/** Highlight for the current item: accent-soft fill plus a 2 px accent bar on the left edge. */
+const ACTIVE_ITEM = "bg-accent-soft text-text shadow-[inset_2px_0_0_var(--color-accent)]";
+
 /** Classes for a full-width view-switch button, highlighted when active. */
-function navButtonClass(active: boolean, dark: boolean): string {
-  const base = "flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm";
-  if (active) {
-    return dark
-      ? `${base} bg-neutral-800 font-medium text-neutral-100`
-      : `${base} bg-neutral-100 font-medium text-neutral-900`;
-  }
-  return dark
-    ? `${base} text-neutral-400 hover:bg-neutral-800 hover:text-neutral-100`
-    : `${base} text-neutral-600 hover:bg-neutral-100 hover:text-neutral-900`;
+function navButtonClass(active: boolean): string {
+  return cx(
+    "flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm transition-colors duration-150",
+    active ? cx(ACTIVE_ITEM, "font-medium") : "text-text-muted hover:bg-surface-hover hover:text-text",
+  );
 }
 
 /** Classes for a small square icon button (header toggles, rail items). */
-function iconButtonClass(active: boolean, dark: boolean, padding = "p-1.5"): string {
-  const base = `relative rounded-md ${padding}`;
-  if (active) {
-    return dark ? `${base} bg-neutral-800 text-neutral-100` : `${base} bg-neutral-100 text-neutral-900`;
-  }
-  return dark
-    ? `${base} text-neutral-300 hover:bg-neutral-800 hover:text-neutral-100`
-    : `${base} text-neutral-600 hover:bg-neutral-100 hover:text-neutral-900`;
+function iconButtonClass(active: boolean, padding = "p-1.5"): string {
+  return cx(
+    "relative rounded-md transition-colors duration-150",
+    padding,
+    active ? ACTIVE_ITEM : "text-text-muted hover:bg-surface-hover hover:text-text",
+  );
 }
+
+/** Classes for the attention-count badge on Upcoming. */
+const COUNT_BADGE = "tabular rounded-full bg-accent font-medium text-accent-contrast";
 
 /** Accessible name for Upcoming: the count is spoken, not only painted. */
 function upcomingLabel(attentionCount: number): string {
@@ -141,14 +141,14 @@ function upcomingLabel(attentionCount: number): string {
 /** Left rail: branding, health, chat list, navigation, Knowledge base controls. */
 export function Sidebar(props: SidebarProps) {
   const { theme, collapsed = false } = props;
+  // Still needed for one non-colour choice: the Sun/Moon theme-toggle icon.
   const dark = isDarkTheme(theme);
   const asideId = useId();
 
-  const colours = dark ? "border-neutral-800 bg-neutral-900" : "border-neutral-200 bg-white";
   return (
     <aside
       id={asideId}
-      className={`flex h-full shrink-0 flex-col overflow-hidden border-r transition-[width] duration-200 ease-out motion-reduce:transition-none ${collapsed ? "w-14" : "w-72"} ${colours}`}
+      className={`flex h-full shrink-0 flex-col overflow-hidden border-r border-border bg-surface-sunken transition-[width] duration-200 ease-out motion-reduce:transition-none ${collapsed ? "w-14" : "w-72"}`}
     >
       {collapsed ? (
         <SidebarRail {...props} dark={dark} asideId={asideId} />
@@ -159,13 +159,12 @@ export function Sidebar(props: SidebarProps) {
   );
 }
 
-/** Props shared by the two layouts: everything plus resolved theme and the aside id. */
+/** Props shared by the two layouts: everything plus the resolved theme (for the toggle icon) and the aside id. */
 type LayoutProps = SidebarProps & { dark: boolean; asideId: string };
 
 /** The full `w-72` column: header, chat list, navigation, Knowledge base. */
 function SidebarColumn(props: LayoutProps) {
-  const { dark, theme } = props;
-  const divider = dark ? "border-neutral-800" : "border-neutral-200";
+  const divider = "border-border";
   return (
     <div className="flex h-full w-72 shrink-0 flex-col">
       <SidebarHeader {...props} />
@@ -178,12 +177,12 @@ function SidebarColumn(props: LayoutProps) {
               onClick={props.onToggleUpcoming}
               aria-label={upcomingLabel(props.attentionCount)}
               aria-current={props.view === "upcoming" ? "page" : undefined}
-              className={navButtonClass(props.view === "upcoming", dark)}
+              className={navButtonClass(props.view === "upcoming")}
             >
               <CalendarClock size={16} />
               Upcoming
               {props.attentionCount > 0 && (
-                <span className="ml-auto rounded-full bg-emerald-600 px-2 py-0.5 text-[11px] font-medium text-white">
+                <span className={cx(COUNT_BADGE, "ml-auto px-2 py-0.5 text-[11px]")}>
                   {props.attentionCount}
                 </span>
               )}
@@ -193,7 +192,7 @@ function SidebarColumn(props: LayoutProps) {
             type="button"
             onClick={props.onToggleSources}
             aria-current={props.view === "sources" ? "page" : undefined}
-            className={navButtonClass(props.view === "sources", dark)}
+            className={navButtonClass(props.view === "sources")}
           >
             <FolderCog size={16} />
             Sources
@@ -202,7 +201,7 @@ function SidebarColumn(props: LayoutProps) {
             type="button"
             onClick={props.onToggleSettings}
             aria-current={props.view === "settings" ? "page" : undefined}
-            className={navButtonClass(props.view === "settings", dark)}
+            className={navButtonClass(props.view === "settings")}
           >
             <Settings size={16} />
             Settings
@@ -211,7 +210,6 @@ function SidebarColumn(props: LayoutProps) {
       </div>
       <div className={`border-t p-3 ${divider}`}>
         <KnowledgeBaseControls
-          theme={theme}
           indexedSummary={props.indexedSummary}
           onOpenIndexedFiles={props.onToggleIndexedFiles}
           indexedFilesActive={props.view === "knowledge"}
@@ -235,11 +233,11 @@ function SidebarHeader({
 }: LayoutProps) {
   const themeLabel = dark ? "Switch to light theme" : "Switch to dark theme";
   return (
-    <div className={dark ? "border-b border-neutral-800 px-4 py-3" : "border-b border-neutral-200 px-4 py-3"}>
+    <div className="px-4 pt-4 pb-3">
       <div className="mb-3 flex items-center justify-between">
         <div className="flex items-center gap-2">
-          <Sparkles size={18} className="text-emerald-600" />
-          <h1 className={dark ? "text-base font-semibold text-neutral-100" : "text-base font-semibold"}>Personal Copilot</h1>
+          <Sparkles size={18} className="text-accent-text" aria-hidden="true" />
+          <h1 className="text-base font-semibold tracking-tight text-text">Personal Copilot</h1>
         </div>
         <div className="flex items-center gap-1.5">
           <button
@@ -247,7 +245,7 @@ function SidebarHeader({
             onClick={onToggleTheme}
             aria-label={themeLabel}
             title={themeLabel}
-            className={iconButtonClass(false, dark)}
+            className={iconButtonClass(false)}
           >
             {dark ? <Sun size={16} /> : <Moon size={16} />}
           </button>
@@ -260,7 +258,7 @@ function SidebarHeader({
               title="Collapse sidebar"
               aria-expanded={true}
               aria-controls={asideId}
-              className={iconButtonClass(false, dark)}
+              className={iconButtonClass(false)}
             >
               <PanelLeftClose size={16} />
             </button>
@@ -270,7 +268,7 @@ function SidebarHeader({
       <button
         type="button"
         onClick={onNewChat}
-        className="flex w-full items-center justify-center gap-2 rounded-md bg-neutral-900 px-3 py-2 text-sm font-medium text-white hover:bg-neutral-800"
+        className={cx(buttonClass("primary"), "w-full")}
       >
         <Plus size={16} />
         New chat
@@ -279,11 +277,7 @@ function SidebarHeader({
         <button
           type="button"
           onClick={onOpenGoogleDrive}
-          className={
-            dark
-              ? "mt-2 flex w-full items-center justify-center gap-2 rounded-md border border-neutral-700 px-3 py-2 text-sm text-neutral-200 hover:border-neutral-500 hover:bg-neutral-800"
-              : "mt-2 flex w-full items-center justify-center gap-2 rounded-md border border-neutral-300 px-3 py-2 text-sm text-neutral-700 hover:border-neutral-500 hover:bg-neutral-50"
-          }
+          className={cx(buttonClass("secondary"), "mt-2 w-full")}
         >
           <UploadCloud size={16} />
           Upload Google Drive
@@ -298,15 +292,17 @@ function ConversationList({
   conversations,
   activeId,
   view,
-  dark,
-  theme,
   onSelectConversation,
   onDeleteConversation,
 }: LayoutProps) {
   const [menuFor, setMenuFor] = useState<string | null>(null);
 
   return (
-    <nav className="min-h-0 flex-1 space-y-1 overflow-y-auto p-3">
+    <nav className="min-h-0 flex-1 space-y-0.5 overflow-y-auto px-3 pb-3">
+      {/* Plain text, not a heading: the sidebar's headings stay "Personal Copilot" and "Knowledge base". */}
+      <div className="px-3 pt-1 pb-1.5 text-xs font-medium text-text-muted">
+        Chats
+      </div>
       {conversations.map((conversation) => {
         const id = conversation.id;
         // To add Rename or Pin later, add an entry here.
@@ -318,8 +314,6 @@ function ConversationList({
             key={id}
             conversation={conversation}
             selected={id === activeId && view === "chat"}
-            dark={dark}
-            theme={theme}
             actions={actions}
             menuOpen={menuFor === id}
             // Functional update: an outside-click close from one row must
@@ -338,8 +332,6 @@ interface ConversationRowProps {
   conversation: Conversation;
   /** This row is the open chat (and the chat view is showing). */
   selected: boolean;
-  dark: boolean;
-  theme: ThemeMode;
   /** Entries of the row's "More options" menu. */
   actions: ActionMenuItem[];
   menuOpen: boolean;
@@ -356,24 +348,14 @@ function countLabel(count: number, noun: string): string {
 function ConversationRow({
   conversation,
   selected,
-  dark,
-  theme,
   actions,
   menuOpen,
   onMenuOpenChange,
   onSelect,
 }: ConversationRowProps) {
-  const rowColours = selected
-    ? "bg-neutral-900 text-white"
-    : dark
-      ? "text-neutral-300 hover:bg-neutral-800"
-      : "text-neutral-700 hover:bg-neutral-100";
-  const metaColour = selected ? "text-neutral-300" : dark ? "text-neutral-500" : "text-neutral-400";
-  const triggerColours = selected
-    ? "text-neutral-300 hover:bg-neutral-700 hover:text-white"
-    : dark
-      ? "text-neutral-400 hover:bg-neutral-700 hover:text-neutral-100"
-      : "text-neutral-500 hover:bg-neutral-200 hover:text-neutral-900";
+  const rowColours = selected ? ACTIVE_ITEM : "text-text hover:bg-surface-hover";
+  const metaColour = "text-text-muted";
+  const triggerColours = "text-text-muted hover:bg-surface-raised hover:text-text";
   // Hidden until the row is hovered or keyboard-focused; always shown while
   // its menu is open, below lg (drawer) and on touch screens (no hover).
   const triggerVisibility =
@@ -382,10 +364,10 @@ function ConversationRow({
   return (
     // A div wrapper (not nested <button>s — invalid HTML) so the row
     // selects on click while the menu button opens its actions.
-    <div className={`group flex w-full items-start gap-1 rounded-md px-3 py-2 text-left text-sm ${rowColours}`}>
+    <div className={`group flex w-full items-start gap-1 rounded-md px-3 py-2 text-left text-sm transition-colors duration-150 ${rowColours}`}>
       <button type="button" onClick={onSelect} className="min-w-0 flex-1 text-left">
         <div className="truncate">{conversation.title}</div>
-        <div className={`text-[11px] ${metaColour}`}>
+        <div className={`tabular text-[11px] ${metaColour}`}>
           {countLabel(conversationMessageCount(conversation), "message")} ·{" "}
           {countLabel(conversation.artifacts.length, "upload")}
         </div>
@@ -396,7 +378,6 @@ function ConversationRow({
         items={actions}
         open={menuOpen}
         onOpenChange={onMenuOpenChange}
-        theme={theme}
         triggerClassName={`mt-0.5 rounded p-1 ${triggerColours} ${triggerVisibility}`}
       />
     </div>
@@ -405,7 +386,6 @@ function ConversationRow({
 
 /** The collapsed `w-14` icon rail: expand, New chat, then the view switch. */
 function SidebarRail({
-  dark,
   asideId,
   view,
   attentionCount,
@@ -422,36 +402,36 @@ function SidebarRail({
       <RailButton
         label="Expand sidebar"
         icon={PanelLeftOpen}
-        dark={dark}
+       
         onClick={onToggleCollapsed}
         expandedControls={asideId}
       />
-      <RailButton label="New chat" icon={Plus} dark={dark} onClick={onNewChat} />
+      <RailButton label="New chat" icon={Plus} onClick={onNewChat} />
       <div className="flex-1" />
       {upcomingEnabled && (
         <RailButton
           label={upcomingLabel(attentionCount)}
           icon={CalendarClock}
-          dark={dark}
+         
           active={view === "upcoming"}
           onClick={onToggleUpcoming}
         >
           {attentionCount > 0 && (
-            <span className="absolute -top-1 -right-1 rounded-full bg-emerald-600 px-1.5 text-[10px] font-medium text-white">
+            <span className={cx(COUNT_BADGE, "absolute -top-1 -right-1 px-1.5 text-[10px]")}>
               {attentionCount}
             </span>
           )}
         </RailButton>
       )}
-      <RailButton label="Sources" icon={FolderCog} dark={dark} active={view === "sources"} onClick={onToggleSources} />
+      <RailButton label="Sources" icon={FolderCog} active={view === "sources"} onClick={onToggleSources} />
       <RailButton
         label="Indexed files"
         icon={Database}
-        dark={dark}
+       
         active={view === "knowledge"}
         onClick={onToggleIndexedFiles}
       />
-      <RailButton label="Settings" icon={Settings} dark={dark} active={view === "settings"} onClick={onToggleSettings} />
+      <RailButton label="Settings" icon={Settings} active={view === "settings"} onClick={onToggleSettings} />
     </div>
   );
 }
@@ -461,7 +441,6 @@ interface RailButtonProps {
   /** Accessible name and tooltip. */
   label: string;
   icon: LucideIcon;
-  dark: boolean;
   /** Highlight as the current view (`aria-current="page"`). */
   active?: boolean;
   onClick?: () => void;
@@ -472,7 +451,7 @@ interface RailButtonProps {
 }
 
 /** One icon-only rail button with a tooltip. */
-function RailButton({ label, icon: Icon, dark, active = false, onClick, expandedControls, children }: RailButtonProps) {
+function RailButton({ label, icon: Icon, active = false, onClick, expandedControls, children }: RailButtonProps) {
   return (
     <button
       type="button"
@@ -482,7 +461,7 @@ function RailButton({ label, icon: Icon, dark, active = false, onClick, expanded
       aria-current={active ? "page" : undefined}
       aria-expanded={expandedControls ? false : undefined}
       aria-controls={expandedControls}
-      className={iconButtonClass(active, dark, "p-2")}
+      className={iconButtonClass(active, "p-2")}
     >
       <Icon size={18} />
       {children}

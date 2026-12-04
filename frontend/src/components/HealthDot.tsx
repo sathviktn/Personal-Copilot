@@ -14,10 +14,10 @@ import type { HealthResponse } from "../api/client";
 type DotState = "checking" | "ok" | "degraded" | "down";
 
 const COLOURS: Record<DotState, string> = {
-  checking: "bg-neutral-300",
-  ok: "bg-emerald-500",
-  degraded: "bg-amber-500",
-  down: "bg-red-500",
+  checking: "bg-border-strong", // neutral grey from the theme while the first probe runs
+  ok: "bg-success",
+  degraded: "bg-warning",
+  down: "bg-danger",
 };
 
 /** Reduce a health body to one dot state (both deps down always wins). */

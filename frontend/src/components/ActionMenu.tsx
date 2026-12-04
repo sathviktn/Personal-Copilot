@@ -26,8 +26,7 @@ import { useEffect, useId, useLayoutEffect, useRef } from "react";
 import type { KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import type { LucideIcon } from "lucide-react";
-import { isDarkTheme } from "../theme";
-import type { ThemeMode } from "./SettingsPage";
+import { cx } from "./ui/styles";
 
 /** Gap in px between the trigger and the menu, and the menu and the viewport edge. */
 const GAP_PX = 4;
@@ -56,8 +55,6 @@ export interface ActionMenuProps {
   open: boolean;
   /** Ask the parent to open or close the menu. */
   onOpenChange: (open: boolean) => void;
-  /** Active UI theme (the menu lives in a portal, outside themed parents). */
-  theme: ThemeMode;
   /** Classes for the trigger: colours and when it is visible are the caller's call. */
   triggerClassName: string;
 }
@@ -80,10 +77,8 @@ export function ActionMenu({
   items,
   open,
   onOpenChange,
-  theme,
   triggerClassName,
 }: ActionMenuProps) {
-  const dark = isDarkTheme(theme);
   const triggerId = useId();
   const menuId = useId();
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -150,10 +145,6 @@ export function ActionMenu({
     }
   }
 
-  const menuColours = dark
-    ? "border-neutral-700 bg-neutral-900 text-neutral-200"
-    : "border-neutral-200 bg-white text-neutral-700";
-
   return (
     <>
       <button
@@ -168,7 +159,7 @@ export function ActionMenu({
         onClick={() => onOpenChange(!open)}
         className={triggerClassName}
       >
-        <TriggerIcon size={14} />
+        <TriggerIcon size={14} aria-hidden="true" />
       </button>
       {open &&
         createPortal(
@@ -179,7 +170,9 @@ export function ActionMenu({
             aria-labelledby={triggerId}
             onKeyDown={onMenuKeyDown}
             // Fixed (see module docs); left/top are set before paint.
-            className={`fixed top-0 left-0 z-50 min-w-36 rounded-md border p-1 shadow-lg ${menuColours}`}
+            // Tokens follow the theme via <html data-theme>, which the portal
+            // still sits under, so no theme prop is needed for colours.
+            className="fixed top-0 left-0 z-50 min-w-36 animate-panel-in rounded-lg border border-border bg-surface-raised p-1 text-text shadow-overlay"
           >
             {items.map(({ label: itemLabel, icon: ItemIcon, onSelect, danger }) => (
               <button
@@ -192,9 +185,12 @@ export function ActionMenu({
                   onOpenChange(false);
                   onSelect();
                 }}
-                className={`flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-sm focus:outline-none ${itemColours(dark, danger === true)}`}
+                className={cx(
+                  "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm transition-colors duration-150 focus:outline-none",
+                  itemColours(danger === true),
+                )}
               >
-                <ItemIcon size={14} />
+                <ItemIcon size={14} aria-hidden="true" />
                 {itemLabel}
               </button>
             ))}
@@ -205,14 +201,10 @@ export function ActionMenu({
   );
 }
 
-/** Hover/focus colours for one item; destructive items turn red. */
-function itemColours(dark: boolean, danger: boolean): string {
+/** Hover/focus colours for one item; destructive items turn the danger colour. */
+function itemColours(danger: boolean): string {
   if (danger) {
-    return dark
-      ? "hover:bg-red-500/10 hover:text-red-400 focus:bg-red-500/10 focus:text-red-400"
-      : "hover:bg-red-50 hover:text-red-600 focus:bg-red-50 focus:text-red-600";
+    return "hover:bg-danger-soft hover:text-danger focus:bg-danger-soft focus:text-danger";
   }
-  return dark
-    ? "hover:bg-neutral-800 focus:bg-neutral-800"
-    : "hover:bg-neutral-100 focus:bg-neutral-100";
+  return "hover:bg-surface-hover focus:bg-surface-hover";
 }

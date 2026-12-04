@@ -15,10 +15,10 @@
  */
 import type { ReactNode, RefObject } from "react";
 import {
+  ChevronDown,
   FileUp,
   FolderOpen,
   Link2,
-  Loader2,
   MessageSquareText,
   SendHorizonal,
   Square,
@@ -31,10 +31,9 @@ import {
   needsHydration,
 } from "../conversationState";
 import type { Conversation } from "../conversationState";
-import { isDarkTheme } from "../theme";
 import { ChatMessage } from "./ChatMessage";
 import type { IngestPanelHandle } from "./IngestPanel";
-import type { ThemeMode } from "./SettingsPage";
+import { buttonClass, cx, iconButtonClass, skeletonClass } from "./ui/styles";
 
 /**
  * What the transcript announces before the first token (#160, #167).
@@ -48,24 +47,31 @@ const WAITING_LABELS: Record<StreamStage, string> = {
   answering: "Writing the answer…",
 };
 
+/** Classes for one row of a popover menu (upload folder, upload files). */
+const MENU_ITEM =
+  "flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-sm text-text transition-colors duration-150 hover:bg-surface-hover";
+/** Classes for a small popover menu panel. */
+const MENU_PANEL = "z-10 w-56 animate-panel-in space-y-1 rounded-lg border border-border bg-surface-raised p-1.5 shadow-overlay";
+
 /**
- * Light, accessible waiting row shown in place of the assistant's answer.
+ * Accessible waiting row shown in place of the assistant's answer.
  *
  * `role="status"` is an implicit polite live region, so screen readers
- * announce the label once without interrupting. The spinner is decorative.
+ * announce the label once without interrupting. Below the label, skeleton
+ * lines hold the place the answer will take, so the layout does not jump
+ * when text arrives (decorative, `aria-hidden`).
  */
-function WaitingStatus({ dark, stage }: { dark: boolean; stage: StreamStage }) {
+function WaitingStatus({ stage }: { stage: StreamStage }) {
   return (
-    <div
-      role="status"
-      className={
-        dark
-          ? "flex items-center gap-2 px-1 text-sm text-neutral-400"
-          : "flex items-center gap-2 px-1 text-sm text-neutral-500"
-      }
-    >
-      <Loader2 size={14} className="animate-spin" aria-hidden="true" />
-      <span>{WAITING_LABELS[stage]}</span>
+    <div className="max-w-[72ch] animate-message-in space-y-2">
+      <div role="status" className="flex items-center gap-2 text-sm text-text-muted">
+        <span className="h-2 w-2 animate-skeleton rounded-full bg-accent" aria-hidden="true" />
+        <span>{WAITING_LABELS[stage]}</span>
+      </div>
+      <div className="space-y-2" aria-hidden="true">
+        <div className={cx(skeletonClass(), "h-3 w-11/12")} />
+        <div className={cx(skeletonClass(), "h-3 w-3/4")} />
+      </div>
     </div>
   );
 }
@@ -73,22 +79,30 @@ function WaitingStatus({ dark, stage }: { dark: boolean; stage: StreamStage }) {
 /**
  * Shown instead of the empty state while a saved chat's history is loading,
  * or after loading it failed (#188), so a chat with messages never looks
- * empty. Loading is a polite `status`; failure is an `alert`. Selecting the
- * chat again retries the load.
+ * empty. Loading is a polite `status` over a skeleton of the transcript;
+ * failure is an `alert`. Selecting the chat again retries the load.
  */
-function HistoryNotice({ dark, failed }: { dark: boolean; failed: boolean }) {
-  const tone = dark ? "text-neutral-400" : "text-neutral-500";
+function HistoryNotice({ failed }: { failed: boolean }) {
   if (failed) {
     return (
-      <div role="alert" className={`flex h-full items-center justify-center text-center text-sm ${tone}`}>
+      <div role="alert" className="flex h-full items-center justify-center text-center text-sm text-text-muted">
         Couldn't load this chat's messages. Select the chat again to retry.
       </div>
     );
   }
   return (
-    <div role="status" className={`flex h-full items-center justify-center gap-2 text-sm ${tone}`}>
-      <Loader2 size={14} className="animate-spin" aria-hidden="true" />
-      <span>Loading messages…</span>
+    <div className="space-y-4">
+      <div role="status" className="text-sm text-text-muted">
+        Loading messages…
+      </div>
+      <div className="space-y-4" aria-hidden="true">
+        <div className={cx(skeletonClass(), "ml-auto h-9 w-48 rounded-lg")} />
+        <div className="max-w-[72ch] space-y-2">
+          <div className={cx(skeletonClass(), "h-3 w-full")} />
+          <div className={cx(skeletonClass(), "h-3 w-5/6")} />
+          <div className={cx(skeletonClass(), "h-3 w-2/3")} />
+        </div>
+      </div>
     </div>
   );
 }
@@ -97,8 +111,6 @@ function HistoryNotice({ dark, failed }: { dark: boolean; failed: boolean }) {
 export interface ChatViewProps {
   /** The conversation being displayed (undefined only in degenerate state). */
   conversation: Conversation | undefined;
-  /** Active UI theme. */
-  theme: ThemeMode;
   /** Whether a `/query` request is in flight. */
   loading: boolean;
   /**
@@ -142,7 +154,6 @@ export interface ChatViewProps {
 /** Chat transcript and composer for the active conversation. */
 export function ChatView({
   conversation,
-  theme,
   loading,
   waitingStatus = "searching",
   input,
@@ -163,8 +174,6 @@ export function ChatView({
   onOpenGoogleDrive,
   firstRunGuide,
 }: ChatViewProps) {
-  const dark = isDarkTheme(theme);
-
   function handleKey(e: React.KeyboardEvent<HTMLTextAreaElement>) {
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
@@ -174,65 +183,51 @@ export function ChatView({
 
   return (
     <>
-      <div className={dark ? "border-b border-neutral-800 px-6 py-3" : "border-b border-neutral-200 px-6 py-3"}>
-        <h2 className={dark ? "truncate text-sm font-semibold text-neutral-100" : "truncate text-sm font-semibold text-neutral-900"}>
+      <div className="border-b border-border px-6 py-3">
+        <h2 className="truncate text-sm font-semibold text-text">
           {conversation?.title ?? "New chat"}
         </h2>
-        <p className={dark ? "text-xs text-neutral-400" : "text-xs text-neutral-500"}>
+        <p className="text-xs text-text-muted">
           Searches the shared local knowledge base from all added sources.
         </p>
       </div>
 
       <div
         ref={scrollRef}
-        className="flex-1 space-y-4 overflow-y-auto px-3 py-6 sm:px-6"
+        className="flex-1 space-y-6 overflow-y-auto px-3 py-6 sm:px-6"
       >
         {conversation &&
         needsHydration(conversation) &&
         conversationMessageCount(conversation) > 0 ? (
-          <HistoryNotice dark={dark} failed={conversation.loadFailed === true} />
+          <HistoryNotice failed={conversation.loadFailed === true} />
         ) : (!conversation || conversation.messages.length === 0) && firstRunGuide ? (
           firstRunGuide
         ) : !conversation || conversation.messages.length === 0 ? (
-          <div className={dark ? "flex h-full flex-col items-center justify-center gap-4 text-neutral-500" : "flex h-full flex-col items-center justify-center gap-4 text-neutral-400"}>
-            <MessageSquareText size={36} />
-            <p className="text-sm">Ask anything about your documents</p>
+          <div className="flex h-full flex-col items-center justify-center gap-4 text-text-muted">
+            <span className="flex h-12 w-12 items-center justify-center rounded-lg bg-accent-soft text-accent-text">
+              <MessageSquareText size={24} aria-hidden="true" />
+            </span>
+            <p className="text-sm text-text">Ask anything about your documents</p>
             <div className="relative flex flex-wrap items-center justify-center gap-2">
-              <button
-                type="button"
-                onClick={onOpenLocalUploadMenu}
-                className={
-                  dark
-                    ? "flex items-center gap-2 rounded-md border border-neutral-700 bg-neutral-900 px-3 py-2 text-sm text-neutral-200 hover:border-neutral-500 hover:bg-neutral-800"
-                    : "flex items-center gap-2 rounded-md border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-700 hover:border-neutral-500 hover:bg-neutral-50"
-                }
-              >
+              <button type="button" onClick={onOpenLocalUploadMenu} className={buttonClass("secondary")}>
                 <UploadCloud size={16} />
                 Upload
               </button>
               {googleDriveEnabled && (
-                <button
-                  type="button"
-                  onClick={onOpenGoogleDrive}
-                  className={
-                    dark
-                      ? "flex items-center gap-2 rounded-md border border-neutral-700 bg-neutral-900 px-3 py-2 text-sm text-neutral-200 hover:border-neutral-500 hover:bg-neutral-800"
-                      : "flex items-center gap-2 rounded-md border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-700 hover:border-neutral-500 hover:bg-neutral-50"
-                  }
-                >
+                <button type="button" onClick={onOpenGoogleDrive} className={buttonClass("secondary")}>
                   <Link2 size={16} />
                   Upload Google Drive
                 </button>
               )}
               {emptyUploadMenuOpen && (
-                <div className={dark ? "absolute top-full mt-2 w-56 space-y-2 rounded-lg border border-neutral-800 bg-neutral-900 p-2 text-left shadow-lg" : "absolute top-full mt-2 w-56 space-y-2 rounded-lg border border-neutral-200 bg-white p-2 text-left shadow-lg"}>
+                <div className={cx(MENU_PANEL, "absolute top-full mt-2 text-left")}>
                   <button
                     type="button"
                     onClick={() => {
                       onCloseEmptyUploadMenu();
                       ingestPanelRef.current?.openFolderPicker();
                     }}
-                    className={dark ? "flex w-full items-center gap-2 rounded-md px-2 py-2 text-sm text-neutral-100 hover:bg-neutral-800" : "flex w-full items-center gap-2 rounded-md px-2 py-2 text-sm text-neutral-800 hover:bg-neutral-100"}
+                    className={MENU_ITEM}
                   >
                     <FolderOpen size={16} />
                     Upload folder
@@ -243,7 +238,7 @@ export function ChatView({
                       onCloseEmptyUploadMenu();
                       ingestPanelRef.current?.openFilePicker();
                     }}
-                    className={dark ? "flex w-full items-center gap-2 rounded-md px-2 py-2 text-sm text-neutral-100 hover:bg-neutral-800" : "flex w-full items-center gap-2 rounded-md px-2 py-2 text-sm text-neutral-800 hover:bg-neutral-100"}
+                    className={MENU_ITEM}
                   >
                     <FileUp size={16} />
                     Upload files
@@ -262,77 +257,17 @@ export function ChatView({
               streaming={message.streaming}
               stopped={message.stopped}
               error={message.error}
-              theme={theme}
             />
           ))
         )}
-        {loading && waitingStatus !== null && (
-          <WaitingStatus dark={dark} stage={waitingStatus} />
-        )}
+        {loading && waitingStatus !== null && <WaitingStatus stage={waitingStatus} />}
       </div>
 
-      <div className={dark ? "border-t border-neutral-800 bg-neutral-900 px-3 py-3 sm:px-6 sm:py-4" : "border-t border-neutral-200 bg-white px-3 py-3 sm:px-6 sm:py-4"}>
-        {/* Phones (#159): the textarea takes its own full-width first line
-            (order-first + basis-full) and the controls wrap below it. */}
-        <div className="relative flex flex-wrap items-end gap-2 sm:flex-nowrap">
-          <button
-            type="button"
-            onClick={onToggleIngestMenu}
-            title="Ingest into this chat"
-            aria-label="Ingest into this chat"
-            className={
-              dark
-                ? "inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-neutral-700 bg-neutral-950 text-neutral-200 hover:border-neutral-500 hover:bg-neutral-800"
-                : "inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-neutral-300 bg-white text-neutral-700 hover:border-neutral-500 hover:bg-neutral-50"
-            }
-          >
-            <UploadCloud size={17} />
-          </button>
-          {ingestMenuOpen && (
-            <div className={dark ? "absolute bottom-12 left-0 z-10 w-56 space-y-2 rounded-lg border border-neutral-800 bg-neutral-900 p-2 shadow-lg" : "absolute bottom-12 left-0 z-10 w-56 space-y-2 rounded-lg border border-neutral-200 bg-white p-2 shadow-lg"}>
-              <button
-                type="button"
-                onClick={() => {
-                  onCloseIngestMenu();
-                  ingestPanelRef.current?.openFolderPicker();
-                }}
-                className={dark ? "flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-sm text-neutral-100 hover:bg-neutral-800" : "flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-sm text-neutral-800 hover:bg-neutral-100"}
-              >
-                <FolderOpen size={16} />
-                Upload folder
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  onCloseIngestMenu();
-                  ingestPanelRef.current?.openFilePicker();
-                }}
-                className={dark ? "flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-sm text-neutral-100 hover:bg-neutral-800" : "flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-sm text-neutral-800 hover:bg-neutral-100"}
-              >
-                <FileUp size={16} />
-                Upload files
-              </button>
-              {googleDriveEnabled && (
-                <div className={dark ? "border-t border-neutral-800 pt-2" : "border-t border-neutral-200 pt-2"}>
-                  <div className={dark ? "mb-1 text-[11px] font-medium uppercase text-neutral-400" : "mb-1 text-[11px] font-medium uppercase text-neutral-500"}>
-                    Google Drive
-                  </div>
-                  <button
-                    type="button"
-                    onClick={onOpenGoogleDrive}
-                    className={
-                      dark
-                        ? "flex w-full items-center justify-center gap-2 rounded-md border border-neutral-700 px-2 py-2 text-xs text-neutral-100 hover:border-neutral-500 hover:bg-neutral-800"
-                        : "flex w-full items-center justify-center gap-2 rounded-md border border-neutral-300 px-2 py-2 text-xs text-neutral-800 hover:border-neutral-500"
-                    }
-                  >
-                    <Link2 size={14} />
-                    Open Google Drive
-                  </button>
-                </div>
-              )}
-            </div>
-          )}
+      <div className="px-3 pb-3 sm:px-6 sm:pb-4">
+        {/* One card holds the whole composer: the text on top, the controls
+            in a row underneath, at every width. The card's border turns
+            accent (with a 1 px ring, 2 px in all) while the textarea has focus. */}
+        <div className="relative rounded-lg border border-border bg-surface-raised shadow-sm transition-colors duration-150 has-[textarea:focus]:border-accent has-[textarea:focus]:ring-1 has-[textarea:focus]:ring-accent">
           <textarea
             value={input}
             onChange={(e) => onInputChange(e.target.value)}
@@ -340,48 +275,88 @@ export function ChatView({
             rows={1}
             placeholder="Ask a question. Shift+Enter for a new line."
             disabled={loading}
-            className={
-              dark
-                ? "order-first max-h-40 min-h-[2.5rem] min-w-0 flex-1 basis-full resize-none rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100 focus:border-neutral-500 focus:outline-none disabled:bg-neutral-900 sm:order-none sm:basis-auto"
-                : "order-first max-h-40 min-h-[2.5rem] min-w-0 flex-1 basis-full resize-none rounded-lg border border-neutral-300 px-3 py-2 text-sm focus:border-neutral-500 focus:outline-none disabled:bg-neutral-50 sm:order-none sm:basis-auto"
-            }
+            className="block max-h-40 min-h-[2.75rem] w-full resize-none rounded-t-lg bg-transparent px-3.5 pt-3 pb-1 text-sm text-text placeholder:text-text-muted focus:outline-none focus-visible:outline-none disabled:opacity-60"
           />
-          <select
-            value={mode}
-            onChange={(e) => onModeChange(e.target.value as QueryMode)}
-            disabled={loading}
-            title="Retrieval depth: Fast (quick answers), Medium (balanced), High (deep search)"
-            className={
-              dark
-                ? "h-10 shrink-0 rounded-lg border border-neutral-700 bg-neutral-950 px-2 text-sm text-neutral-100 focus:border-neutral-500 focus:outline-none disabled:bg-neutral-900 disabled:opacity-50"
-                : "h-10 shrink-0 rounded-lg border border-neutral-300 bg-white px-2 text-sm text-neutral-700 focus:border-neutral-500 focus:outline-none disabled:bg-neutral-50 disabled:opacity-50"
-            }
-          >
-            <option value="fast">Fast</option>
-            <option value="medium">Medium</option>
-            <option value="high">High</option>
-          </select>
-          {loading ? (
-            // Stop keeps whatever text has arrived (#167).
+          <div className="flex items-center gap-1.5 px-2 pb-2">
             <button
               type="button"
-              onClick={onStop}
-              className="ml-auto inline-flex h-10 items-center gap-1.5 rounded-lg bg-neutral-900 px-4 text-sm text-white hover:bg-neutral-800 sm:ml-0"
+              onClick={onToggleIngestMenu}
+              title="Ingest into this chat"
+              aria-label="Ingest into this chat"
+              aria-expanded={ingestMenuOpen}
+              className={iconButtonClass()}
             >
-              <Square size={14} aria-hidden="true" />
-              Stop
+              <UploadCloud size={16} />
             </button>
-          ) : (
-            <button
-              type="button"
-              onClick={onSend}
-              disabled={input.trim().length === 0}
-              className="ml-auto inline-flex h-10 items-center gap-1.5 rounded-lg bg-neutral-900 px-4 text-sm text-white hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-50 sm:ml-0"
-            >
-              <SendHorizonal size={16} />
-              Send
-            </button>
-          )}
+            {ingestMenuOpen && (
+              <div className={cx(MENU_PANEL, "absolute bottom-full left-0 mb-2")}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onCloseIngestMenu();
+                    ingestPanelRef.current?.openFolderPicker();
+                  }}
+                  className={MENU_ITEM}
+                >
+                  <FolderOpen size={16} />
+                  Upload folder
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onCloseIngestMenu();
+                    ingestPanelRef.current?.openFilePicker();
+                  }}
+                  className={MENU_ITEM}
+                >
+                  <FileUp size={16} />
+                  Upload files
+                </button>
+                {googleDriveEnabled && (
+                  <div className="border-t border-border pt-1.5">
+                    <div className="mb-1 px-2 text-xs font-medium text-text-muted">Google Drive</div>
+                    <button type="button" onClick={onOpenGoogleDrive} className={cx(buttonClass("secondary", "sm"), "w-full")}>
+                      <Link2 size={14} />
+                      Open Google Drive
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+            {/* Native select for free keyboard and screen-reader support;
+                only its chrome is restyled, with a token-coloured chevron. */}
+            <span className="relative inline-flex">
+              <select
+                value={mode}
+                onChange={(e) => onModeChange(e.target.value as QueryMode)}
+                disabled={loading}
+                title="Retrieval depth: Fast (quick answers), Medium (balanced), High (deep search)"
+                className="h-9 cursor-pointer appearance-none rounded-md bg-transparent pr-7 pl-2.5 text-sm text-text-muted transition-colors duration-150 hover:bg-surface-hover hover:text-text disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <option value="fast">Fast</option>
+                <option value="medium">Medium</option>
+                <option value="high">High</option>
+              </select>
+              <ChevronDown size={14} aria-hidden="true" className="pointer-events-none absolute top-1/2 right-2 -translate-y-1/2 text-text-muted" />
+            </span>
+            {loading ? (
+              // Stop keeps whatever text has arrived (#167).
+              <button type="button" onClick={onStop} className={cx(buttonClass("secondary"), "ml-auto")}>
+                <Square size={14} aria-hidden="true" />
+                Stop
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={onSend}
+                disabled={input.trim().length === 0}
+                className={cx(buttonClass("primary"), "ml-auto")}
+              >
+                <SendHorizonal size={16} />
+                Send
+              </button>
+            )}
+          </div>
         </div>
       </div>
     </>
