@@ -39,7 +39,7 @@ test("ingest → ask → cited answer", async ({ page }) => {
   // reports "done" and the chat records the artifact (asking earlier would
   // race the poll — the file name alone shows up as soon as upload starts).
   await expect.poll(() => log.uploadedFiles).toEqual([DOC_NAME]);
-  await expect(page.getByText("1 added · 0 failed")).toBeVisible();
+  await expect(page.getByText("1 added · 0 skipped")).toBeVisible();
   await expect(page.getByText(/0 messages · 1 uploads/)).toBeVisible();
 
   // 2. Ask: type into the composer and press Enter.

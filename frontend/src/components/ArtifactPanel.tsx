@@ -32,9 +32,9 @@ export interface ArtifactPanelProps {
   onIngestComplete: (status: IngestStatus) => void;
   /** Imperative handle so chat menus can open pickers / start Drive runs. */
   ingestPanelRef: RefObject<IngestPanelHandle | null>;
-  /** Chunking parameters forwarded to the ingest request. */
-  chunkSize: number;
-  chunkOverlap: number;
+  /** Chunk overrides forwarded to uploads; `null` = server default (#160). */
+  chunkSize: number | null;
+  chunkOverlap: number | null;
   /** Active UI theme. */
   theme: ThemeMode;
 }
@@ -84,7 +84,7 @@ export function ArtifactPanel({
               Artifacts
             </h2>
             <p className={dark ? "text-xs text-neutral-400" : "text-xs text-neutral-500"}>
-              {totals.passed} added · {totals.failed} failed
+              {totals.passed} added · {totals.failed} skipped
             </p>
           </div>
           <FileText size={18} className={dark ? "text-neutral-400" : "text-neutral-500"} />
