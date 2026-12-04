@@ -12,7 +12,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import App from "./App";
-import { api, ApiError, remindersApi } from "./api/client";
+import { api, ApiError, knowledgeApi, remindersApi } from "./api/client";
 import type { GmailStatus, IngestStatus, QueryResponse, Reminder } from "./api/client";
 import { applyConversationUpdate } from "./conversationState";
 
@@ -117,6 +117,13 @@ describe("App conversation async updates", () => {
     vi.spyOn(api, "gmailStatus").mockRejectedValue(
       new ApiError("Not Found", 404, { detail: "Not Found" }),
     );
+    // Indexed files (#183): an empty knowledge base unless a test says so.
+    vi.spyOn(knowledgeApi, "summary").mockResolvedValue({
+      files: 0,
+      passages: 0,
+      wiki: { state: "not_compiled", pages: 0, compiled_at: null },
+    });
+    vi.spyOn(knowledgeApi, "listFiles").mockResolvedValue({ files: [] });
     vi.spyOn(api, "appendMessage").mockResolvedValue({
       id: "msg-test-id",
       role: "user",
@@ -401,6 +408,55 @@ describe("App conversation async updates", () => {
       await screen.findByText(/^1 added/, {}, { timeout: 3000 }),
     ).toBeVisible();
     expect(screen.getByRole("heading", { name: "Artifacts" })).toBeVisible();
+  });
+
+  it("refreshes the indexed files view when an upload finishes (#183)", async () => {
+    vi.spyOn(api, "ingestUpload").mockResolvedValue({ status: "started" });
+    vi.spyOn(api, "ingestStatus").mockResolvedValue(INGEST_DONE);
+
+    render(<App />);
+    await waitFor(() => expect(knowledgeApi.listFiles).toHaveBeenCalledTimes(1));
+
+    fireEvent.change(screen.getByLabelText("Choose files to ingest"), {
+      target: { files: [new File(["# Notes"], "notes.md")] },
+    });
+
+    await waitFor(() => expect(knowledgeApi.listFiles).toHaveBeenCalledTimes(2), {
+      timeout: 3000,
+    });
+  });
+
+  it("opens the indexed files view from the Knowledge base panel (#183)", async () => {
+    vi.spyOn(knowledgeApi, "summary").mockResolvedValue({
+      files: 1,
+      passages: 3,
+      wiki: { state: "stale", pages: 0, compiled_at: null },
+    });
+    vi.spyOn(knowledgeApi, "listFiles").mockResolvedValue({
+      files: [
+        {
+          file_path: "notes/plan.md",
+          passages: 3,
+          indexed_at: "2026-12-04T01:00:00Z",
+          has_wiki_page: false,
+        },
+      ],
+    });
+
+    render(<App />);
+    const user = userEvent.setup();
+    const entry = await screen.findByRole("button", {
+      name: /Indexed files 1 file, 3 passages, wiki out of date/,
+    });
+    await user.click(entry);
+
+    expect(await screen.findByRole("heading", { name: "Indexed files" })).toBeVisible();
+    expect(screen.getByRole("button", { name: /notes\/plan\.md/ })).toBeVisible();
+    // Opening the view re-reads the index, so it is never stale.
+    expect(knowledgeApi.listFiles).toHaveBeenCalledTimes(2);
+
+    await user.click(screen.getByRole("button", { name: "Close indexed files" }));
+    expect(screen.queryByRole("heading", { name: "Indexed files" })).not.toBeInTheDocument();
   });
 
   it("opens the Artifacts pane for a partial upload and shows the skipped file", async () => {

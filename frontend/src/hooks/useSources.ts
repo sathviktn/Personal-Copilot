@@ -8,6 +8,12 @@
  * sources that were already done before this hook ever saw them. A ref
  * of previously-seen statuses (not state) drives this so re-renders don't
  * reset the comparison.
+ *
+ * The same "just finished" moment, and a successful removal, are reported
+ * through the optional `onIndexChanged` callback (#183): both change what
+ * is indexed, so the shell refreshes the Indexed files view then instead of
+ * polling it. A failed sync counts too, since reconciliation may already
+ * have removed deleted files before the error.
  */
 import { useEffect, useRef, useState } from "react";
 import { api, ApiError } from "../api/client";
@@ -36,9 +42,16 @@ export interface UseSourcesResult {
   deleteSource: (id: string) => Promise<void>;
 }
 
-/** Own the Sources dashboard: list, add, sync, delete, and done/error toasts. */
+/**
+ * Own the Sources dashboard: list, add, sync, delete, and done/error toasts.
+ *
+ * Args:
+ *   pushToast: Shows the done/error toast.
+ *   onIndexChanged: Called when a sync finishes or a source is removed.
+ */
 export function useSources(
   pushToast: (message: string, tone?: Toast["tone"]) => void,
+  onIndexChanged?: () => void,
 ): UseSourcesResult {
   const [sources, setSources] = useState<SourceSummary[]>([]);
   const [loading, setLoading] = useState(true);
@@ -46,16 +59,23 @@ export function useSources(
   // Ref, not state: must survive across polls without itself triggering a
   // re-render, and must reflect the very latest snapshot synchronously.
   const previousStatuses = useRef(new Map<string, SourceSummary["status"]>());
+  // Latest callback, read by the poll loop that captured the first render.
+  const onIndexChangedRef = useRef(onIndexChanged);
+  useEffect(() => {
+    onIndexChangedRef.current = onIndexChanged;
+  });
 
   async function refresh() {
     try {
       const { sources: rows } = await api.listSources();
+      let finished = false;
       for (const row of rows) {
         const previous = previousStatuses.current.get(row.id);
         const justFinished =
           previous === "syncing" &&
           (row.status === "done" || row.status === "error");
         if (justFinished) {
+          finished = true;
           pushToast(
             row.status === "done"
               ? `"${row.label}" finished syncing (${row.documents} file${row.documents === 1 ? "" : "s"}, ${row.chunks} chunk${row.chunks === 1 ? "" : "s"}).`
@@ -67,6 +87,7 @@ export function useSources(
       }
       setSources(rows);
       setError(null);
+      if (finished) onIndexChangedRef.current?.();
     } catch {
       setError("Could not load sources");
     } finally {
@@ -108,6 +129,8 @@ export function useSources(
       await api.deleteSource(id);
       previousStatuses.current.delete(id);
       setSources((prev) => prev.filter((source) => source.id !== id));
+      // Removing a source drops its chunks and wiki pages (#175).
+      onIndexChangedRef.current?.();
     } catch (err) {
       setError(
         err instanceof ApiError ? err.message : "Could not delete source",

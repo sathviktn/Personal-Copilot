@@ -22,6 +22,7 @@ from app.api import (
     google_drive,
     health,
     ingest,
+    knowledge,
     query,
     reminders,
     sources,
@@ -74,6 +75,10 @@ async def lifespan(app: FastAPI):
 OPENAPI_TAGS: list[dict[str, str]] = [
     {"name": "chat", "description": "Ask grounded questions; saved conversations."},
     {"name": "sources", "description": "Folders the assistant answers from."},
+    {
+        "name": "knowledge",
+        "description": "See which files and passages are indexed (read-only).",
+    },
     {"name": "ingest", "description": "One-off folder ingest and chat uploads."},
     {"name": "wiki", "description": "Compile documents into wiki pages."},
     {"name": "watcher", "description": "Re-index a folder when files change."},
@@ -123,6 +128,7 @@ app.include_router(gmail.router, tags=["gmail"])
 app.include_router(query.router, tags=["chat"])
 app.include_router(conversations.router, tags=["chat"])
 app.include_router(sources.router, tags=["sources"])
+app.include_router(knowledge.router, tags=["knowledge"])
 app.include_router(reminders.router, tags=["reminders"])
 # Tagged "admin" and token-gated inside the router itself (#161).
 app.include_router(admin.router)

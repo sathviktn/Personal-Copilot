@@ -16,12 +16,17 @@
  * Collapsing (#186): when the shell passes `onToggleCollapsed` (wide screens
  * only, see `useSidebarCollapsed`) the header gets a collapse toggle, and
  * `collapsed` swaps the column for a `w-14` icon rail: expand, New chat, and
- * Upcoming / Sources / Settings with tooltips and the attention badge. The
+ * Upcoming / Sources / Indexed files / Settings with tooltips and the attention badge. The
  * chat list, Drive button, health dot and Knowledge base controls are not
  * rendered on the rail; unmounting `KnowledgeBaseControls` also stops its
  * wiki/watcher status polling, and it fetches fresh status when expanded.
  * The width change is a CSS transition (off under `prefers-reduced-motion`);
  * each layout's content has a fixed width so text never reflows mid-animation.
+ *
+ * Indexed files (#183): the Knowledge base panel's first button opens the
+ * read-only Indexed files view with the one-line summary under it; the rail
+ * has the same entry as an icon. `onWikiFinished` is passed through to the
+ * panel, which already polls the wiki status.
  *
  * Chat rows (#186): each row has a "More options" `ActionMenu` instead of a
  * bare trash button. It shows on row hover or keyboard focus, stays visible
@@ -32,6 +37,7 @@ import { useId, useState } from "react";
 import type { ReactNode } from "react";
 import {
   CalendarClock,
+  Database,
   FolderCog,
   Moon,
   MoreHorizontal,
@@ -56,7 +62,7 @@ import { KnowledgeBaseControls } from "./KnowledgeBaseControls";
 import type { ThemeMode } from "./SettingsPage";
 
 /** Main-pane views the sidebar can switch to. */
-type View = "chat" | "settings" | "sources" | "upcoming";
+type View = "chat" | "settings" | "sources" | "upcoming" | "knowledge";
 
 /** Props for {@link Sidebar}. */
 export interface SidebarProps {
@@ -81,6 +87,12 @@ export interface SidebarProps {
   onToggleSettings: () => void;
   onToggleSources: () => void;
   onToggleUpcoming: () => void;
+  /** Open or close the read-only Indexed files view (#183). */
+  onToggleIndexedFiles: () => void;
+  /** One-line knowledge base summary; null while unknown. */
+  indexedSummary?: string | null;
+  /** A wiki compile finished (seen by the Knowledge base panel's poll). */
+  onWikiFinished?: () => void;
   /** Reminders waiting on the user (due + needs review); badge hidden at 0. */
   attentionCount: number;
   /**
@@ -198,7 +210,13 @@ function SidebarColumn(props: LayoutProps) {
         </div>
       </div>
       <div className={`border-t p-3 ${divider}`}>
-        <KnowledgeBaseControls theme={theme} />
+        <KnowledgeBaseControls
+          theme={theme}
+          indexedSummary={props.indexedSummary}
+          onOpenIndexedFiles={props.onToggleIndexedFiles}
+          indexedFilesActive={props.view === "knowledge"}
+          onWikiFinished={props.onWikiFinished}
+        />
       </div>
     </div>
   );
@@ -397,6 +415,7 @@ function SidebarRail({
   onToggleUpcoming,
   onToggleSources,
   onToggleSettings,
+  onToggleIndexedFiles,
 }: LayoutProps) {
   return (
     <div className="flex h-full w-14 shrink-0 flex-col items-center gap-1 py-3">
@@ -425,6 +444,13 @@ function SidebarRail({
         </RailButton>
       )}
       <RailButton label="Sources" icon={FolderCog} dark={dark} active={view === "sources"} onClick={onToggleSources} />
+      <RailButton
+        label="Indexed files"
+        icon={Database}
+        dark={dark}
+        active={view === "knowledge"}
+        onClick={onToggleIndexedFiles}
+      />
       <RailButton label="Settings" icon={Settings} dark={dark} active={view === "settings"} onClick={onToggleSettings} />
     </div>
   );

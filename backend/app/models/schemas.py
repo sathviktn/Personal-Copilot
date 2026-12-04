@@ -542,6 +542,75 @@ ReminderUpdateRequest = Annotated[
 
 
 # ---------------------------------------------------------------------------
+# Indexed files (#183)
+#
+# Response models for the user-facing, read-only ``/knowledge/*`` routes
+# (``app/api/knowledge.py``). Documents are named by the path a citation
+# uses; no model here carries an id, source id or embedding.
+# ---------------------------------------------------------------------------
+
+
+class KnowledgeWikiSummary(BaseModel):
+    """Whether the compiled wiki matches the documents.
+
+    ``state`` follows the ``/wiki/status`` staleness rule (#52, #175), with
+    ``not_compiled`` split out for display. ``pages`` excludes the corpus
+    index; ``compiled_at`` is the last compile, ``None`` if never.
+    """
+
+    state: Literal["not_compiled", "stale", "up_to_date"]
+    pages: int
+    compiled_at: datetime | None = None
+
+
+class KnowledgeSummaryResponse(BaseModel):
+    """Body of ``GET /knowledge/summary``: one line of "what is indexed"."""
+
+    # Distinct documents and their passages (``raw`` chunks only).
+    files: int
+    passages: int
+    wiki: KnowledgeWikiSummary
+
+
+class KnowledgeFile(BaseModel):
+    """One indexed document: path, passage count, last indexed, wiki flag."""
+
+    file_path: str
+    passages: int
+    # Newest passage's ``indexed_at``: when the file was last (re-)indexed.
+    indexed_at: datetime
+    has_wiki_page: bool
+
+
+class KnowledgeFilesResponse(BaseModel):
+    """Body of ``GET /knowledge/files``, ordered by path."""
+
+    files: list[KnowledgeFile]
+
+
+class KnowledgePassage(BaseModel):
+    """One passage of a document as the retriever sees it."""
+
+    page_number: int
+    chunk_index: int
+    text: str
+
+
+class KnowledgePassagesResponse(BaseModel):
+    """Body of ``GET /knowledge/files/passages``: one page, in reading order.
+
+    ``total`` counts every passage of the file, so a client knows whether
+    another page exists (``offset + len(passages) < total``).
+    """
+
+    file_path: str
+    total: int
+    offset: int
+    limit: int
+    passages: list[KnowledgePassage]
+
+
+# ---------------------------------------------------------------------------
 # Admin / system API (#161)
 #
 # Response models for ``/admin/*`` (see ``app/api/admin.py``). Kept as their
