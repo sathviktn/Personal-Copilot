@@ -143,7 +143,7 @@ personal-copilot/
 │   │       ├── reminder.py          ← reminder state machine row; ON DELETE CASCADE from its fact (#71)
 │   │       ├── ownership.py         ← UserOwnedMixin: user_confirmed_at / user_edited_at stamps on email_facts + reminders (#145)
 │   │       └── schemas.py           ← Pydantic request/response models
-│   └── tests/                       ← 868 tests + 12 eval cases; require_db / require_ollama skip-gates;
+│   └── tests/                       ← 1,099 tests + 12 eval cases; require_db / require_ollama skip-gates;
 │                                       tests/eval/ = two golden sets, each with a fast gate (default, no Ollama)
 │                                       and a slow local-model tier (`-m eval`): RAG answers (DeepEval judge)
 │                                       and bill extraction (30 synthetic emails in fixtures/emails/)
@@ -390,7 +390,7 @@ ADR-009 extends Phase 3 with a second, proactive track (one new external source:
 Cut deliberately (ADR-007): Terraform, Qdrant/BGE-M3 swap, ElevenLabs TTS
 (cloud TTS contradicts local-first; any future voice must be local-only).
 Kubernetes is not a phase — at most a small optional portfolio demo later.
-Current: M6 onboarding (#41: Compose path #204, `make setup` #205, hardware tiers #206, first-run guide #207,
+Shipped in v0.8.0: M6 onboarding (#41: Compose path #204, `make setup` #205, hardware tiers #206, first-run guide #207,
 indexed files view #183, README quickstart #208). Then M7 desktop notifications (#42, hooks into `fire_due_reminders`).
 Versioning: every milestone release is 0.x; **1.0.0 is reserved for the final product, once all
 phases are done** (`docs/releasing.md`). Never tag an intermediate milestone 1.0.0.
@@ -454,9 +454,10 @@ issue branch ──PR──▶ phase-N ──PR──▶ develop ──PR──�
  (one issue)        (current phase)   (integration)   (released)
 ```
 
-- **Branches:** `main` = released code only (tags `vX.Y.Z`, latest `v0.7.0`). `develop` = integration
+- **Branches:** `main` = released code only (tags `vX.Y.Z`, latest `v0.8.0`). `develop` = integration
   of finished phases. `phase-N` = the current phase. `phase-1` is a frozen snapshot.
-- **Current phase branch: `phase-5`** (milestone M6: onboarding, epic #41; cut from `develop` after v0.7.0).
+- **Current phase branch: `phase-5`** (milestone M6: onboarding, epic #41; cut from `develop` after v0.7.0, shipped as v0.8.0;
+  the next milestone gets `phase-6`, cut from `develop`).
   `phase-4` (M5.5: core polish, shipped as v0.7.0),
   `phase-3` (M5: proactive assistant) and `phase-2` (M2–M4) are finished and merged into `develop`.
 - **Dependabot** version updates target `develop`, never a phase branch (#173); after merging one,
@@ -487,6 +488,15 @@ issue branch ──PR──▶ phase-N ──PR──▶ develop ──PR──�
 ## Current Status
 
 **Phase 1 — Foundation: shipped.** Full RAG path works end-to-end (Ollama + pgvector + FastAPI + React); Docker Compose single-command start; CI green. Historical detail lives in CHANGELOG.md and git history — do not duplicate it here.
+
+**M6 — Onboarding: shipped (v0.8.0, 2026-12-04).** `make setup` checks and prepares a new machine and
+recommends a model tier (#205, #206); the Compose path works from a fresh clone with a non-root backend
+(#204, #100); a first-run guide leads from an empty app to the first cited answer (#207); an Indexed files
+view shows what is indexed (#183); README quickstart rewritten (#208). CI runs once per promotion and a
+release is two pull requests (#213, #215, #220). Verified end to end on the Compose stack on the 24 GB
+reference machine; smaller tiers and Linux hosts are not yet measured. 1,099 backend tests (95.7%
+coverage) and 386 frontend tests green at release. Gmail/Drive under Compose (#142,
+#147) remain open.
 
 **M5.5 — Core polish: shipped (v0.7.0, 2026-12-04).** Answers in seconds (hidden thinking off, #155) and
 streamed over SSE (#167); one citation per original file (#157); one context size for every mode (#158);

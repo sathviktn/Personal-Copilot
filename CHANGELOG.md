@@ -6,6 +6,10 @@ this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-04
+
+M6, onboarding: from a fresh clone to a first cited answer with one setup command, a guided first run, and a view of what is indexed. Still 0.x: 1.0.0 is reserved for the finished product.
+
 ### Added
 - **`make setup`: one command to check and prepare a new machine** (#205). It prints one line per prerequisite with the fix when something is missing: Docker running, `uv`, Node with the `frontend/.nvmrc` major, Ollama reachable, the embedding and chat models pulled, and the ports the run paths need. It creates the env file from the example only when none exists (never overwrites one), runs `uv sync` and `npm ci` only when they are out of date, and pulls missing models only after printing what it will download and roughly how big it is. It exits 1 on a failed check and ends with the exact next command; a second run changes nothing and says so. `make setup-check` reports without downloading, installing or writing anything. Plain `python3`, standard library only (`scripts/setup_local.py`), unit-tested with faked command output.
 - **Hardware tiers** (#206): `make setup` reads total memory and recommends a chat model and context size: `qwen3:14b` / 8192 on 24 GB or more (the measured reference machine), `qwen3:8b` / 8192 on 16 GB and `qwen3:4b` / 4096 on 8 GB. The two smaller tiers are recommendations, not yet measured. A new env file gets the recommended settings; `GET /health` now reports `llm_model` and `llm_num_ctx`. The table lives in `scripts/model_tiers.json`, and a test keeps `docs/development-guide.md` in step with it.
