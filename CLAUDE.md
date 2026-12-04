@@ -98,7 +98,7 @@ personal-copilot/
 │   │   │   ├── gmail.py             ← OAuth, status, POST sync, DELETE disconnect & delete; owns the poll-loop tasks (#72, #73, #82)
 │   │   │   ├── reminders.py         ← GET list + PATCH confirm/edit/done/dismiss/snooze (#79)
 │   │   │   ├── knowledge.py         ← /knowledge/*: read-only summary, indexed files, paged passages; no token, user documents only (#183)
-│   │   │   └── admin.py             ← /admin/*: stats, config, files, chunks, traces, clear, reset; 404 unless enabled, X-Admin-Token (#161, #184)
+│   │   │   └── admin.py             ← /admin/*: stats, config, files, chunks, traces, conversations, clear, reset; 404 unless enabled, X-Admin-Token (#161, #184, #185)
 │   │   ├── core/
 │   │   │   ├── config.py            ← Pydantic Settings (loads .env)
 │   │   │   ├── database.py          ← async SQLAlchemy + pgvector bootstrap
@@ -130,7 +130,7 @@ personal-copilot/
 │   │   │   ├── gmail_pipeline.py    ← MessageProcessor: prefilter → extractor → save_fact + planner (#132)
 │   │   │   ├── reminder_scheduler.py ← SingletonTask loop; fire_due_reminders() = M7 notification hook (#78)
 │   │   │   ├── knowledge_index.py   ← read-only summary/files/passages SQL for /knowledge; namespace counts shared with admin_data (#183)
-│   │   │   └── admin_data.py        ← count/list/clear SQL behind the admin API (traces included, #184); data only, never schema (#161)
+│   │   │   └── admin_data.py        ← count/list/clear SQL behind the admin API (traces #184, conversations #185); data only, never schema (#161)
 │   │   ├── connectors/
 │   │   │   ├── base.py              ← SourceConnector Protocols + factory
 │   │   │   ├── local_folder.py      ← .md/.txt/.pdf/.docx/.pptx loader
@@ -155,6 +155,7 @@ personal-copilot/
 │   ├── nginx/default.conf.template  ← SPA fallback + security headers (strict CSP, nosniff, no-referrer, frame-ancestors 'none')
 │   ├── vite.config.ts               ← dev server :5175 (strictPort) + proxy list for every backend route prefix
 │   └── src/
+│       ├── Root.tsx                 ← the app, or the admin page while the URL fragment is #admin (lazy import; #185)
 │       ├── App.tsx                  ← thin shell
 │       ├── hooks/                   ← useChat, useSources, useGoogleDrive, useHealth, useSettings, useToasts,
 │       │                               useReminders (60 s poll + pure groupReminders; #80),
@@ -164,17 +165,20 @@ personal-copilot/
 │       │                               useSidebarCollapsed (wide-screen icon rail, persisted; drawer below lg always full; #186)
 │       │                               useKnowledge (Indexed files: summary, list, paged passages; no polling, the shell refreshes it; #183)
 │       │                               useFirstRun (first-run guide visibility from the knowledge summary + chats; dismissal persisted like useSidebarCollapsed; #207)
+│       │                               useAdmin (admin page unlock: probes /admin/stats with the typed token, held in state only; #185), useAdminQuery (one read per admin section)
 │       ├── components/              ← ChatView, ChatMessage, Sidebar (collapsible rail + row menus, #186), ActionMenu, SourcesPanel, IngestPanel,
 │       │                               KnowledgeBaseControls (wiki + watcher + Indexed files entry; was Phase2Controls, #159, #183), SettingsPage, GoogleDriveModal, ToastStack,
 │       │                               UpcomingPanel (due / upcoming / needs your check / later; #80, #146),
 │       │                               GmailCard (Settings → Integrations; #82),
 │       │                               IndexedFilesPanel (read-only "what is indexed" view, opened from Knowledge base; #183),
-│       │                               FirstRunGuide (readiness → add documents → first question, in the empty chat area; never a modal; #207), …
+│       │                               FirstRunGuide (readiness → add documents → first question, in the empty chat area; never a modal; #207),
+│       │                               AdminPage + AdminSections + AdminActions (owner's admin page at #admin: overview, conversations, knowledge, sources, traces, typed-confirm actions; #185), …
 │       ├── reminderDisplay.ts       ← pure helpers for UpcomingPanel (due-date format, Gmail link, edit diff)
 │       ├── knowledgeDisplay.ts      ← pure helpers for IndexedFilesPanel (summary line, passage label, indexed time)
 │       ├── firstRunDisplay.ts       ← pure helpers for FirstRunGuide (readiness rows + fix commands from /health, example prompts)
+│       ├── adminDisplay.ts          ← pure helpers for the admin page (probe wording, action copy, raw↔wiki pairing, tier walk)
 │       ├── *.test.ts(x)             ← Vitest + Testing Library, colocated with source
-│       └── api/client.ts            ← typed fetch wrapper
+│       └── api/client.ts            ← typed fetch wrapper; api/admin.ts is the only module that may name an /admin route (#185)
 ├── infra/docker/                    ← docker-compose.yml (+ docker-compose.dev.yml: Postgres on 127.0.0.1 for host dev); Dockerfiles live in backend/ and frontend/
 ├── docs/
 │   ├── architecture.md, api.md, connectors.md, development-guide.md,

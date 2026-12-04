@@ -557,7 +557,7 @@ curl -N -X POST http://localhost:8000/query/stream \
 
 ## Admin / System Endpoints (disabled by default)
 
-For testing and operations: inspect what the app holds, clear one kind of data, or reset everything. **Nothing in the UI calls these.** Interactive docs for every endpoint (grouped by tag, with an **Authorize** button for the admin token) are at `/docs`; the machine-readable schema is `/openapi.json`.
+For testing and operations: inspect what the app holds, clear one kind of data, or reset everything. **In the UI only the owner's admin page at `/#admin` calls these (#185)**, with a token typed into the page; see `docs/security.md` §8 for its token rules. Interactive docs for every endpoint (grouped by tag, with an **Authorize** button for the admin token) are at `/docs`; the machine-readable schema is `/openapi.json`.
 
 **Access, in this order:**
 
@@ -575,6 +575,8 @@ For testing and operations: inspect what the app holds, clear one kind of data, 
 | `GET` | `/admin/chunks?file_path=&namespace=&limit=` | Read indexed text | `chunks[]` in reading order (`limit` 1–500, default 50); never the embedding. Use `namespace=wiki` with a `wiki/...` path to read a compiled page |
 | `GET` | `/admin/traces?limit=&conversation_id=` | Recent answer traces, newest first | `traces[]` of summaries: `id`, `created_at`, `question`, `mode`, `streamed`, `outcome`, `answer_tier`, `refused`, `wiki_refused`, `total_ms`, `first_token_ms`, `passages` and `cited` counts, `conversation_id`, `message_id` (`limit` 1–500, default 50) |
 | `GET` | `/admin/traces/{id}` | One full answer trace | see [Answer traces](#answer-traces) below; `404` if unknown |
+| `GET` | `/admin/conversations?limit=&offset=` | Every chat, most recently active first (#185) | `conversations[]` of `{id, title, created_at, updated_at, message_count, last_message_at}` (`last_message_at` is `null` for an empty chat) and `total`, the count of all chats (`limit` 1–500, default 50; `offset` ≥ 0) |
+| `GET` | `/admin/conversations/{id}` | One chat, every turn (#185) | `{id, title, created_at, updated_at, messages[]}`; each message is `{id, role, content, sources, created_at, trace_id}`: `sources` are the citations stored with the turn (same shape as `/query`'s), `trace_id` the linked answer trace or `null`; `404 {"detail": "Conversation not found"}` if unknown |
 | `DELETE` | `/admin/conversations` | Clear all chat history | `{conversations, messages, traces}` removed; every answer trace goes, linked to a chat or not |
 | `DELETE` | `/admin/index?namespace=raw\|wiki\|all` | Clear the index (`namespace` required) | `{chunks, sources}` removed; `all` also forgets the sources |
 | `DELETE` | `/admin/reminders` | Clear bill facts, reminders and the Gmail sync cursor | `{email_facts, reminders}` removed; the Gmail token file is kept |
