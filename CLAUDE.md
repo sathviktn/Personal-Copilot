@@ -73,7 +73,7 @@ personal-copilot/
 ├── AGENTS.md                        ← 5-line pointer to CLAUDE.md for Codex (ADR-007) — don't duplicate content there
 ├── README.md
 ├── CHANGELOG.md                     ← Keep a Changelog; version source of truth is backend/pyproject.toml (see docs/releasing.md)
-├── Makefile                         ← setup, setup-check, lint, test, reset-db, dev-be, dev-fe, dev-postgres, compose-up
+├── Makefile                         ← setup, setup-check, lint, test, eval-retrieval(-compare), reset-db, dev-be, dev-fe, dev-postgres, compose-up
 ├── .env                             ← Never commit (gitignored)
 ├── .env.example                     ← Commit this (no real values)
 ├── .github/workflows/
@@ -147,10 +147,13 @@ personal-copilot/
 │   │       ├── answer_trace.py      ← one answer trace per question; passages as references; cascades with its conversation (#184)
 │   │       ├── ownership.py         ← UserOwnedMixin: user_confirmed_at / user_edited_at stamps on email_facts + reminders (#145)
 │   │       └── schemas.py           ← Pydantic request/response models
-│   └── tests/                       ← 1,099 tests + 12 eval cases; require_db / require_ollama skip-gates;
-│                                       tests/eval/ = two golden sets, each with a fast gate (default, no Ollama)
-│                                       and a slow local-model tier (`-m eval`): RAG answers (DeepEval judge)
-│                                       and bill extraction (30 synthetic emails in fixtures/emails/)
+│   └── tests/                       ← 1,249 tests (+ 44 `-m eval`); require_db / require_ollama skip-gates;
+│                                       tests/eval/ = two golden sets. RAG: 42 cases over a 24-file synthetic
+│                                       corpus (golden_set.py, golden_corpus.py) in three tiers: fast gate (default,
+│                                       no Ollama), retrieval metrics (`-m eval`, embeddings only, seconds; JSON +
+│                                       `retrieval_metrics diff`), answers + thinking-off DeepEval judge (`-m eval`,
+│                                       ollama_judge.py). Bill extraction: 30 synthetic emails in fixtures/emails/
+│                                       (docs/evaluation.md)
 ├── frontend/
 │   ├── Dockerfile                   ← node build → nginx (ARM64); served on :3000 by compose
 │   ├── nginx/default.conf.template  ← SPA fallback + security headers (strict CSP, nosniff, no-referrer, frame-ancestors 'none')
@@ -184,6 +187,7 @@ personal-copilot/
 ├── docs/
 │   ├── architecture.md, api.md, connectors.md, development-guide.md,
 │   ├── ingestion-pipeline.md, wiki-compiler.md, research.md, releasing.md,
+│   ├── evaluation.md                ← RAG golden set: tiers, metrics, flag on/off comparison, recorded baseline (#168)
 │   ├── proactive-assistant.md       ← M5 design, failure modes, extraction eval results
 │   ├── demo-gmail-reminders.md      ← manual end-to-end walkthrough against a test inbox
 │   ├── security.md                  ← threat model (local single-user assumptions, controls, open findings; §7 = Gmail)
@@ -448,7 +452,8 @@ cd backend && uv run ruff format --check .   # CI fails on unformatted code (#30
 cd backend && uv run mypy app/ --ignore-missing-imports
 cd backend && uv run pytest tests/ -v        # ~2 min; eval excluded by default; needs Postgres; Ollama tests skip if it's down; 90% coverage gate
 cd backend && uv run pytest tests/test_parser.py -v   # single file
-cd backend && uv run pytest -m eval -v       # golden-set eval — slow (20–45+ min), needs Ollama + Postgres
+cd backend && uv run pytest -m eval -v       # all eval tiers — RAG answers ~20–45 min, needs Ollama + Postgres (docs/evaluation.md)
+make eval-retrieval-compare FLAG=HYBRID_SEARCH_ENABLED   # retrieval metrics off vs on, seconds, embeddings only
 
 # Frontend checks (same as CI)
 cd frontend && npm run lint && npm run typecheck && npm run test && npm run build
