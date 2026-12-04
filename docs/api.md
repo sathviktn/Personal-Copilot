@@ -16,6 +16,8 @@ Liveness + dependency probe. Always returns `200`; the body's bool fields say wh
   "ollama": true,
   "ollama_version": "0.23.2",
   "db": true,
+  "llm_model": "qwen3:14b",
+  "llm_num_ctx": 8192,
   "hybrid_search": "ok",
   "hybrid_search_error": null,
   "last_background_error": {
@@ -28,6 +30,8 @@ Liveness + dependency probe. Always returns `200`; the body's bool fields say wh
 ```
 
 `ollama_version` comes from Ollama's `/api/version` and is `null` when Ollama is unreachable. The minimum supported Ollama is **0.23**.
+
+`llm_model` and `llm_num_ctx` echo the configured chat model and context size (`LLM_MODEL`, `LLM_NUM_CTX`), so a smaller hardware tier chosen by `make setup` is visible (#206). They are configuration, not a probe: a model that is not pulled still shows here.
 
 Degraded states (#32) — the API keeps working in these cases, so they used to be invisible:
 
