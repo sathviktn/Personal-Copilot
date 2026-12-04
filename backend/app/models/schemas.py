@@ -864,3 +864,51 @@ class AdminTracesResponse(BaseModel):
     """Body of ``GET /admin/traces``, newest first."""
 
     traces: list[AdminTraceSummary]
+
+
+# ---------------------------------------------------------------------------
+# Admin page: conversations (#185)
+# ---------------------------------------------------------------------------
+
+
+class AdminConversationSummary(BaseModel):
+    """One row of ``GET /admin/conversations``."""
+
+    id: UUID
+    title: str
+    created_at: datetime
+    # Bumped by every saved turn; the list is ordered by it, newest first.
+    updated_at: datetime
+    message_count: int
+    # When the newest message was saved; ``None`` for an empty chat.
+    last_message_at: datetime | None = None
+
+
+class AdminConversationsResponse(BaseModel):
+    """Body of ``GET /admin/conversations``: one page plus the overall count."""
+
+    conversations: list[AdminConversationSummary]
+    # Every conversation, not just this page, so the page can offer "more".
+    total: int
+
+
+class AdminMessage(BaseModel):
+    """One stored turn, with the citations saved in ``messages.sources``."""
+
+    id: UUID
+    role: str
+    content: str
+    sources: list[QuerySource] = Field(default_factory=list)
+    created_at: datetime
+    # The answer trace linked to this message (#184, #227), if there is one.
+    trace_id: UUID | None = None
+
+
+class AdminConversationDetail(BaseModel):
+    """Body of ``GET /admin/conversations/{id}``: every turn, oldest first."""
+
+    id: UUID
+    title: str
+    created_at: datetime
+    updated_at: datetime
+    messages: list[AdminMessage]

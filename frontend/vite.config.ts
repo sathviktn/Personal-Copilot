@@ -34,6 +34,10 @@ export default defineConfig({
       // Read-only "Indexed files" view (#183).
       "/knowledge": backendTarget,
       "/reminders": backendTarget,
+      // System API for the owner's admin page (#185). The page itself lives
+      // at the URL fragment `#admin`, which never reaches the dev server, so
+      // this prefix only ever carries API calls.
+      "/admin": backendTarget,
     },
   },
   test: {

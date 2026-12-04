@@ -195,9 +195,27 @@ still apply; these are the threats specific to it.
 | Token guessed by timing | Compared with `hmac.compare_digest`; missing and wrong tokens get the same body | same |
 | Token leaks through the API or logs | Never logged; `GET /admin/config` masks it, the OAuth client secret and the DSN password | `test_config_redacts_credentials` |
 | Reset during a write leaves half-written data | `POST /admin/reset` answers `409` while an ingest, wiki compile or source sync runs; the clear is one transaction | `test_reset_refuses_while_a_job_is_running` |
-| The UI comes to depend on it | A test fails if anything under `frontend/src` references `/admin` | `test_frontend_never_calls_the_admin_api` |
+| The UI comes to depend on it, or more of the UI can reach it than intended | Only the admin page's API module `frontend/src/api/admin.ts` may name an `/admin` route; a test fails if any other shipped file under `frontend/src` does (tests may, to assert it is not called) | `test_only_the_admin_module_calls_the_admin_api` |
 
 Residual risk: with the admin API enabled, anyone who can read the backend's environment (the token) can wipe the install. Leave it off outside testing; it is a single-user local app and there is no per-user authorisation.
+
+### The admin page (#185)
+
+The owner can read everything the app stores from inside the app at `/#admin`: Overview, Conversations (each turn with its stored citations and the trace behind each answer), Knowledge base (documents and wiki pages side by side), Sources, Traces, and Actions (clear conversations, clear the index, clear reminders, reset). It adds no new privilege: it calls the same `/admin/*` routes, behind the same gate.
+
+| Rule | How |
+|---|---|
+| No admin surface in the normal app | The page lives at the URL fragment `#admin` and is a lazy import, so the normal app neither loads its code nor links to it. With the admin API off nothing changes for the user: no admin UI, no `/admin` request (`Root.test.tsx`) |
+| No public "admin is on" flag | The page learns whether it may show itself by asking: the owner types the token, and the page probes `GET /admin/stats` with it. `404` → "not available on this server" (with how to switch it on), `401` → "that token is not right". The routes keep answering `404` to everyone else |
+| Nothing sent before the owner acts | Opening `#admin` sends no request; the first `/admin` call is the probe after Unlock (`Root.test.tsx`, `useAdmin.test.ts`) |
+| Token never stored | Typed into a password field (autocomplete off), then held in React state only: never in the bundle, `localStorage`, `sessionStorage`, a URL or a log. Lock, reloading the tab or leaving `#admin` forgets it (`useAdmin.test.ts`) |
+| Token never in a URL | Sent only as the `X-Admin-Token` header; query strings carry filters only; the form cannot submit itself as a GET (`api/admin.test.ts`) |
+| Token never in an error | Errors are the backend's `detail` (which never echoes the token) or fixed wording (`api/admin.test.ts`, `adminDisplay.test.ts`) |
+| Revoked token or API switched off | Any later `401` or `404` from a section re-locks the page and drops the token |
+| Destructive actions need intent | Each action opens a dialog that names what is deleted, with current counts, and says it cannot be undone; "Delete" stays disabled until the owner types the action's word (`AdminActions.test.tsx`) |
+| No clear under a running writer | Every action is disabled while an ingest, wiki compile or source sync runs; if one starts in the meantime, reset's `409` is shown as it comes |
+
+The CSP is unchanged: the page is same-origin bundle code and calls the API origin the CSP already allows. The Vite dev proxy forwards `/admin` like every other API prefix; nginx proxies no API route, so it needs no change.
 
 ## 9. Answer traces (#184)
 

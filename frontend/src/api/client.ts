@@ -446,11 +446,15 @@ function parseResponseBody(text: string): unknown {
  * Internal fetch wrapper. Returns the parsed JSON body on 2xx,
  * throws `ApiError` otherwise.
  *
+ * Exported for `./admin.ts` (#185), the one module that calls `/admin/*`
+ * and adds its `X-Admin-Token` header through `init.headers`; everything
+ * else goes through the `api` objects below.
+ *
  * @typeParam T - Expected shape of the response body.
  * @param path - Request path *relative to* `BASE_URL` (e.g. "/health").
  * @param init - Optional `fetch` init (method, body, …).
  */
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${BASE_URL}${path}`, {
     ...init,
     // Default to JSON; callers that need a different content type can

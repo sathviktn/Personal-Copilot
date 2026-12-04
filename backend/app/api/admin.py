@@ -3,7 +3,9 @@
 The normal API does what the UI does, one item at a time. This router adds
 the system-level actions a tester or an agent needs and a user should never
 trigger by accident: see what is indexed, clear one kind of data, or return
-the install to empty. Nothing in the frontend calls it (a test enforces that).
+the install to empty. In the frontend only the owner's admin page calls it,
+from one module (``src/api/admin.ts``; a test enforces that), with a token
+the owner types into the page (#185).
 
 Access is two locks, checked in this order by :func:`require_admin`, which
 every route inherits through the router's ``dependencies``:
@@ -43,6 +45,9 @@ from app.models.schemas import (
     AdminClearConversationsResponse,
     AdminClearIndexResponse,
     AdminClearRemindersResponse,
+    AdminConversationDetail,
+    AdminConversationsResponse,
+    AdminConversationSummary,
     AdminFilesResponse,
     AdminIndexedFile,
     AdminResetResponse,
@@ -64,6 +69,8 @@ REDACTED = "***"
 MAX_CHUNKS_PER_PAGE = 500
 #: Upper bound for ``GET /admin/traces``.
 MAX_TRACES_PER_PAGE = 500
+#: Upper bound for ``GET /admin/conversations``.
+MAX_CONVERSATIONS_PER_PAGE = 500
 
 _admin_token_header = APIKeyHeader(
     name=ADMIN_TOKEN_HEADER,
@@ -242,6 +249,43 @@ async def admin_trace(trace_id: UUID) -> AdminTrace:
     if trace is None:
         raise HTTPException(status_code=404, detail="Trace not found")
     return AdminTrace(**trace)
+
+
+@router.get(
+    "/conversations",
+    response_model=AdminConversationsResponse,
+    summary="List conversations",
+)
+async def admin_conversations(
+    limit: int = Query(default=50, ge=1, le=MAX_CONVERSATIONS_PER_PAGE),
+    offset: int = Query(default=0, ge=0),
+) -> AdminConversationsResponse:
+    """Every chat, most recently active first, with its message count (#185).
+
+    Paged with ``limit`` and ``offset``; ``total`` counts all chats. Open one
+    with ``GET /admin/conversations/{id}`` to read its turns.
+    """
+    rows, total = await admin_data.list_conversations(limit, offset)
+    return AdminConversationsResponse(
+        conversations=[AdminConversationSummary(**row) for row in rows], total=total
+    )
+
+
+@router.get(
+    "/conversations/{conversation_id}",
+    response_model=AdminConversationDetail,
+    summary="Read one conversation",
+)
+async def admin_conversation(conversation_id: UUID) -> AdminConversationDetail:
+    """Each turn of one chat with the citations stored with it (#185).
+
+    An answer saved with its ``trace_id`` carries that id, so the admin page
+    can open the trace behind it.
+    """
+    chat = await admin_data.get_conversation(conversation_id)
+    if chat is None:
+        raise HTTPException(status_code=404, detail="Conversation not found")
+    return AdminConversationDetail(**chat)
 
 
 @router.delete(
