@@ -138,6 +138,12 @@ What a new user needs to know:
   project), Ollama listens on `127.0.0.1` only, which containers cannot reach:
   make it listen on the Docker bridge too (for example `OLLAMA_HOST=0.0.0.0`,
   behind a firewall).
+- **The backend runs as a non-root user** (`app`, UID/GID 1000; #100). On
+  macOS, Docker Desktop maps bind-mount ownership to you, so this changes
+  nothing. On Linux, files it writes into `workspace/` (the Drive token) are
+  owned by UID 1000, and it can only write there if `workspace/` is writable
+  by that UID: true when you are the first user on the machine, otherwise
+  `chmod`/`chown` the folder.
 - **Streaming** (`POST /query/stream`) goes straight from the browser to the API
   on :8000, not through nginx, so nothing buffers it.
 
