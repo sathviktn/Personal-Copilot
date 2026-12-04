@@ -517,6 +517,7 @@ Retrieved chunks are treated as **untrusted data** (#27): each is wrapped in a `
 3. Kept in retrieval order (hybrid RRF rank, current-chat uploads first); not re-sorted by `score`.
 4. The wiki corpus index (`wiki/index.md`, no single origin) is cited only when no original document is.
 5. After the top file, a file is dropped when its score is below `RETRIEVAL_MIN_SCORE` (0.5) or more than `CITATION_SCORE_MARGIN` (0.15) under the best score among cited files. The first file is always kept; a refusal has no sources.
+6. **Except a file the answer used** (#234): a file with a passage containing one of the answer's *anchors* is kept whatever its score. An anchor is a specific token of the answer that the question does not contain: a number of two or more characters (`400`, `15.1`, `N4`), a joined identifier (`restart-worker`), a capitalised word that does not start a sentence (`Narita`), or a month or weekday together with its number (`3 April`, `May 2027`). This is what lets a two-file answer cite its second file when that file scores well below the first. No model call is involved.
 
 | Field | Type | Default | Constraints |
 |---|---|---|---|

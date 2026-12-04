@@ -22,6 +22,13 @@ hide a wrong chunk: a file's title chunk can rank first while the chunk that
 holds the answer loses to a near-duplicate's. That is the failure contextual
 retrieval (#169) targets, and chunk order is what reranking (#170) changes.
 
+Citations (#234) are measured beside retrieval: for each case the ``fast``
+mode's context is turned into citations by the app's own rule, given a
+fixed reference answer that states the case's facts
+(:func:`reference_answer`), and scored for recall (every expected file
+cited) and precision (files cited that the case does not expect). That
+isolates the citation rule from the answer model's wording.
+
 This module is pure and stdlib-only so the ``diff`` command runs instantly
 and needs neither Ollama nor Postgres. The measuring itself (ingest the
 corpus with real embeddings, call ``RetrievalService``) lives in
@@ -123,6 +130,62 @@ def score_case(case: dict, docs: Sequence[Any]) -> CaseResult:
         expected=tuple(case["expected_sources"]),
         chunks=chunks,
     )
+
+
+def reference_answer(case: dict) -> str:
+    """A fixed answer stating the case's facts, as a model would word them.
+
+    Multi-document cases state one fact per file (``expected_all_keywords``);
+    the rest their first ``expected_any_keywords`` entry.
+    """
+    facts = case.get("expected_all_keywords") or case["expected_any_keywords"][:1]
+    return f"From your notes: {' and '.join(facts)}."
+
+
+def citation_score(expected: Sequence[str], cited: Sequence[str]) -> tuple[int, int]:
+    """``(expected files cited, cited files not expected)`` for one answer."""
+    wanted = set(expected)
+    return (
+        sum(1 for path in wanted if path in cited),
+        sum(1 for path in dict.fromkeys(cited) if path not in wanted),
+    )
+
+
+def summarise_citations(rows: Sequence[dict]) -> dict[str, dict[str, int]]:
+    """Per-category citation counts, ``overall`` last.
+
+    Each row holds ``category``, ``expected`` (files the case needs),
+    ``hits`` and ``extras`` (from :func:`citation_score`). ``complete``
+    counts answers that cite every expected file.
+    """
+    groups: dict[str, list[dict]] = {}
+    for row in rows:
+        groups.setdefault(row["category"], []).append(row)
+    groups["overall"] = list(rows)
+    return {
+        name: {
+            "n": len(group),
+            "complete": sum(r["hits"] == r["expected"] for r in group),
+            "hits": sum(r["hits"] for r in group),
+            "expected": sum(r["expected"] for r in group),
+            "extras": sum(r["extras"] for r in group),
+        }
+        for name, group in groups.items()
+    }
+
+
+def format_citation_table(summary: dict[str, dict[str, int]]) -> str:
+    """Citation recall and extra files per category, as a fixed-width table."""
+    lines = [
+        f"{'category':<15} {'n':>3} {'all-cited':>10} {'recall':>8} {'extra-files':>12}"
+    ]
+    for name, row in summary.items():
+        complete = f"{row['complete']}/{row['n']}"
+        recall = f"{row['hits']}/{row['expected']}"
+        lines.append(
+            f"{name:<15} {row['n']:>3} {complete:>10} {recall:>8} {row['extras']:>12}"
+        )
+    return "\n".join(lines)
 
 
 def _summarise(results: Sequence[CaseResult]) -> dict[str, float]:
