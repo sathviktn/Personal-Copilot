@@ -105,7 +105,9 @@ personal-copilot/
 │   │   │   └── reset_db.py          ← `make reset-db` helper (drop all + re-migrate)
 │   │   ├── migrations/              ← Alembic env + versions 0001_baseline … 0003_user_ownership_stamps (inside app/ so Docker ships it; ADR-008)
 │   │   ├── services/
-│   │   │   ├── ingestion.py         ← chunk → embed → transactional store
+│   │   │   ├── ingestion.py         ← chunk → embed → transactional store (rows scoped by source_id)
+│   │   │   ├── reconcile.py         ← forget files gone from a source folder + orphan wiki pages; strict listing (#175)
+│   │   │   ├── wiki_paths.py        ← wiki/<raw path> page paths ↔ originals (shared, cycle-free)
 │   │   │   ├── retrieval.py         ← namespace-aware pgvector cosine search
 │   │   │   ├── citations.py         ← chunks → one citation per file, weak files dropped, wiki → original path (#157)
 │   │   │   ├── rag_service.py       ← wiki-first routing + refusal contract

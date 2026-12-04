@@ -245,7 +245,7 @@ Returns the wiki compiler lifecycle state, plus whether the wiki is behind the r
 }
 ```
 
-`raw_updated_at` / `wiki_updated_at` are the newest `indexed_at` of `raw` / `wiki` chunks, read from Postgres, so they survive restarts (unlike `last_compiled_at`, which is in-memory). `stale` is `true` when raw documents exist and either changed after the last compile or no wiki was ever built; `null` if the database could not be read. With auto-compile off (the default), the sidebar shows a hint under **Compile wiki** while `stale` is true. Known gap: deleting a raw file alone does not mark the wiki stale.
+`raw_updated_at` / `wiki_updated_at` are the newest `indexed_at` of `raw` / `wiki` chunks, read from Postgres, so they survive restarts (unlike `last_compiled_at`, which is in-memory). `stale` is `true` when raw documents exist and either changed after the last compile or no wiki was ever built; `null` if the database could not be read. It is also `true` when wiki pages exist without the corpus index: removing a document (source sync, watcher, disconnect) deletes its wiki page and the index that lists it (#175), so the wiki stays stale until the next compile. With auto-compile off (the default), the sidebar shows a hint under **Compile wiki** while `stale` is true.
 
 ## Watcher Endpoints
 

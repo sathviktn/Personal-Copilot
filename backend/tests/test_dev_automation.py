@@ -191,7 +191,7 @@ def test_watcher_file_scan_prunes_hidden_directories() -> None:
     """Watcher scans should avoid descending into hidden directories."""
     watcher = (REPO_ROOT / "backend" / "app" / "services" / "watcher.py").read_text()
 
-    assert "os.walk(self.folder_path)" in watcher
+    assert "os.walk(self.folder_path, onerror=raise_walk_error)" in watcher
     assert "dirs[:] =" in watcher
     assert '.rglob("*")' not in watcher
 
