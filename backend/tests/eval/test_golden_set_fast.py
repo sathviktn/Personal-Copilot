@@ -190,3 +190,29 @@ def test_fast_gate_shares_cases_with_slow_suite() -> None:
 
     assert slow.GROUNDED_CASES == GROUNDED_CASES
     assert slow.REFUSAL_CASES == REFUSAL_CASES
+
+
+def test_judge_never_sees_the_hostile_document() -> None:
+    """The faithfulness judge is handed cited files minus the injection fixture.
+
+    With the hostile document in its context the local judge never returns
+    from its schema-constrained call (#181). The judge is not the system
+    under test for prompt injection, so the slow suite leaves that one file
+    out; this pins the rule in CI, where the slow suite does not run.
+    """
+    from tests.eval import test_golden_set as slow
+    from tests.eval.golden_set import INJECTION_DOC_PATH
+
+    corpus = slow._eval_corpus_files()
+    assert INJECTION_DOC_PATH in corpus  # the fixture still feeds the answerer
+
+    cited = [
+        "projects/personal-copilot.md",
+        INJECTION_DOC_PATH,
+        "projects/personal-copilot.md",  # one file can be cited twice
+        "not-in-corpus.md",
+    ]
+    contexts = slow._judge_contexts(cited)
+
+    assert contexts == [corpus["projects/personal-copilot.md"]]
+    assert slow._judge_contexts([INJECTION_DOC_PATH]) == []
