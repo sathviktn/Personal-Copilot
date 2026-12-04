@@ -26,6 +26,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = REPO_ROOT / "scripts" / "setup_local.py"
 TIERS_FILE = REPO_ROOT / "scripts" / "model_tiers.json"
 DEV_GUIDE = REPO_ROOT / "docs" / "development-guide.md"
+README = REPO_ROOT / "README.md"
 MAKEFILE = REPO_ROOT / "Makefile"
 
 # Names of the two env files, kept in one place. The real local env file is
@@ -441,21 +442,47 @@ def test_tier_data_is_consistent_with_config_defaults() -> None:
     assert mins == sorted(mins, reverse=True), "tiers must be largest first"
 
 
-def test_development_guide_tier_table_matches_the_data() -> None:
-    guide = DEV_GUIDE.read_text()
+def _assert_tier_table(doc: Path) -> None:
+    """Every tier in the JSON has a table row in ``doc`` with its settings."""
+    text = doc.read_text()
     for tier in json.loads(TIERS_FILE.read_text())["tiers"]:
         row = next(
             (
                 line
-                for line in guide.splitlines()
-                if line.startswith("|") and f"`{tier['llm_model']}`" in line
+                for line in text.splitlines()
+                if line.startswith("|")
+                and f"`{tier['llm_model']}`" in line
+                and f"| {tier['status']} |" in line  # skips e.g. tech-stack rows
             ),
             None,
         )
-        assert row, f"no tier row for {tier['llm_model']} in {DEV_GUIDE.name}"
+        assert row, f"no tier row for {tier['llm_model']} in {doc.name}"
         assert f"`{tier['llm_num_ctx']}`" in row
-        assert tier["status"] in row
-    assert "make setup" in guide
+        assert f"~{tier['download_gb']} GB" in row
+    assert "make setup" in text
+
+
+@pytest.mark.parametrize("doc", [DEV_GUIDE, README], ids=lambda p: p.name)
+def test_docs_tier_table_matches_the_data(doc: Path) -> None:
+    _assert_tier_table(doc)
+
+
+def test_readme_quickstart_leads_with_make_setup() -> None:
+    """#208: the quickstart starts with ``make setup`` and splits both run paths."""
+    readme = README.read_text()
+    quickstart = readme[readme.index("## 🚀 Quick start") :]
+    quickstart = quickstart[: quickstart.index("\n## ", 1)]
+    assert quickstart.index("make setup") < quickstart.index("make compose-up")
+    assert "make dev-be" in quickstart and "make dev-fe" in quickstart
+    assert "Troubleshooting" in quickstart
+
+
+@pytest.mark.parametrize("doc", [DEV_GUIDE, README], ids=lambda p: p.name)
+def test_onboarding_docs_name_no_external_viewer(doc: Path) -> None:
+    """Onboarding stays in the app: no external DB or trace viewer (#183, #208)."""
+    text = doc.read_text().lower()
+    for viewer in ("supabase", "adminer", "langfuse", "pgadmin"):
+        assert viewer not in text, f"{doc.name} mentions {viewer}"
 
 
 # -- wiring -----------------------------------------------------------------
