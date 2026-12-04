@@ -46,7 +46,7 @@ Design: `docs/proactive-assistant.md`.
 | Testing | Pytest (+ pytest-asyncio, 90% coverage gate) + a small DeepEval golden set; Vitest + Testing Library on the frontend | TDD + lightweight LLM-as-judge eval |
 | Frontend | React 19 + TypeScript + Vite + Tailwind 4 | Production-grade; industry standard in AU |
 | Infra | Docker Compose (ARM64-aware, Ollama on host) | Single-command local stack; no K8s/Terraform (see ADR-007) |
-| CI/CD | GitHub Actions (`ci-backend.yml`, `ci-frontend.yml`, `security.yml`) | CI runs on push/PR when `backend/**` or `frontend/**` changes; security scans run on every push/PR + weekly |
+| CI/CD | GitHub Actions (`ci-backend.yml`, `ci-frontend.yml`, `security.yml`) | CI runs on every PR, and on pushes to `main`/`develop`/`phase-*`, when `backend/**` or `frontend/**` changes; security scans run on the same events without a path filter + weekly. Issue branches are tested once, via their PR (#213: the repo is private and Actions minutes are metered) |
 
 ***
 
@@ -79,7 +79,7 @@ personal-copilot/
 ├── .github/workflows/
 │   ├── ci-backend.yml               ← ruff + mypy + pytest (pgvector service; Ollama tests skip)
 │   ├── ci-frontend.yml              ← lint + typecheck + vitest + build
-│   └── security.yml                 ← pip-audit (uv.lock) + npm audit (high) + gitleaks (full history); every push/PR + weekly
+│   └── security.yml                 ← pip-audit (uv.lock) + npm audit (high) + gitleaks (full history), one job; every PR + long-lived-branch push + weekly
 │                                       (pr-review.yml is a local-only experiment and is gitignored)
 ├── scripts/
 │   ├── dev-backend.sh               ← checks Ollama, starts Postgres, uv sync, ruff, pytest, then uvicorn
