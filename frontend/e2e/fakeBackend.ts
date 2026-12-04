@@ -17,6 +17,12 @@
  * the browser parses the protocol and renders/persists the final answer;
  * the token-by-token timing itself is covered by the Vitest suites.
  *
+ * Specs can seed persisted conversations (`options.conversations`, #186):
+ * `GET /conversations` lists them with their real `message_count`,
+ * `GET /conversations/{id}` returns their seeded history (empty unless a
+ * spec gives `messages`, #188), and `DELETE /conversations/{id}` removes
+ * one and records its id in `log.deleted`.
+ *
  * The fake records what the UI sent (uploaded file names, query bodies) so
  * specs can assert the request contract, and it fails loudly (HTTP 599 +
  * `unexpected`) on any backend call it doesn't know about.
@@ -53,8 +59,24 @@ export interface FakeBackendLog {
   queryPaths: string[];
   /** Bodies of every `POST /conversations/{id}/messages`. */
   persisted: { role: string; content: string }[];
+  /** Ids sent to `DELETE /conversations/{id}`. */
+  deleted: string[];
   /** Backend calls the fake had no handler for (`METHOD /path`). */
   unexpected: string[];
+}
+
+/** A persisted conversation to seed the sidebar with. */
+export interface FakeConversation {
+  id: string;
+  title: string;
+  /** Saved history returned on read; empty when omitted. */
+  messages?: { role: "user" | "assistant"; content: string }[];
+}
+
+/** Optional state for {@link installFakeBackend}. */
+export interface FakeBackendOptions {
+  /** Conversations `GET /conversations` returns, most recent first. */
+  conversations?: FakeConversation[];
 }
 
 const NOW = "2026-12-03T00:00:00Z";
@@ -101,6 +123,7 @@ function multipartFileNames(request: Request): string[] {
  * Args:
  *   page: The Playwright page to intercept.
  *   answer: What `/query` should return.
+ *   options: Seeded conversations (none by default).
  *
  * Returns:
  *   A live log of what the UI sent.
@@ -108,14 +131,17 @@ function multipartFileNames(request: Request): string[] {
 export async function installFakeBackend(
   page: Page,
   answer: FakeAnswer,
+  options: FakeBackendOptions = {},
 ): Promise<FakeBackendLog> {
   const log: FakeBackendLog = {
     uploadedFiles: [],
     queries: [],
     queryPaths: [],
     persisted: [],
+    deleted: [],
     unexpected: [],
   };
+  let conversations = [...(options.conversations ?? [])];
   // Ingest lifecycle: idle → (upload) → running for one poll → done.
   let ingestPolls = 0;
   let messageSeq = 0;
@@ -147,7 +173,14 @@ export async function installFakeBackend(
         case "GET /google-drive/status":
           return json(route, { connected: false, token_path: "" });
         case "GET /conversations":
-          return json(route, { conversations: [] });
+          return json(route, {
+            conversations: conversations.map(({ id, title, messages = [] }) => ({
+              id,
+              title,
+              updated_at: NOW,
+              message_count: messages.length,
+            })),
+          });
         case "POST /conversations":
           return json(route, { id: "conv-e2e", title: "New chat", updated_at: NOW, message_count: 0 });
         // Settings reads the server chunk defaults (#160).
@@ -200,6 +233,24 @@ export async function installFakeBackend(
         log.persisted.push(body);
         messageSeq += 1;
         return json(route, { id: `msg-${messageSeq}`, sources: [], created_at: NOW, ...body });
+      }
+
+      // Seeded conversations: seeded history on read, removal on delete.
+      const conversationMatch = /^\/conversations\/([^/]+)$/.exec(pathname);
+      const seeded = conversations.find((c) => c.id === conversationMatch?.[1]);
+      if (seeded && method === "GET") {
+        const messages = (seeded.messages ?? []).map((message, i) => ({
+          id: `${seeded.id}-msg-${i + 1}`,
+          sources: [],
+          created_at: NOW,
+          ...message,
+        }));
+        return json(route, { id: seeded.id, title: seeded.title, created_at: NOW, messages });
+      }
+      if (seeded && method === "DELETE") {
+        log.deleted.push(seeded.id);
+        conversations = conversations.filter((c) => c.id !== seeded.id);
+        return route.fulfill({ status: 204, body: "" });
       }
 
       log.unexpected.push(key);

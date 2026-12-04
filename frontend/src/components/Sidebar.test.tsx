@@ -6,10 +6,14 @@
  * touched. Assertions go through accessible names and visible text (not
  * Tailwind classes) so cosmetic restyles, and the m4-backend health /
  * wiki-staleness additions, don't break them.
+ *
+ * #186 added the collapsed icon rail (`collapsed` / `onToggleCollapsed`) and
+ * replaced each row's trash button with a "More options" menu; both are
+ * covered here through ARIA roles, names and states.
  */
 import "@testing-library/jest-dom/vitest";
 
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -92,7 +96,39 @@ describe("Sidebar", () => {
     expect(screen.getByText("Kubernetes notes")).toBeVisible();
     expect(screen.getByText("Tax return")).toBeVisible();
     expect(screen.getByText(/2 messages · 0 uploads/)).toBeVisible();
-    expect(screen.getByText(/0 messages · 1 uploads/)).toBeVisible();
+    expect(screen.getByText(/0 messages · 1 upload$/)).toBeVisible();
+  });
+
+  it("shows the server's message count for a chat that is not opened yet (#188)", () => {
+    renderSidebar({
+      conversations: [
+        ...conversations,
+        {
+          id: "c3",
+          title: "Unopened chat",
+          messages: [],
+          artifacts: [],
+          backendId: "c3",
+          hydrated: false,
+          messageCount: 4,
+        },
+        {
+          id: "c4",
+          title: "One-liner",
+          messages: [],
+          artifacts: [],
+          backendId: "c4",
+          hydrated: false,
+          messageCount: 1,
+        },
+      ],
+    });
+
+    const unopened = screen.getByRole("button", { name: /^Unopened chat/ });
+    expect(unopened).toHaveTextContent("4 messages · 0 uploads");
+    // Singular reads as a sentence, not "1 messages".
+    const single = screen.getByRole("button", { name: /^One-liner/ });
+    expect(single).toHaveTextContent("1 message · 0 uploads");
   });
 
   it("selects and deletes conversations independently", async () => {
@@ -102,11 +138,115 @@ describe("Sidebar", () => {
     expect(props.onSelectConversation).toHaveBeenCalledWith("c2");
 
     await userEvent.click(
-      screen.getByRole("button", { name: "Delete conversation Kubernetes notes" }),
+      screen.getByRole("button", { name: "More options for Kubernetes notes" }),
     );
+    await userEvent.click(screen.getByRole("menuitem", { name: "Delete" }));
     expect(props.onDeleteConversation).toHaveBeenCalledWith("c1");
     // Deleting must not also select the row (separate buttons, no bubbling).
     expect(props.onSelectConversation).toHaveBeenCalledTimes(1);
+  });
+
+  it("no longer shows a bare trash button on chat rows (#186)", () => {
+    renderSidebar();
+    expect(
+      screen.queryByRole("button", { name: /Delete conversation/ }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("opens a labelled row menu and moves focus into it", async () => {
+    renderSidebar();
+    const trigger = screen.getByRole("button", { name: "More options for Tax return" });
+    expect(trigger).toHaveAttribute("aria-haspopup", "menu");
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+
+    await userEvent.click(trigger);
+
+    const menu = screen.getByRole("menu", { name: "More options for Tax return" });
+    expect(trigger).toHaveAttribute("aria-expanded", "true");
+    expect(trigger).toHaveAttribute("aria-controls", menu.id);
+    // Exactly one item for now: Delete.
+    expect(within(menu).getAllByRole("menuitem")).toHaveLength(1);
+    expect(within(menu).getByRole("menuitem", { name: "Delete" })).toHaveFocus();
+  });
+
+  it("closes the menu after choosing an item", async () => {
+    const props = renderSidebar();
+    await userEvent.click(screen.getByRole("button", { name: "More options for Tax return" }));
+
+    await userEvent.click(screen.getByRole("menuitem", { name: "Delete" }));
+
+    expect(props.onDeleteConversation).toHaveBeenCalledTimes(1);
+    expect(props.onDeleteConversation).toHaveBeenCalledWith("c2");
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+  });
+
+  it("closes the menu on Escape and returns focus to its button", async () => {
+    const props = renderSidebar();
+    const trigger = screen.getByRole("button", { name: "More options for Tax return" });
+    await userEvent.click(trigger);
+
+    await userEvent.keyboard("{Escape}");
+
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
+    expect(trigger).toHaveFocus();
+    expect(props.onDeleteConversation).not.toHaveBeenCalled();
+  });
+
+  it("closes the menu on an outside click", async () => {
+    const props = renderSidebar();
+    await userEvent.click(screen.getByRole("button", { name: "More options for Tax return" }));
+    expect(screen.getByRole("menu")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("heading", { name: "Personal Copilot" }));
+
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+    expect(props.onDeleteConversation).not.toHaveBeenCalled();
+  });
+
+  it("keeps only one row's menu open at a time", async () => {
+    renderSidebar();
+    const first = screen.getByRole("button", { name: "More options for Kubernetes notes" });
+    const second = screen.getByRole("button", { name: "More options for Tax return" });
+
+    await userEvent.click(first);
+    await userEvent.click(second);
+
+    expect(screen.getAllByRole("menu")).toHaveLength(1);
+    expect(screen.getByRole("menu", { name: "More options for Tax return" })).toBeVisible();
+    expect(first).toHaveAttribute("aria-expanded", "false");
+    expect(second).toHaveAttribute("aria-expanded", "true");
+  });
+
+  it("toggles the menu closed when its button is clicked again", async () => {
+    renderSidebar();
+    const trigger = screen.getByRole("button", { name: "More options for Tax return" });
+
+    await userEvent.click(trigger);
+    await userEvent.click(trigger);
+
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+  });
+
+  it("works from the keyboard alone", async () => {
+    const props = renderSidebar();
+    const trigger = screen.getByRole("button", { name: "More options for Tax return" });
+    trigger.focus();
+
+    await userEvent.keyboard("{Enter}");
+    const item = screen.getByRole("menuitem", { name: "Delete" });
+    expect(item).toHaveFocus();
+
+    // Arrow keys move between items (one item: focus stays on it).
+    await userEvent.keyboard("{ArrowDown}");
+    expect(item).toHaveFocus();
+    await userEvent.keyboard("{ArrowUp}");
+    expect(item).toHaveFocus();
+
+    await userEvent.keyboard("{Enter}");
+    expect(props.onDeleteConversation).toHaveBeenCalledWith("c2");
+    expect(props.onSelectConversation).not.toHaveBeenCalled();
   });
 
   it("raises new-chat, sources, and settings callbacks", async () => {
@@ -183,5 +323,86 @@ describe("Sidebar", () => {
   it("shows a neutral checking state before the first health probe", () => {
     renderSidebar({ health: null });
     expect(screen.getByLabelText("Checking")).toBeInTheDocument();
+  });
+
+  describe("collapse toggle and icon rail (#186)", () => {
+    it("offers a collapse toggle only when the shell allows collapsing", async () => {
+      renderSidebar();
+      expect(
+        screen.queryByRole("button", { name: /Collapse sidebar|Expand sidebar/ }),
+      ).not.toBeInTheDocument();
+
+      cleanup();
+      const onToggleCollapsed = vi.fn();
+      renderSidebar({ onToggleCollapsed });
+      const toggle = screen.getByRole("button", { name: "Collapse sidebar" });
+      expect(toggle).toHaveAttribute("aria-expanded", "true");
+      // aria-controls names the sidebar element itself.
+      const controlled = document.getElementById(toggle.getAttribute("aria-controls") ?? "");
+      expect(controlled).toContainElement(toggle);
+
+      await userEvent.click(toggle);
+      expect(onToggleCollapsed).toHaveBeenCalledTimes(1);
+    });
+
+    it("collapses to an icon rail with the essentials", async () => {
+      const props = renderSidebar({
+        collapsed: true,
+        onToggleCollapsed: vi.fn(),
+        googleDriveEnabled: true,
+        attentionCount: 3,
+      });
+
+      const expand = screen.getByRole("button", { name: "Expand sidebar" });
+      expect(expand).toHaveAttribute("aria-expanded", "false");
+      expect(expand).toHaveAttribute("title", "Expand sidebar");
+
+      // Icon buttons carry accessible names and matching tooltips.
+      for (const name of ["New chat", "Sources", "Settings"]) {
+        expect(screen.getByRole("button", { name })).toHaveAttribute("title", name);
+      }
+      const upcoming = screen.getByRole("button", { name: "Upcoming, 3 need attention" });
+      expect(upcoming).toHaveTextContent("3");
+
+      await userEvent.click(expand);
+      await userEvent.click(screen.getByRole("button", { name: "New chat" }));
+      await userEvent.click(screen.getByRole("button", { name: "Sources" }));
+      await userEvent.click(screen.getByRole("button", { name: "Settings" }));
+      await userEvent.click(upcoming);
+      expect(props.onToggleCollapsed).toHaveBeenCalledTimes(1);
+      expect(props.onNewChat).toHaveBeenCalledTimes(1);
+      expect(props.onToggleSources).toHaveBeenCalledTimes(1);
+      expect(props.onToggleSettings).toHaveBeenCalledTimes(1);
+      expect(props.onToggleUpcoming).toHaveBeenCalledTimes(1);
+    });
+
+    it("hides the chat list, Drive, health and Knowledge base while collapsed", () => {
+      renderSidebar({ collapsed: true, onToggleCollapsed: vi.fn(), googleDriveEnabled: true });
+
+      expect(screen.queryByText("Kubernetes notes")).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /More options/ })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /Google Drive/ })).not.toBeInTheDocument();
+      expect(screen.queryByLabelText("Checking")).not.toBeInTheDocument();
+      expect(screen.queryByRole("heading", { name: "Knowledge base" })).not.toBeInTheDocument();
+      // Unmounted, not hidden: the wiki/watcher status polls don't run.
+      expect(api.wikiStatus).not.toHaveBeenCalled();
+      expect(api.watcherStatus).not.toHaveBeenCalled();
+    });
+
+    it("leaves Upcoming off the rail while Gmail reminders are off", () => {
+      renderSidebar({ collapsed: true, onToggleCollapsed: vi.fn(), upcomingEnabled: false });
+      expect(screen.queryByRole("button", { name: /Upcoming/ })).not.toBeInTheDocument();
+    });
+
+    it("marks the active view in both layouts", () => {
+      renderSidebar({ view: "sources" });
+      expect(screen.getByRole("button", { name: "Sources" })).toHaveAttribute("aria-current", "page");
+      expect(screen.getByRole("button", { name: "Settings" })).not.toHaveAttribute("aria-current");
+
+      cleanup();
+      renderSidebar({ view: "settings", collapsed: true, onToggleCollapsed: vi.fn() });
+      expect(screen.getByRole("button", { name: "Settings" })).toHaveAttribute("aria-current", "page");
+      expect(screen.getByRole("button", { name: "Sources" })).not.toHaveAttribute("aria-current");
+    });
   });
 });

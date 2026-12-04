@@ -29,6 +29,23 @@ function installLocalStorageStub() {
   });
 }
 
+/**
+ * Pretend the window is at least Tailwind's `lg` wide (or not). jsdom has no
+ * `matchMedia`, which the shell reads as "narrow" (drawer layout).
+ */
+function installMatchMedia(wide: boolean) {
+  Object.defineProperty(window, "matchMedia", {
+    configurable: true,
+    writable: true,
+    value: (query: string) => ({
+      matches: wide,
+      media: query,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    }),
+  });
+}
+
 /** `/gmail/status` body for an enabled-but-not-connected backend. */
 const GMAIL_NOT_CONNECTED: GmailStatus = {
   connected: false,
@@ -436,5 +453,48 @@ describe("App conversation async updates", () => {
 
     await user.keyboard("{Escape}");
     expect(menu).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("collapses the sidebar to a rail on wide screens and remembers it (#186)", async () => {
+    installMatchMedia(true);
+    try {
+      render(<App />);
+      const user = userEvent.setup();
+
+      await user.click(screen.getByRole("button", { name: "Collapse sidebar" }));
+
+      expect(screen.getByRole("button", { name: "Expand sidebar" })).toBeVisible();
+      expect(screen.queryByRole("heading", { name: "Knowledge base" })).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Sources" })).toBeVisible();
+
+      // A reload restores the rail.
+      cleanup();
+      render(<App />);
+      const expand = screen.getByRole("button", { name: "Expand sidebar" });
+
+      await user.click(expand);
+      expect(screen.getByRole("button", { name: "Collapse sidebar" })).toBeVisible();
+      expect(screen.getByRole("heading", { name: "Knowledge base" })).toBeInTheDocument();
+    } finally {
+      Reflect.deleteProperty(window, "matchMedia");
+    }
+  });
+
+  it("always shows the full sidebar in the small-screen drawer (#186)", async () => {
+    installMatchMedia(false);
+    localStorage.setItem("copilot_sidebar_collapsed", "true");
+    try {
+      render(<App />);
+      const user = userEvent.setup();
+
+      await user.click(screen.getByRole("button", { name: "Open menu" }));
+
+      expect(screen.getByRole("heading", { name: "Knowledge base" })).toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: /Collapse sidebar|Expand sidebar/ }),
+      ).not.toBeInTheDocument();
+    } finally {
+      Reflect.deleteProperty(window, "matchMedia");
+    }
   });
 });

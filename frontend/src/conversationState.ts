@@ -52,9 +52,17 @@ export type Conversation = {
   /**
    * Whether `messages` reflects the full backend history. Conversations
    * loaded from `GET /conversations` start un-hydrated (summary only);
-   * `selectConversation` fetches full history on first visit.
+   * `useChat` fetches the full history whenever such a chat becomes the
+   * active one, by any route (first load, select, delete of the active
+   * chat; #188).
    */
   hydrated?: boolean;
+  /**
+   * The last attempt to load this chat's history failed. The chat stays
+   * un-hydrated (so a later select retries) and the transcript says so
+   * instead of looking empty (#188).
+   */
+  loadFailed?: boolean;
   /**
    * Message count from the `GET /conversations` summary, known instantly
    * (no round-trip needed) even before this chat hydrates. Exists so
@@ -64,6 +72,29 @@ export type Conversation = {
    */
   messageCount?: number;
 };
+
+/**
+ * How many messages a chat has, for display and "is it empty?" checks.
+ *
+ * Un-hydrated chats (loaded from `GET /conversations`, history not fetched
+ * yet) always have `messages: []`, so their count comes from the server's
+ * `messageCount`. Once hydrated, or for a local chat that was never a
+ * summary, the live `messages` array is the truth: it grows as the user
+ * sends questions, which the summary count does not (#188).
+ */
+export function conversationMessageCount(conversation: Conversation): number {
+  return conversation.hydrated === false
+    ? (conversation.messageCount ?? 0)
+    : conversation.messages.length;
+}
+
+/**
+ * Whether a chat is persisted but its history has not been loaded yet.
+ * Purely local chats (no `backendId`) have nothing to load.
+ */
+export function needsHydration(conversation: Conversation): boolean {
+  return Boolean(conversation.backendId) && !conversation.hydrated;
+}
 
 /** Apply a conversation update to the active chat or an explicit target chat. */
 export function applyConversationUpdate(
