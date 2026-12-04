@@ -97,6 +97,28 @@ class Settings(BaseSettings):
         validation_alias=AliasChoices("MAX_UPLOAD_FILE_MB", "max_upload_file_mb"),
     )
 
+    # Caps on one ``POST /ingest/upload`` request as a whole (#101, S4): the
+    # per-file cap above alone let one request stage any number of files.
+    # The browser's folder picker sends *every* file in the folder (images
+    # and hidden files included; unsupported ones become "skipped" rows), so
+    # the defaults leave room for a real notes folder: 1,000 files is what
+    # the form parser allowed before (its own default limit), and 200 MB is
+    # twenty files at the per-file cap. The total is the whole request body,
+    # form overhead included. Both answer 413 before anything is staged
+    # (``app.core.request_guards`` and ``app.api.ingest``). For a bigger
+    # folder, add it as a Source by path instead: that path is not uploaded.
+    max_upload_files: int = Field(
+        default=1000,
+        ge=1,
+        le=10_000,
+        validation_alias=AliasChoices("MAX_UPLOAD_FILES", "max_upload_files"),
+    )
+    max_upload_total_mb: int = Field(
+        default=200,
+        gt=0,
+        validation_alias=AliasChoices("MAX_UPLOAD_TOTAL_MB", "max_upload_total_mb"),
+    )
+
     # Minimum cosine similarity required for a retrieved chunk to reach
     # the LLM context. Keeps irrelevant nearest-neighbour rows from
     # making the "no results" path unreachable on non-empty databases.
@@ -417,6 +439,17 @@ class Settings(BaseSettings):
             "http://127.0.0.1:3000",
         ],
         validation_alias=AliasChoices("CORS_ORIGINS", "cors_origins"),
+    )
+
+    # Host names the API answers to (#99, S2: DNS rebinding). A page that
+    # rebinds its own hostname to 127.0.0.1 still sends that hostname as
+    # ``Host``, so anything outside this list gets 400. Compared without the
+    # port and case-insensitively (``localhost:8000`` passes). ``backend`` is
+    # the Compose service name, for container-to-container calls. ``["*"]``
+    # switches the check off. Enforced in ``app.core.request_guards``.
+    allowed_hosts: list[str] = Field(
+        default=["localhost", "127.0.0.1", "[::1]", "backend"],
+        validation_alias=AliasChoices("ALLOWED_HOSTS", "allowed_hosts"),
     )
 
     @field_validator("reminder_timezone")
