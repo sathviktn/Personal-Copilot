@@ -146,7 +146,7 @@ personal-copilot/
 │   │       ├── answer_trace.py      ← one answer trace per question; passages as references; cascades with its conversation (#184)
 │   │       ├── ownership.py         ← UserOwnedMixin: user_confirmed_at / user_edited_at stamps on email_facts + reminders (#145)
 │   │       └── schemas.py           ← Pydantic request/response models
-│   └── tests/                       ← 1,218 tests (+ 44 `-m eval`); require_db / require_ollama skip-gates;
+│   └── tests/                       ← 1,249 tests (+ 44 `-m eval`); require_db / require_ollama skip-gates;
 │                                       tests/eval/ = two golden sets. RAG: 42 cases over a 24-file synthetic
 │                                       corpus (golden_set.py, golden_corpus.py) in three tiers: fast gate (default,
 │                                       no Ollama), retrieval metrics (`-m eval`, embeddings only, seconds; JSON +
