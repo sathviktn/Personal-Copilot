@@ -114,6 +114,20 @@ html[data-theme="light"] {
 }
 
 /*
+ * Theme switch (#239): `theme.ts` sets this attribute for one style pass
+ * while it changes `data-theme`, so the token change creates no transitions
+ * and every surface switches together. Transitions only start on a rendered
+ * frame, so without this a throttled page showed `transition-colors`
+ * elements in the old theme's colour for up to half a second.
+ */
+html[data-theme-switching],
+html[data-theme-switching] *,
+html[data-theme-switching] *::before,
+html[data-theme-switching] *::after {
+  transition: none !important;
+}
+
+/*
  * Base layer: element resets and the shared focus ring. Kept inside
  * `@layer base` so utilities win: an unlayered `button { font: inherit }`
  * would silently override every `text-xs` / `text-sm` on a button.
