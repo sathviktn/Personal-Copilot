@@ -44,6 +44,36 @@ def test_runtime_command_does_not_resync_dev_dependencies() -> None:
     assert argv[0] == "uvicorn", f"server must start from the venv, got {argv!r}"
 
 
+def test_image_runs_as_an_unprivileged_user() -> None:
+    """Uvicorn never runs as root inside the container (#100, security S3).
+
+    A code-execution bug in a parser dependency (pypdf, python-docx, …) would
+    otherwise run as root with ``workspace/`` mounted read-write. The user is
+    created with UID/GID 1000, the first user on most Linux hosts, so files it
+    writes into the bind mount belong to that host user.
+    """
+    users = _instructions("USER")
+    assert users, "backend/Dockerfile has no USER, so the server runs as root"
+    user = users[-1].split()[1].split(":")[0]
+    assert user not in {"root", "0"}, users[-1]
+    # Whole file, not ``_instructions``: the RUN spans continuation lines.
+    assert re.search(r"useradd\b.*--uid 1000\b", BACKEND_DOCKERFILE.read_text()), (
+        "create the runtime user with a fixed UID 1000"
+    )
+
+
+def test_user_switch_comes_after_every_build_step() -> None:
+    """``USER`` follows the last ``RUN``/``COPY``, so only build steps are root."""
+    lines = [
+        line.strip().split()[0].upper()
+        for line in BACKEND_DOCKERFILE.read_text().splitlines()
+        if line.strip() and not line.strip().startswith("#")
+    ]
+    last_user = max(i for i, keyword in enumerate(lines) if keyword == "USER")
+    build_steps = [i for i, k in enumerate(lines) if k in {"RUN", "COPY"}]
+    assert last_user > max(build_steps)
+
+
 def _exec_form(cmd: str) -> list[str]:
     """Parse ``CMD ["a", "b"]`` into ``["a", "b"]``; fail on shell form.
 
