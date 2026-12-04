@@ -16,16 +16,59 @@
  * with empty rows. Persistence is best-effort: a failed mirror write is
  * logged and swallowed rather than blocking the local chat experience.
  *
+ * Answers stream (#167): `sendMessage` reads `POST /query/stream`, shows the
+ * server's status ("searching" / "answering") until the first token, then
+ * grows one assistant message in place as tokens arrive and replaces its
+ * text with the authoritative `done` answer plus citations. The assistant
+ * turn is persisted exactly once: on `done`, or on Stop with the partial
+ * text. A failed answer is shown but not persisted (as before streaming).
+ * If the stream cannot start at all (older backend, proxy refusing it) the
+ * hook silently retries once with the JSON `POST /query`.
+ *
  * Retrieval still searches the shared local pgvector corpus; per-conversation
  * artifacts are a UI memory of what was ingested from that chat, not a hard
  * retrieval boundary.
  */
 import { useEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
-import { api, ApiError } from "../api/client";
-import type { IngestStatus, QueryMode } from "../api/client";
-import { applyConversationUpdate } from "../conversationState";
+import { api } from "../api/client";
+import type {
+  IngestStatus,
+  QueryMode,
+  QueryRequest,
+  QueryResponse,
+  QuerySource,
+} from "../api/client";
+import { StreamUnavailableError, isAbortError } from "../api/queryStream";
+import type { QueryStreamHandlers, StreamStage } from "../api/queryStream";
+import {
+  applyConversationUpdate,
+  upsertAssistantMessage,
+} from "../conversationState";
 import type { Conversation, Message } from "../conversationState";
+
+/** Readable text for a failed answer (ApiError already carries `detail`). */
+function errorText(err: unknown): string {
+  return err instanceof Error ? err.message : "query failed";
+}
+
+/**
+ * Stream the answer, or fall back to the JSON endpoint when the stream
+ * could not start (nothing has been shown yet, so retrying is invisible).
+ */
+async function fetchAnswer(
+  req: QueryRequest,
+  handlers: QueryStreamHandlers,
+  signal: AbortSignal,
+): Promise<QueryResponse> {
+  try {
+    return await api.queryStream(req, handlers, signal);
+  } catch (err) {
+    if (!(err instanceof StreamUnavailableError)) throw err;
+    console.warn("Streaming unavailable; using POST /query", err);
+    return api.query(req, signal);
+  }
+}
 
 /** Map one persisted message row onto the UI's `Message` shape. */
 function messageFromBackend(message: {
@@ -107,6 +150,14 @@ export interface UseChatResult {
   setMode: (mode: QueryMode) => void;
   /** Whether a `/query` request is in flight. */
   loading: boolean;
+  /**
+   * What the in-flight answer is waiting on before its first token
+   * (`searching` / `answering`), or `null` once text is streaming in or
+   * nothing is in flight.
+   */
+  streamStatus: StreamStage | null;
+  /** Stop the in-flight answer, keeping whatever text has arrived. */
+  stopGeneration: () => void;
   /** Attach to the transcript container; auto-scrolls on new messages. */
   scrollRef: RefObject<HTMLDivElement | null>;
   /** Switch the active conversation. */
@@ -139,6 +190,9 @@ export function useChat(): UseChatResult {
   const [input, setInput] = useState("");
   const [mode, setMode] = useState<QueryMode>("medium");
   const [loading, setLoading] = useState(false);
+  const [streamStatus, setStreamStatus] = useState<StreamStage | null>(null);
+  // Controller of the in-flight answer; Stop aborts it.
+  const abortRef = useRef<AbortController | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
 
   const activeConversation =
@@ -146,11 +200,17 @@ export function useChat(): UseChatResult {
     conversations[0];
 
   // Keep the transcript pinned to the bottom as messages stream in or the
-  // user switches chats.
+  // user switches chats. The last message's length is a dependency so the
+  // view follows a streamed answer as it grows, not only new messages.
+  const lastMessageLength =
+    activeConversation?.messages.at(-1)?.content.length ?? 0;
   useEffect(() => {
     const el = scrollRef.current;
     if (el) el.scrollTop = el.scrollHeight;
-  }, [activeConversation?.messages.length, loading, activeId]);
+  }, [activeConversation?.messages.length, lastMessageLength, loading, activeId]);
+
+  // Leaving the page mid-answer closes the stream (and so stops generation).
+  useEffect(() => () => abortRef.current?.abort(), []);
 
   // Load persisted conversations on mount. Each starts un-hydrated (summary
   // only); the first (active) one hydrates immediately since it's on screen,
@@ -307,59 +367,81 @@ export function useChat(): UseChatResult {
         .catch((err) => console.error("Failed to persist user message", err));
     }
     setInput("");
+    await streamAnswer(chatId, backendId, {
+      question,
+      mode,
+      ...queryHints(activeConversation),
+    });
+  }
+
+  /**
+   * Run one answer: stream it into a pending assistant message, then
+   * settle it as done, stopped or failed. Persists the assistant turn at
+   * most once (done, or stopped with text); failures are not persisted.
+   */
+  async function streamAnswer(
+    chatId: string,
+    backendId: string | undefined,
+    req: QueryRequest,
+  ) {
+    const controller = new AbortController();
+    abortRef.current = controller;
+    const assistantId = crypto.randomUUID();
+    let text = "";
+    const patch = (fields: Partial<Message>) =>
+      updateActiveConversation(
+        (conversation) => upsertAssistantMessage(conversation, assistantId, fields),
+        chatId,
+      );
+    const persist = (content: string, sources: QuerySource[]) => {
+      if (!backendId) return;
+      api
+        .appendMessage(backendId, { role: "assistant", content, sources })
+        .catch((err) => console.error("Failed to persist assistant message", err));
+    };
+
     setLoading(true);
+    setStreamStatus("searching");
     try {
-      const res = await api.query({
-        question,
-        mode,
-        ...queryHints(activeConversation),
-      });
-      updateActiveConversation(
-        (conversation) => ({
-          ...conversation,
-          messages: [
-            ...conversation.messages,
-            {
-              id: crypto.randomUUID(),
-              role: "assistant",
-              content: res.answer,
-              sources: res.sources,
-            },
-          ],
-        }),
-        chatId,
+      const res = await fetchAnswer(
+        req,
+        {
+          // Status only matters until text shows; later repeats are ignored.
+          onStatus: (stage) => {
+            if (!text) setStreamStatus(stage);
+          },
+          onToken: (delta) => {
+            text += delta;
+            setStreamStatus(null);
+            patch({ content: text, streaming: true });
+          },
+        },
+        controller.signal,
       );
-      if (backendId) {
-        api
-          .appendMessage(backendId, {
-            role: "assistant",
-            content: res.answer,
-            sources: res.sources,
-          })
-          .catch((err) =>
-            console.error("Failed to persist assistant message", err),
-          );
-      }
+      // `done` is authoritative: it replaces the streamed text exactly.
+      patch({ content: res.answer, sources: res.sources, streaming: false });
+      persist(res.answer, res.sources);
     } catch (err) {
-      const message =
-        err instanceof ApiError
-          ? `Error: ${err.message}`
-          : err instanceof Error
-            ? `Error: ${err.message}`
-            : "Error: query failed";
-      updateActiveConversation(
-        (conversation) => ({
-          ...conversation,
-          messages: [
-            ...conversation.messages,
-            { id: crypto.randomUUID(), role: "assistant", content: message },
-          ],
-        }),
-        chatId,
-      );
+      if (isAbortError(err) || controller.signal.aborted) {
+        // Stopped: keep what arrived as-is; nothing arrived, nothing to keep.
+        if (text) {
+          patch({ content: text, streaming: false, stopped: true });
+          persist(text, []);
+        }
+      } else if (text) {
+        patch({ content: text, streaming: false, error: errorText(err) });
+      } else {
+        patch({ content: `Error: ${errorText(err)}`, streaming: false });
+      }
     } finally {
+      abortRef.current = null;
       setLoading(false);
+      setStreamStatus(null);
     }
+  }
+
+  function stopGeneration() {
+    abortRef.current?.abort();
   }
 
   function addArtifact(status: IngestStatus) {
@@ -386,6 +468,8 @@ export function useChat(): UseChatResult {
     mode,
     setMode,
     loading,
+    streamStatus,
+    stopGeneration,
     scrollRef,
     selectConversation,
     newChat,

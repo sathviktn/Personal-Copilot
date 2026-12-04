@@ -12,6 +12,11 @@
  *                  attached, they appear as a responsive grid of
  *                  `SourceCard`s below the bubble.
  *
+ * A streamed answer (#167) re-renders here on every token under the same
+ * React key, so the bubble grows in place; `streaming` marks it
+ * `aria-busy`, `stopped` adds a "Stopped" note, and `error` shows why a
+ * partial answer ended early.
+ *
  * The Markdown renderer here is deliberately permissive (no custom
  * remark/rehype plugins) — the system prompt constrains the model
  * enough that we don't need a separate sanitisation layer here.
@@ -64,6 +69,12 @@ interface ChatMessageProps {
   sources?: CitedSource[];
   /** Active app theme. */
   theme?: ThemeMode;
+  /** Tokens are still arriving: the bubble is marked `aria-busy`. */
+  streaming?: boolean;
+  /** The user pressed Stop; the text is the partial answer. */
+  stopped?: boolean;
+  /** Why a partial streamed answer ended early. */
+  error?: string;
 }
 
 /**
@@ -78,6 +89,9 @@ export function ChatMessage({
   content,
   sources,
   theme = "light",
+  streaming = false,
+  stopped = false,
+  error,
 }: ChatMessageProps) {
   const dark = theme === "dark";
   // ---------------- user branch ----------------
@@ -102,13 +116,23 @@ export function ChatMessage({
       <div className={dark ? "mt-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-neutral-800 text-neutral-300" : "mt-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-neutral-100 text-neutral-600"}>
         <Bot size={16} aria-hidden="true" />
       </div>
-      <div className="max-w-[80%] space-y-2">
+      <div className="max-w-[80%] space-y-2" aria-busy={streaming}>
         {/* `.prose` is Tailwind's typography plugin output — it gives
             paragraphs, lists, code blocks, etc. sensible defaults
             without us writing CSS for each. */}
         <div className={dark ? "prose prose-sm max-w-none rounded-2xl rounded-bl-sm bg-neutral-900 px-4 py-2 text-sm text-neutral-100 prose-headings:text-neutral-100 prose-p:text-neutral-100 prose-strong:text-neutral-100 prose-code:text-neutral-100 prose-li:text-neutral-100" : "prose prose-sm max-w-none rounded-2xl rounded-bl-sm bg-neutral-100 px-4 py-2 text-sm text-neutral-900"}>
           <ReactMarkdown>{content}</ReactMarkdown>
         </div>
+        {stopped && (
+          <p className={dark ? "px-1 text-xs text-neutral-500" : "px-1 text-xs text-neutral-400"}>
+            Stopped
+          </p>
+        )}
+        {error && (
+          <p role="alert" className={dark ? "px-1 text-xs text-red-400" : "px-1 text-xs text-red-600"}>
+            {error}
+          </p>
+        )}
         {sources && sources.length > 0 && (
           // One column on phones, two columns from the `sm` breakpoint
           // up. After the merge each file appears once, so `file_path`

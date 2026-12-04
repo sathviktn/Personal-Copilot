@@ -86,3 +86,30 @@ def test_dockerfile_installs_template_and_sets_api_origin() -> None:
     assert "/etc/nginx/templates/default.conf.template" in text
     # Same build arg the bundle was built with, so CSP and bundle agree.
     assert re.search(r"^ENV API_ORIGIN=\$\{VITE_API_URL\}", text, re.M)
+
+
+# --------------------------------------------------------------------------
+# Streamed answers (#167): nothing between browser and API may buffer them
+# --------------------------------------------------------------------------
+
+VITE_CONFIG = FRONTEND / "vite.config.ts"
+
+
+def test_template_never_gzips_event_streams() -> None:
+    """gzip holds output until a buffer fills, so tokens would arrive in lumps."""
+    gzip_types = re.findall(r"^\s*gzip_types\b([^;]*);", TEMPLATE.read_text(), re.M)
+    assert all("text/event-stream" not in types for types in gzip_types)
+
+
+def test_any_proxied_location_disables_buffering() -> None:
+    """Today the bundle calls the API origin directly and nginx proxies
+    nothing; if a ``proxy_pass`` is ever added, it must not buffer the
+    ``/query/stream`` answer."""
+    for block in re.findall(r"location\b[^{]*\{([^}]*)\}", TEMPLATE.read_text()):
+        if "proxy_pass" in block:
+            assert re.search(r"proxy_buffering\s+off;", block), block
+
+
+def test_vite_dev_proxy_forwards_the_stream_route() -> None:
+    """The dev server proxies ``/query/stream`` to the backend explicitly."""
+    assert re.search(r'"/query/stream":\s*backendTarget', VITE_CONFIG.read_text())

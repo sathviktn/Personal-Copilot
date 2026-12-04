@@ -11,6 +11,12 @@
  * Postgres. The backend's RAG behaviour already has its own pytest suite;
  * this layer exists to prove the *browser* wiring end to end.
  *
+ * `POST /query/stream` (#167) answers with a real Server-Sent Events body:
+ * two `status` events, the answer split into word `token` events, then
+ * `done`. `route.fulfill` delivers the body in one piece, so this proves
+ * the browser parses the protocol and renders/persists the final answer;
+ * the token-by-token timing itself is covered by the Vitest suites.
+ *
  * The fake records what the UI sent (uploaded file names, query bodies) so
  * specs can assert the request contract, and it fails loudly (HTTP 599 +
  * `unexpected`) on any backend call it doesn't know about.
@@ -41,8 +47,12 @@ export interface FakeAnswer {
 export interface FakeBackendLog {
   /** File names sent in multipart `POST /ingest/upload` bodies. */
   uploadedFiles: string[];
-  /** Parsed JSON bodies of every `POST /query`. */
+  /** Parsed JSON bodies of every `POST /query` and `POST /query/stream`. */
   queries: Record<string, unknown>[];
+  /** Which query endpoint each entry of `queries` went to. */
+  queryPaths: string[];
+  /** Bodies of every `POST /conversations/{id}/messages`. */
+  persisted: { role: string; content: string }[];
   /** Backend calls the fake had no handler for (`METHOD /path`). */
   unexpected: string[];
 }
@@ -61,6 +71,22 @@ function isBackendPath(pathname: string): boolean {
   return BACKEND_PREFIXES.some(
     (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`),
   );
+}
+
+/** Encode one Server-Sent Event the way the backend does. */
+function sse(event: string, data: unknown): string {
+  return `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+}
+
+/** The full `/query/stream` body for `answer`: status, word tokens, done. */
+function streamBody(answer: FakeAnswer): string {
+  const tokens = answer.answer.match(/\S+\s*/g) ?? [];
+  return [
+    sse("status", { stage: "searching" }),
+    sse("status", { stage: "answering" }),
+    ...tokens.map((text) => sse("token", { text })),
+    sse("done", answer),
+  ].join("");
 }
 
 /** Pull `filename="…"` values out of a multipart body. */
@@ -83,7 +109,13 @@ export async function installFakeBackend(
   page: Page,
   answer: FakeAnswer,
 ): Promise<FakeBackendLog> {
-  const log: FakeBackendLog = { uploadedFiles: [], queries: [], unexpected: [] };
+  const log: FakeBackendLog = {
+    uploadedFiles: [],
+    queries: [],
+    queryPaths: [],
+    persisted: [],
+    unexpected: [],
+  };
   // Ingest lifecycle: idle → (upload) → running for one poll → done.
   let ingestPolls = 0;
   let messageSeq = 0;
@@ -149,12 +181,23 @@ export async function installFakeBackend(
         }
         case "POST /query":
           log.queries.push(request.postDataJSON() as Record<string, unknown>);
+          log.queryPaths.push(pathname);
           return json(route, answer);
+        case "POST /query/stream":
+          log.queries.push(request.postDataJSON() as Record<string, unknown>);
+          log.queryPaths.push(pathname);
+          return route.fulfill({
+            status: 200,
+            contentType: "text/event-stream",
+            headers: { "cache-control": "no-cache", "x-accel-buffering": "no" },
+            body: streamBody(answer),
+          });
       }
 
       // `POST /conversations/{id}/messages` — persist and echo.
       if (method === "POST" && /^\/conversations\/[^/]+\/messages$/.test(pathname)) {
         const body = request.postDataJSON() as { role: string; content: string };
+        log.persisted.push(body);
         messageSeq += 1;
         return json(route, { id: `msg-${messageSeq}`, sources: [], created_at: NOW, ...body });
       }

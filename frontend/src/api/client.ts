@@ -19,6 +19,9 @@
  * change here.
  */
 
+import { streamQuery } from "./queryStream";
+import type { QueryStreamHandlers } from "./queryStream";
+
 /**
  * Base URL for backend requests.
  *
@@ -535,12 +538,27 @@ export const api = {
   gmailDisconnect: () =>
     request<GmailDisconnectResponse>("/gmail", { method: "DELETE" }),
 
-  /** Ask a grounded question over the indexed corpus. */
-  query: (req: QueryRequest) =>
+  /**
+   * Ask a grounded question over the indexed corpus; whole answer as JSON.
+   * The chat uses it only as the fallback when the stream cannot start.
+   */
+  query: (req: QueryRequest, signal?: AbortSignal) =>
     request<QueryResponse>("/query", {
       method: "POST",
       body: JSON.stringify(req),
+      signal,
     }),
+
+  /**
+   * Ask a grounded question and receive the answer token by token (#167).
+   * Resolves with the same `QueryResponse` as `query`; see `queryStream.ts`
+   * for the event protocol and the error types.
+   */
+  queryStream: (
+    req: QueryRequest,
+    handlers: QueryStreamHandlers,
+    signal?: AbortSignal,
+  ) => streamQuery(`${BASE_URL}/query/stream`, req, handlers, signal),
 
   /** Poll for ingest progress. Frontend hits this once per second. */
   ingestStatus: () => request<IngestStatus>("/ingest/status"),

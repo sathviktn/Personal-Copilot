@@ -17,6 +17,15 @@ export type Message = {
   content: string;
   /** Citations attached to an assistant message. Undefined for users. */
   sources?: QuerySource[];
+  /** True while tokens are still arriving for this answer (#167). */
+  streaming?: boolean;
+  /**
+   * The user pressed Stop: `content` is the partial answer as it was.
+   * UI-only: the persisted row keeps the text but not this flag.
+   */
+  stopped?: boolean;
+  /** Readable failure shown under a partial answer whose stream broke. */
+  error?: string;
 };
 
 /** UI-side record of a folder ingested from a conversation. */
@@ -67,3 +76,29 @@ export function applyConversationUpdate(
     conversation.id === targetId ? update(conversation) : conversation,
   );
 }
+
+/**
+ * Merge `patch` into the message `id`, appending an assistant message with
+ * that id if it does not exist yet.
+ *
+ * A streamed answer is created on its first token and then grows in place
+ * under one stable id, so React keeps the same bubble (no remount, no
+ * flicker) while the Markdown re-renders with more text.
+ */
+export function upsertAssistantMessage(
+  conversation: Conversation,
+  id: string,
+  patch: Partial<Message>,
+): Conversation {
+  const exists = conversation.messages.some((message) => message.id === id);
+  const messages = exists
+    ? conversation.messages.map((message) =>
+        message.id === id ? { ...message, ...patch } : message,
+      )
+    : [
+        ...conversation.messages,
+        { id, role: "assistant" as const, content: "", ...patch },
+      ];
+  return { ...conversation, messages };
+}
+
