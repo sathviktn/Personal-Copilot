@@ -15,6 +15,12 @@ applies) and turning failures into something the UI can show.
   ``Cache-Control: no-cache`` stop nginx and other proxies holding tokens
   back. Once the 200 is sent a failure can no longer change the status
   code, so it is reported as a final ``error`` event instead.
+
+Both endpoints map a failure to one of two messages (:func:`_failure_message`):
+Ollama's 404 for a model that is not pulled gets the ``ollama pull`` commands
+that fix it (#204: ``/health`` reports Ollama up in that case, so "ensure
+Ollama is running" sent users the wrong way); everything else keeps the
+generic "ensure Ollama is running".
 """
 
 import logging
@@ -23,7 +29,9 @@ from collections.abc import AsyncIterator
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import StreamingResponse
 from langchain_ollama import ChatOllama
+from ollama import ResponseError
 
+from app.core.config import settings
 from app.models.schemas import QueryRequest, QueryResponse
 from app.services.answer_stream import StreamEvent, error_event
 from app.services.rag_service import (
@@ -42,6 +50,31 @@ MODEL_UNAVAILABLE = (
     "The local AI model service is currently unavailable. "
     "Please ensure Ollama is running."
 )
+
+# Ollama answers a request for a model it does not have with HTTP 404.
+OLLAMA_MODEL_NOT_FOUND = 404
+
+
+def _failure_message(exc: Exception) -> str:
+    """What the UI should tell the user to do about a failed answer.
+
+    Args:
+        exc: The exception retrieval (embedding) or generation raised.
+
+    Returns:
+        The ``ollama pull`` commands for both configured models when Ollama
+        reported a missing model, else :data:`MODEL_UNAVAILABLE`. Both
+        models are named because a 404 from either one looks the same here
+        and pulling one that is already present is a no-op.
+    """
+    if isinstance(exc, ResponseError) and exc.status_code == OLLAMA_MODEL_NOT_FOUND:
+        return (
+            "Ollama is running, but a model this app needs is not pulled. "
+            f"Run `ollama pull {settings.llm_model}` and "
+            f"`ollama pull {settings.embed_model}`, then ask again."
+        )
+    return MODEL_UNAVAILABLE
+
 
 # Headers that keep every hop from buffering the event stream.
 SSE_HEADERS = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
@@ -82,7 +115,7 @@ async def query(req: QueryRequest) -> QueryResponse:
         )
     except Exception as exc:
         logger.error("Ollama query pipeline failed: %s", exc)
-        raise HTTPException(status_code=503, detail=MODEL_UNAVAILABLE) from exc
+        raise HTTPException(status_code=503, detail=_failure_message(exc)) from exc
 
 
 async def _encode(events: AsyncIterator[StreamEvent]) -> AsyncIterator[str]:
@@ -96,7 +129,7 @@ async def _encode(events: AsyncIterator[StreamEvent]) -> AsyncIterator[str]:
             yield event.to_sse()
     except Exception as exc:
         logger.error("Streamed query failed: %s", exc)
-        yield error_event(MODEL_UNAVAILABLE).to_sse()
+        yield error_event(_failure_message(exc)).to_sse()
 
 
 @router.post(

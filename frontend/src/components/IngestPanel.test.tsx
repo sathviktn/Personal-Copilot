@@ -33,6 +33,29 @@ describe("IngestPanel", () => {
     vi.restoreAllMocks();
   });
 
+  it("reports every status change to onStatusChange (#207)", async () => {
+    vi.spyOn(api, "ingestUpload").mockResolvedValue({ status: "started" });
+    vi.spyOn(api, "ingestStatus").mockResolvedValue(doneStatus);
+    const onStatusChange = vi.fn();
+
+    render(<IngestPanel onStatusChange={onStatusChange} />);
+    expect(onStatusChange).toHaveBeenLastCalledWith(expect.objectContaining({ state: "idle" }));
+
+    const file = new File(["# Note"], "note.md", { type: "text/markdown" });
+    fireEvent.change(screen.getByLabelText("Choose files to ingest"), {
+      target: { files: [file] },
+    });
+
+    await waitFor(() =>
+      expect(onStatusChange).toHaveBeenCalledWith(
+        expect.objectContaining({ state: "running", documents: 1 }),
+      ),
+    );
+    await waitFor(() => expect(onStatusChange).toHaveBeenLastCalledWith(doneStatus), {
+      timeout: 3000,
+    });
+  });
+
   it("uploads manually selected files through the file picker", async () => {
     vi.spyOn(api, "ingestUpload").mockResolvedValue({ status: "started" });
     vi.spyOn(api, "ingestStatus").mockResolvedValue(doneStatus);

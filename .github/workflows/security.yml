@@ -7,7 +7,13 @@
 name: Security
 
 on:
-  push:
+  # Every pull request, whatever its base branch. Unlike the test workflows
+  # (#215) the scan stays on phase-branch pull requests: it is one short job,
+  # and a leaked secret must not wait for a promotion to be found.
+  #
+  # No `push` trigger (#220): the pull-request run scans the merged tree, so
+  # a push run only repeated it. The weekly schedule and `workflow_dispatch`
+  # cover everything else.
   pull_request:
   schedule:
     - cron: "0 20 * * 0"  # Mondays 06:00/07:00 Melbourne
@@ -16,16 +22,32 @@ on:
 permissions:
   contents: read
 
+# One run per workflow and ref. A newer push to a pull request cancels the run
+# for the commit it replaces; scheduled and manual runs always finish (#213).
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  python-deps:
-    name: pip-audit (backend)
+  # One job, three scans (#213). Actions bills every job rounded up to a whole
+  # minute, and each scan takes about 15 seconds: as three jobs a run cost
+  # three minutes, as one job it costs one. Each scan step carries
+  # `if: !cancelled()` so a finding in one never skips the others.
+  scan:
+    name: pip-audit, npm audit, gitleaks
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0  # gitleaks scans every commit, not just the tip
 
       - uses: astral-sh/setup-uv@v10.4.1  # exact: setup-uv publishes no `v10` tag (#67)
         with:
           python-version: "3.11"
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: frontend/.nvmrc
 
       # Audit exactly what uv.lock pins (with hashes) instead of re-resolving,
       # so the scan matches what `uv sync` installs in CI and Docker.
@@ -34,37 +56,22 @@ jobs:
         run: uv export --frozen --no-emit-project --format requirements-txt -o "$RUNNER_TEMP/requirements.txt"
 
       - name: pip-audit
+        if: ${{ !cancelled() }}
         run: uvx pip-audit==2.10.1 -r "$RUNNER_TEMP/requirements.txt" --require-hashes --disable-pip --progress-spinner off
-
-  npm-deps:
-    name: npm audit (frontend)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: actions/setup-node@v7
-        with:
-          node-version-file: frontend/.nvmrc
 
       # Reads package-lock.json; no install needed. `high` per #26 —
       # moderate/low advisories are reviewed via Dependabot instead.
       - name: npm audit
+        if: ${{ !cancelled() }}
         working-directory: frontend
         run: npm audit --audit-level=high
-
-  secrets:
-    name: gitleaks (full history)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0  # scan every commit, not just the tip
 
       # Official image, exact tag (it already trusts mounted repos via
       # safe.directory=*). gitleaks prints "no leaks found" even when
       # git fails and it scanned nothing, so also require a non-zero commit
       # count — otherwise a broken scan would silently pass.
       - name: gitleaks
+        if: ${{ !cancelled() }}
         run: |
           if ! out=$(docker run --rm -v "$GITHUB_WORKSPACE:/repo" -w /repo \
               ghcr.io/gitleaks/gitleaks:v8.30.0 \

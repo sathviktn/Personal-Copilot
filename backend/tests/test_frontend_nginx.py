@@ -113,3 +113,44 @@ def test_any_proxied_location_disables_buffering() -> None:
 def test_vite_dev_proxy_forwards_the_stream_route() -> None:
     """The dev server proxies ``/query/stream`` to the backend explicitly."""
     assert re.search(r'"/query/stream":\s*backendTarget', VITE_CONFIG.read_text())
+
+
+# --------------------------------------------------------------------------
+# Every backend route prefix is reachable from the dev server and the e2e fake
+# --------------------------------------------------------------------------
+
+FAKE_BACKEND = FRONTEND / "e2e" / "fakeBackend.ts"
+#: Prefixes the browser never calls: FastAPI's own docs, and the admin API,
+#: which nothing in the frontend may call (#161).
+NOT_CALLED_BY_THE_UI = {"/docs", "/redoc", "/openapi.json", "/admin"}
+
+
+def _backend_route_prefixes() -> set[str]:
+    """First path segment of every route in the app's OpenAPI schema.
+
+    Read from the schema, not ``app.routes``: FastAPI nests included
+    routers there, and the schema is the flat, public list of paths.
+    """
+    from app.main import app
+
+    paths = app.openapi()["paths"]
+    prefixes = {"/" + path.strip("/").split("/")[0] for path in paths}
+    return prefixes - NOT_CALLED_BY_THE_UI
+
+
+def test_vite_dev_proxy_covers_every_backend_route_prefix() -> None:
+    """A new router must be added to the Vite proxy (#183), or the dev
+    server answers its calls with index.html instead of the API."""
+    proxied = set(re.findall(r'"(/[\w-]+)":\s*backendTarget', VITE_CONFIG.read_text()))
+
+    assert _backend_route_prefixes() <= proxied
+
+
+def test_e2e_fake_backend_intercepts_every_backend_route_prefix() -> None:
+    """The Playwright fake mirrors the proxy list, so specs fail loudly
+    (HTTP 599) on an unhandled call instead of hitting a real server."""
+    block = re.search(r"BACKEND_PREFIXES = \[(.*?)\];", FAKE_BACKEND.read_text(), re.S)
+    assert block is not None
+    faked = set(re.findall(r'"(/[\w-]+)"', block.group(1)))
+
+    assert _backend_route_prefixes() <= faked

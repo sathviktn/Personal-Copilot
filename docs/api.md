@@ -12,10 +12,12 @@ Liveness + dependency probe. Always returns `200`; the body's bool fields say wh
 ```json
 {
   "status": "ok",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "ollama": true,
   "ollama_version": "0.23.2",
   "db": true,
+  "llm_model": "qwen3:14b",
+  "llm_num_ctx": 8192,
   "hybrid_search": "ok",
   "hybrid_search_error": null,
   "last_background_error": {
@@ -23,11 +25,19 @@ Liveness + dependency probe. Always returns `200`; the body's bool fields say wh
     "message": "ingest failed for notes: RuntimeError: ...",
     "at": "2026-12-03T05:00:00Z"
   },
-  "degraded": true
+  "degraded": true,
+  "models": [
+    { "role": "embedding", "name": "nomic-embed-text", "present": true },
+    { "role": "chat", "name": "qwen3:14b", "present": false }
+  ]
 }
 ```
 
 `ollama_version` comes from Ollama's `/api/version` and is `null` when Ollama is unreachable. The minimum supported Ollama is **0.23**.
+
+`models` (#207) says whether the configured `EMBEDDING_MODEL` and `LLM_MODEL` are pulled, from Ollama's `/api/tags`. An untagged name counts as `:latest`. `present` is `null` when Ollama could not be asked (down, or an unexpected answer), so it never claims a model is missing when it simply could not check. The first-run guide shows a missing model as its `ollama pull <name>` fix.
+
+`llm_model` and `llm_num_ctx` echo the configured chat model and context size (`LLM_MODEL`, `LLM_NUM_CTX`), so a smaller hardware tier chosen by `make setup` is visible (#206). They are configuration, not a probe: a model that is not pulled still shows here.
 
 Degraded states (#32) — the API keeps working in these cases, so they used to be invisible:
 
@@ -306,6 +316,74 @@ DELETE /sources/{id}         -> 204 (chunks cascade)
   endpoint) — there is no automatic per-source file watcher yet. The
   existing global watcher (`/watcher/*`) still covers the older
   single-folder `/ingest` flow.
+
+## Indexed Files Endpoints
+
+Read-only view of what the knowledge base holds (#183), behind the
+Knowledge base panel's **Indexed files** view. No token: these routes only
+show text that `/query` could already cite, and only for the user's own
+documents (`raw` chunks). Documents are named by the path a citation uses;
+generated `wiki/...` pages appear only as `has_wiki_page` and answer 404 if
+asked for directly. No body carries an id, source id or embedding.
+
+```http
+GET /knowledge/summary                                        -> counts + wiki state
+GET /knowledge/files                                          -> {"files": [...]} by path
+GET /knowledge/files/passages?file_path=&offset=0&limit=20    -> one page of passages (404 if not indexed)
+```
+
+`GET /knowledge/summary`:
+
+```json
+{
+  "files": 2,
+  "passages": 3,
+  "wiki": {"state": "up_to_date", "pages": 1, "compiled_at": "2026-12-01T09:10:00Z"}
+}
+```
+
+- `wiki.state` is `not_compiled` (no wiki yet) | `stale` | `up_to_date`.
+  "Stale" is the `/wiki/status` rule: documents changed after the last
+  compile, or a deletion removed the corpus index (#52, #175).
+- `wiki.pages` excludes the corpus index; `compiled_at` is the last compile.
+
+`GET /knowledge/files`:
+
+```json
+{
+  "files": [
+    {"file_path": "notes/gym.md", "passages": 2, "indexed_at": "2026-12-01T09:00:00Z", "has_wiki_page": true},
+    {"file_path": "reports/q3.pdf", "passages": 1, "indexed_at": "2026-12-01T09:00:00Z", "has_wiki_page": false}
+  ]
+}
+```
+
+- `indexed_at` is the newest passage's time: when the file was last
+  (re-)indexed. A path indexed by two sources is listed once. Not paged:
+  one row per document.
+
+`GET /knowledge/files/passages?file_path=notes/gym.md&limit=2`:
+
+```json
+{
+  "file_path": "notes/gym.md",
+  "total": 2,
+  "offset": 0,
+  "limit": 2,
+  "passages": [
+    {"page_number": 1, "chunk_index": 0, "text": "Current squat working weight is 92.5 kg for five sets of five."},
+    {"page_number": 1, "chunk_index": 1, "text": "Deload every sixth week."}
+  ]
+}
+```
+
+- Reading order: page, then passage. `offset` ≥ 0; `limit` 1–100 (default
+  20); out-of-range values are `422`. An `offset` past the end returns an
+  empty `passages` list with the real `total`.
+- `file_path` is a query parameter because paths contain slashes. A path
+  that is not an indexed document (including any `wiki/...` page) is
+  `404 {"detail": "File is not indexed"}`.
+- A file deleted from a source folder disappears after the next sync (#175).
 
 ## Conversation Endpoints
 

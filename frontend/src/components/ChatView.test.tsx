@@ -93,6 +93,22 @@ describe("ChatView", () => {
     expect(screen.getByRole("button", { name: /^Upload$/ })).toBeVisible();
   });
 
+  it("shows the first-run guide instead of the empty state when given one (#207)", () => {
+    renderChat({ firstRunGuide: <section aria-label="Get started">guide</section> });
+    expect(screen.getByRole("region", { name: "Get started" })).toBeVisible();
+    expect(screen.queryByText("Ask anything about your documents")).not.toBeInTheDocument();
+    // The composer stays usable: the guide is not a modal.
+    expect(composer()).toBeEnabled();
+  });
+
+  it("never shows the first-run guide over a transcript (#207)", () => {
+    renderChat({
+      conversation: answeredConversation,
+      firstRunGuide: <section aria-label="Get started">guide</section>,
+    });
+    expect(screen.queryByRole("region", { name: "Get started" })).not.toBeInTheDocument();
+  });
+
   it("says the history is loading instead of showing an empty chat (#188)", () => {
     renderChat({
       conversation: {
