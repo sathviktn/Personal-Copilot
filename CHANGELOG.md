@@ -6,6 +6,9 @@ this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+- **Dependabot no longer proposes a new Python for the backend image** (#198): the grouped Docker update had bundled `python:3.11-slim` → `3.15-slim`, a language-version change CI cannot check because it never builds the image. Major and minor bumps of the `python` image are now ignored; a Python upgrade stays a deliberate change to the pin, CI and the Dockerfile together.
+
 ## [0.7.0] - 2026-12-04
 
 Two milestones in one release.
