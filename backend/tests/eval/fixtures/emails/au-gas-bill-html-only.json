@@ -1,0 +1,21 @@
+{
+  "id": "au-gas-bill-html-only",
+  "category": "html_only",
+  "from": "accounts@bluflamegas.example.com.au",
+  "subject": "BluFlame Gas bill — due 22 Dec 2026",
+  "received_at": "2026-12-03T06:50:00+11:00",
+  "body_text": null,
+  "body_html": "<html><body style=\"font-family:Arial\"><table><tr><td><h2>BluFlame Gas</h2><p>Hi Priya,</p><p>Your gas bill for <b>3 Kiln Court, Footscray VIC 3011</b> is ready.</p><p><strong>Amount due: $97.40</strong><br>Due date: 22 December 2026</p><p><a href=\"https://bluflamegas.example.com.au/pay\">Pay now</a></p></td></tr></table></body></html>",
+  "expected": {
+    "kind": "bill",
+    "payee": "BluFlame Gas",
+    "amount": "97.40",
+    "currency": "AUD",
+    "due_date": "2026-12-22",
+    "is_autopay": false,
+    "is_paid_receipt": false,
+    "evidence": "Amount due: $97.40\nDue date: 22 December 2026",
+    "confidence": "high",
+    "dedupe_group": null
+  }
+}

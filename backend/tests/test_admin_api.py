@@ -1,0 +1,509 @@
+"""Integration tests for the system/admin API (#161).
+
+``/admin/*`` exists so the app can be tested and operated without clicking
+through the UI: inspect what is indexed, clear one kind of data, or reset
+everything. Those are exactly the actions that must not be reachable by
+accident, so the contract pinned here is mostly about *who can call it*:
+
+* off by default: every admin route answers 404, as if it did not exist;
+* enabled with a too-short token: still 404 (a misconfigured install must
+  not expose a guessable door);
+* enabled, wrong or missing ``X-Admin-Token``: 401, nothing else leaks;
+* enabled, right header: the route works.
+
+Data tests use real rows in the test Postgres (``require_db``) so cascades
+(messages with conversations, reminders with facts) are exercised, not
+assumed. Header values are built at runtime so nothing here resembles a
+credential to a secret scanner.
+"""
+
+from collections.abc import AsyncIterator, Iterator
+from datetime import datetime, timezone
+from typing import Any
+from uuid import uuid4
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import delete, func, select
+
+from app.core.config import settings
+from app.models.chunk import ChunkRecord
+from app.models.conversation import ConversationRecord, MessageRecord
+from app.models.email_fact import EmailFactRecord
+from app.models.gmail_sync_state import GmailSyncStateRecord
+from app.models.reminder import ReminderRecord
+from app.models.source import SourceRecord
+
+UTC = timezone.utc
+HEADER = "X-Admin-Token"
+# Runtime-built, zero-entropy stand-ins for the configured system token.
+GOOD = "g" * 32
+WRONG = "w" * 32
+TOO_SHORT = "s" * 8
+
+# (method, path) for every admin operation; the access tests walk this list
+# so a new route cannot be added without inheriting the gate.
+ADMIN_ROUTES: list[tuple[str, str]] = [
+    ("GET", "/admin/stats"),
+    ("GET", "/admin/config"),
+    ("GET", "/admin/files"),
+    ("GET", "/admin/chunks"),
+    ("DELETE", "/admin/conversations"),
+    ("DELETE", "/admin/index"),
+    ("DELETE", "/admin/reminders"),
+    ("POST", "/admin/reset"),
+]
+
+
+# ---------------------------------------------------------------------------
+# Fixtures and seed helpers
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def client(require_db) -> Iterator[TestClient]:
+    """Plain app client; each test decides whether the admin API is on."""
+    from app.main import app
+
+    yield TestClient(app)
+
+
+@pytest.fixture
+def admin_on(monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:
+    """Enable the admin API with a valid token; return the auth headers."""
+    monkeypatch.setattr(settings, "admin_api_enabled", True)
+    monkeypatch.setattr(settings, "admin_api_token", GOOD)
+    return {HEADER: GOOD}
+
+
+async def _wipe_everything() -> None:
+    """Empty every table the admin API can touch."""
+    from app.core.database import AsyncSessionLocal
+
+    async with AsyncSessionLocal() as session, session.begin():
+        for model in (
+            ConversationRecord,
+            ChunkRecord,
+            SourceRecord,
+            EmailFactRecord,
+            GmailSyncStateRecord,
+        ):
+            await session.execute(delete(model))
+
+
+@pytest.fixture(autouse=True)
+async def _clean(require_db) -> AsyncIterator[None]:
+    """Start and finish every test with empty tables."""
+    from app.core.database import init_db
+
+    await init_db()
+    await _wipe_everything()
+    yield
+    await _wipe_everything()
+
+
+def _chunk(file_path: str, namespace: str, index: int, text: str) -> ChunkRecord:
+    """One indexed chunk with a zero vector (content is what tests read)."""
+    return ChunkRecord(
+        file_path=file_path,
+        page_number=1,
+        chunk_index=index,
+        source_type="local",
+        namespace=namespace,
+        file_hash="0" * 64,
+        indexed_at=datetime(2026, 12, 1, tzinfo=UTC),
+        content=text,
+        embedding=[0.0] * 768,
+    )
+
+
+async def seed_all() -> None:
+    """One of everything: 2 chats, 3 raw + 2 wiki chunks, a source, a bill."""
+    from app.core.database import AsyncSessionLocal
+
+    async with AsyncSessionLocal() as session, session.begin():
+        for title in ("First chat", "Second chat"):
+            chat = ConversationRecord(title=title)
+            chat.messages = [
+                MessageRecord(role="user", content="q"),
+                MessageRecord(role="assistant", content="a"),
+            ]
+            session.add(chat)
+        session.add(SourceRecord(type="local_folder", label="Notes", folder_path="/n"))
+        session.add_all(
+            [
+                _chunk("notes/a.md", "raw", 0, "alpha one"),
+                _chunk("notes/a.md", "raw", 1, "alpha two"),
+                _chunk("notes/b.md", "raw", 0, "beta"),
+                _chunk("wiki/notes/a.md", "wiki", 0, "wiki alpha"),
+                _chunk("wiki/index.md", "wiki", 0, "wiki index"),
+            ]
+        )
+        fact = EmailFactRecord(
+            source_message_id=f"msg-admin-{uuid4()}",
+            source_thread_id="thr-admin",
+            sender="billing@example.com.au",
+            subject="Your bill",
+            received_at=datetime(2026, 12, 1, tzinfo=UTC),
+            kind="bill",
+            evidence="Total due $10.00",
+            confidence="high",
+            extractor_version="test/bill-0",
+        )
+        session.add(fact)
+        await session.flush()
+        session.add(
+            ReminderRecord(
+                fact_id=fact.id,
+                dedupe_key=f"admin:{uuid4()}",
+                title="Bill",
+                due_date=datetime(2026, 12, 18, tzinfo=UTC).date(),
+                remind_at=datetime(2026, 12, 16, 22, 0, tzinfo=UTC),
+                state="scheduled",
+            )
+        )
+
+
+async def count(model: Any, **where: Any) -> int:
+    """Row count for ``model``, optionally filtered by column equality."""
+    from app.core.database import AsyncSessionLocal
+
+    stmt = select(func.count()).select_from(model)
+    for column, value in where.items():
+        stmt = stmt.where(getattr(model, column) == value)
+    async with AsyncSessionLocal() as session:
+        return int((await session.execute(stmt)).scalar_one())
+
+
+# ---------------------------------------------------------------------------
+# Access control
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(("method", "path"), ADMIN_ROUTES)
+def test_admin_routes_do_not_exist_by_default(
+    client: TestClient, method: str, path: str
+) -> None:
+    """Shipped default: 404 on every admin route, with or without a header."""
+    assert settings.admin_api_enabled is False
+    assert client.request(method, path).status_code == 404
+    assert client.request(method, path, headers={HEADER: GOOD}).status_code == 404
+
+
+@pytest.mark.parametrize(("method", "path"), ADMIN_ROUTES)
+def test_short_token_keeps_admin_api_hidden(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, method: str, path: str
+) -> None:
+    """Enabling with a weak token must not open the door, even to that token."""
+    monkeypatch.setattr(settings, "admin_api_enabled", True)
+    monkeypatch.setattr(settings, "admin_api_token", TOO_SHORT)
+
+    response = client.request(method, path, headers={HEADER: TOO_SHORT})
+
+    assert response.status_code == 404
+
+
+@pytest.mark.parametrize(("method", "path"), ADMIN_ROUTES)
+def test_enabled_admin_routes_require_the_right_header(
+    client: TestClient, admin_on: dict[str, str], method: str, path: str
+) -> None:
+    """No header and a wrong header are both 401 and reveal nothing."""
+    missing = client.request(method, path)
+    wrong = client.request(method, path, headers={HEADER: WRONG})
+
+    assert missing.status_code == 401
+    assert wrong.status_code == 401
+    assert missing.json() == wrong.json() == {"detail": "Invalid admin token"}
+    assert GOOD not in missing.text + wrong.text
+
+
+async def test_wrong_token_changes_nothing(
+    client: TestClient, admin_on: dict[str, str]
+) -> None:
+    """A rejected destructive call must not have run."""
+    await seed_all()
+
+    assert client.post("/admin/reset", headers={HEADER: WRONG}).status_code == 401
+
+    assert await count(ConversationRecord) == 2
+    assert await count(ChunkRecord) == 5
+
+
+# ---------------------------------------------------------------------------
+# Read routes
+# ---------------------------------------------------------------------------
+
+
+async def test_stats_counts_everything(
+    client: TestClient, admin_on: dict[str, str]
+) -> None:
+    """One call answers 'what is in this install right now?'."""
+    await seed_all()
+
+    body = client.get("/admin/stats", headers=admin_on).json()
+
+    assert body["conversations"] == 2
+    assert body["messages"] == 4
+    assert body["sources"] == 1
+    assert body["chunks"] == {"raw": 3, "wiki": 2}
+    assert body["files"] == {"raw": 2, "wiki": 2}
+    assert body["email_facts"] == 1
+    assert body["reminders"] == 1
+    assert set(body["jobs"]) == {"ingest", "wiki", "watcher"}
+
+
+def test_config_redacts_credentials(
+    client: TestClient, admin_on: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Effective settings are visible; anything credential-like is masked."""
+    oauth_value = "o" * 20
+    monkeypatch.setattr(settings, "google_drive_client_secret", oauth_value)
+
+    response = client.get("/admin/config", headers=admin_on)
+    body = response.json()
+
+    assert response.status_code == 200
+    assert body["llm_model"] == settings.llm_model
+    assert body["chunk_size"] == settings.chunk_size
+    assert body["admin_api_token"] == "***"
+    assert body["google_drive_client_secret"] == "***"
+    assert GOOD not in response.text
+    assert oauth_value not in response.text
+    # The DSN keeps host and database (useful) but never the password.
+    assert "copilot:copilot@" not in body["postgres_dsn"]
+    assert "***@" in body["postgres_dsn"]
+
+
+async def test_files_lists_indexed_files_per_namespace(
+    client: TestClient, admin_on: dict[str, str]
+) -> None:
+    """Which files are searchable, and how many chunks each has."""
+    await seed_all()
+
+    everything = client.get("/admin/files", headers=admin_on).json()["files"]
+    wiki_only = client.get(
+        "/admin/files", params={"namespace": "wiki"}, headers=admin_on
+    ).json()["files"]
+
+    assert {"file_path": "notes/a.md", "namespace": "raw", "chunks": 2} in everything
+    assert len(everything) == 4
+    assert [item["file_path"] for item in wiki_only] == [
+        "wiki/index.md",
+        "wiki/notes/a.md",
+    ]
+
+
+async def test_chunks_returns_text_in_order_without_vectors(
+    client: TestClient, admin_on: dict[str, str]
+) -> None:
+    """Read back exactly what was indexed for one file (or one wiki page)."""
+    await seed_all()
+
+    response = client.get(
+        "/admin/chunks", params={"file_path": "notes/a.md"}, headers=admin_on
+    )
+    chunks = response.json()["chunks"]
+
+    assert [c["content"] for c in chunks] == ["alpha one", "alpha two"]
+    assert [c["chunk_index"] for c in chunks] == [0, 1]
+    assert "embedding" not in response.text
+
+
+async def test_chunks_limit_is_bounded(
+    client: TestClient, admin_on: dict[str, str]
+) -> None:
+    """``limit`` caps the page and rejects absurd values."""
+    await seed_all()
+
+    two = client.get("/admin/chunks", params={"limit": 2}, headers=admin_on)
+    huge = client.get("/admin/chunks", params={"limit": 100000}, headers=admin_on)
+
+    assert len(two.json()["chunks"]) == 2
+    assert huge.status_code == 422
+
+
+# ---------------------------------------------------------------------------
+# Destructive routes: each removes its own scope and nothing else
+# ---------------------------------------------------------------------------
+
+
+async def test_clear_conversations_only(
+    client: TestClient, admin_on: dict[str, str]
+) -> None:
+    """Clearing chat history leaves the knowledge base and reminders alone."""
+    await seed_all()
+
+    body = client.delete("/admin/conversations", headers=admin_on).json()
+
+    assert body == {"conversations": 2, "messages": 4}
+    assert await count(ConversationRecord) == 0
+    assert await count(MessageRecord) == 0
+    assert await count(ChunkRecord) == 5
+    assert await count(ReminderRecord) == 1
+
+
+@pytest.mark.parametrize(
+    ("namespace", "removed", "raw_left", "wiki_left", "sources_left"),
+    [("wiki", 2, 3, 0, 1), ("raw", 3, 0, 2, 1), ("all", 5, 0, 0, 0)],
+)
+async def test_clear_index_by_namespace(
+    client: TestClient,
+    admin_on: dict[str, str],
+    namespace: str,
+    removed: int,
+    raw_left: int,
+    wiki_left: int,
+    sources_left: int,
+) -> None:
+    """``wiki`` and ``raw`` clear chunks only; ``all`` also forgets sources."""
+    await seed_all()
+
+    response = client.delete(
+        "/admin/index", params={"namespace": namespace}, headers=admin_on
+    )
+
+    assert response.json()["chunks"] == removed
+    assert await count(ChunkRecord, namespace="raw") == raw_left
+    assert await count(ChunkRecord, namespace="wiki") == wiki_left
+    assert await count(SourceRecord) == sources_left
+    assert await count(ConversationRecord) == 2
+
+
+def test_clear_index_requires_a_known_namespace(
+    client: TestClient, admin_on: dict[str, str]
+) -> None:
+    """No default: deleting the index must be spelled out."""
+    assert client.delete("/admin/index", headers=admin_on).status_code == 422
+    assert (
+        client.delete(
+            "/admin/index", params={"namespace": "nope"}, headers=admin_on
+        ).status_code
+        == 422
+    )
+
+
+async def test_clear_reminders_only(
+    client: TestClient, admin_on: dict[str, str]
+) -> None:
+    """Facts go, reminders cascade with them, documents and chats stay."""
+    await seed_all()
+
+    body = client.delete("/admin/reminders", headers=admin_on).json()
+
+    assert body == {"email_facts": 1, "reminders": 1}
+    assert await count(EmailFactRecord) == 0
+    assert await count(ReminderRecord) == 0
+    assert await count(ChunkRecord) == 5
+    assert await count(ConversationRecord) == 2
+
+
+async def test_reset_clears_everything_and_reports_counts(
+    client: TestClient, admin_on: dict[str, str]
+) -> None:
+    """One call returns the install to empty and says what it removed."""
+    await seed_all()
+
+    response = client.post("/admin/reset", headers=admin_on)
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "conversations": 2,
+        "messages": 4,
+        "chunks": 5,
+        "sources": 1,
+        "email_facts": 1,
+        "reminders": 1,
+    }
+    for model in (ConversationRecord, ChunkRecord, SourceRecord, EmailFactRecord):
+        assert await count(model) == 0
+
+
+async def test_app_is_usable_straight_after_reset(
+    client: TestClient, admin_on: dict[str, str]
+) -> None:
+    """No restart needed: the schema survives, so normal routes keep working."""
+    await seed_all()
+    client.post("/admin/reset", headers=admin_on)
+
+    created = client.post("/conversations", json={"title": "After reset"})
+    listed = client.get("/conversations").json()
+    stats = client.get("/admin/stats", headers=admin_on).json()
+
+    assert created.status_code in (200, 201)
+    assert len(listed["conversations"] if isinstance(listed, dict) else listed) == 1
+    assert stats["conversations"] == 1
+    assert stats["chunks"] == {"raw": 0, "wiki": 0}
+
+
+async def test_reset_refuses_while_a_job_is_running(
+    client: TestClient, admin_on: dict[str, str]
+) -> None:
+    """Deleting under a running ingest would leave half-written data behind."""
+    from app.api import ingest
+
+    await seed_all()
+    ingest._ingest_status.update(state="running")
+    try:
+        response = client.post("/admin/reset", headers=admin_on)
+    finally:
+        ingest._ingest_status.update(state="idle")
+
+    assert response.status_code == 409
+    assert "ingest" in response.json()["detail"]
+    assert await count(ChunkRecord) == 5
+
+
+# ---------------------------------------------------------------------------
+# OpenAPI: the admin API is discoverable and clearly marked
+# ---------------------------------------------------------------------------
+
+
+def _operations(schema: dict) -> list[tuple[str, str, dict]]:
+    """Flatten an OpenAPI document into (method, path, operation) rows."""
+    return [
+        (method, path, operation)
+        for path, item in schema["paths"].items()
+        for method, operation in item.items()
+    ]
+
+
+def test_every_operation_has_a_tag_and_a_description(client: TestClient) -> None:
+    """Swagger groups every route and explains it; nothing is left 'default'."""
+    operations = _operations(client.get("/openapi.json").json())
+
+    assert operations
+    for method, path, operation in operations:
+        assert operation.get("tags"), f"{method.upper()} {path} has no tag"
+        assert operation.get("description"), f"{method.upper()} {path} undocumented"
+
+
+def test_only_admin_operations_require_the_token_scheme(client: TestClient) -> None:
+    """The Authorize button applies to /admin/* and to nothing else."""
+    schema = client.get("/openapi.json").json()
+    schemes = schema["components"]["securitySchemes"]
+
+    assert schemes["AdminToken"] == {
+        "type": "apiKey",
+        "in": "header",
+        "name": HEADER,
+        "description": schemes["AdminToken"]["description"],
+    }
+    for method, path, operation in _operations(schema):
+        secured = bool(operation.get("security"))
+        assert secured == path.startswith("/admin"), f"{method.upper()} {path}"
+        if secured:
+            assert operation["tags"] == ["admin"]
+
+
+def test_frontend_never_calls_the_admin_api() -> None:
+    """The system API is for operators and tests; the UI must not depend on it."""
+    from pathlib import Path
+
+    src = Path(__file__).resolve().parents[2] / "frontend" / "src"
+    offenders = [
+        str(path.relative_to(src))
+        for path in src.rglob("*.ts*")
+        if "/admin" in path.read_text(encoding="utf-8")
+    ]
+
+    assert offenders == []

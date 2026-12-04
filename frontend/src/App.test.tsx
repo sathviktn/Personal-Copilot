@@ -7,13 +7,13 @@
  */
 import "@testing-library/jest-dom/vitest";
 
-import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import App from "./App";
-import { api } from "./api/client";
-import type { QueryResponse } from "./api/client";
+import { api, ApiError, remindersApi } from "./api/client";
+import type { GmailStatus, IngestStatus, QueryResponse, Reminder } from "./api/client";
 import { applyConversationUpdate } from "./conversationState";
 
 function installLocalStorageStub() {
@@ -27,6 +27,65 @@ function installLocalStorageStub() {
       setItem: (key: string, value: string) => store.set(key, value),
     },
   });
+}
+
+/**
+ * Pretend the window is at least Tailwind's `lg` wide (or not). jsdom has no
+ * `matchMedia`, which the shell reads as "narrow" (drawer layout).
+ */
+function installMatchMedia(wide: boolean) {
+  Object.defineProperty(window, "matchMedia", {
+    configurable: true,
+    writable: true,
+    value: (query: string) => ({
+      matches: wide,
+      media: query,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    }),
+  });
+}
+
+/** `/gmail/status` body for an enabled-but-not-connected backend. */
+const GMAIL_NOT_CONNECTED: GmailStatus = {
+  connected: false,
+  reason: "not_connected",
+  token_path: ".local/gmail.json",
+  sync: {
+    status: "idle",
+    history_id_present: false,
+    last_full_sync_at: null,
+    last_partial_sync_at: null,
+    last_error: null,
+    is_syncing: false,
+  },
+};
+
+/** Final `/ingest/status` for a one-file upload that succeeded. */
+const INGEST_DONE: IngestStatus = {
+  state: "done",
+  progress: 100,
+  folder_label: "Selected files",
+  documents: 1,
+  documents_done: 1,
+  chunks: 3,
+  files: [{ file_path: "notes.md", status: "ingested", chunks: 3, error: null }],
+  error: null,
+};
+
+/**
+ * Every user-facing string in the document: visible text plus the
+ * attributes that become accessible names or hints.
+ */
+function allUserFacingText(): string[] {
+  const attrs = Array.from(
+    document.querySelectorAll("[aria-label], [title], [placeholder]"),
+  ).flatMap((el) =>
+    ["aria-label", "title", "placeholder"]
+      .map((name) => el.getAttribute(name))
+      .filter((value): value is string => value !== null),
+  );
+  return [document.body.textContent ?? "", ...attrs];
 }
 
 describe("App conversation async updates", () => {
@@ -50,6 +109,14 @@ describe("App conversation async updates", () => {
       updated_at: "2026-07-20T00:00:00Z",
       message_count: 0,
     });
+    // The Upcoming panel's hook polls from the shell; empty by default.
+    vi.spyOn(remindersApi, "listReminders").mockResolvedValue({
+      reminders: [],
+    });
+    // Default configuration: Gmail is off, so every /gmail route 404s.
+    vi.spyOn(api, "gmailStatus").mockRejectedValue(
+      new ApiError("Not Found", 404, { detail: "Not Found" }),
+    );
     vi.spyOn(api, "appendMessage").mockResolvedValue({
       id: "msg-test-id",
       role: "user",
@@ -78,7 +145,7 @@ describe("App conversation async updates", () => {
     const user = userEvent.setup();
     await user.type(
       screen.getByPlaceholderText(
-        "Ask a question. Enter sends, Shift+Enter adds a line.",
+        "Ask a question. Shift+Enter for a new line.",
       ),
       "Who is Sat?",
     );
@@ -192,5 +259,242 @@ describe("App conversation async updates", () => {
     expect(document.documentElement.dataset.theme).toBe("dark");
     expect(localStorage.getItem("copilot_settings")).toContain('"theme":"dark"');
     expect(screen.getByRole("button", { name: /switch to light theme/i })).toBeInTheDocument();
+  });
+
+  it("opens the Upcoming panel from the sidebar and closes back to chat", async () => {
+    const due: Reminder = {
+      id: "r1",
+      fact_id: "f1",
+      title: "Southbank Energy: AUD 184.20 due 18 Dec 2026",
+      state: "due",
+      due_date: "2026-12-18",
+      remind_at: "2026-12-16T22:00:00Z",
+      snooze_until: null,
+      overdue: false,
+      is_autopay: true,
+      payee: "Southbank Energy",
+      amount: "184.20",
+      currency: "AUD",
+      confidence: "high",
+      evidence: "Your bill of $184.20 is due on 18 December 2026.",
+      sender: "billing@southbank.example",
+      subject: "Your December bill",
+      received_at: "2026-12-01T03:15:00Z",
+      gmail_message_id: "18c0ffee",
+      gmail_thread_id: "18c0ffee",
+      created_at: "2026-12-01T03:20:00Z",
+      updated_at: "2026-12-01T03:20:00Z",
+    };
+    vi.spyOn(remindersApi, "listReminders").mockResolvedValue({
+      reminders: [due],
+    });
+    vi.spyOn(api, "gmailStatus").mockResolvedValue({
+      ...GMAIL_NOT_CONNECTED,
+      connected: true,
+      reason: null,
+    });
+
+    render(<App />);
+    const user = userEvent.setup();
+
+    // The hook loads from the shell, so the badge is there before opening.
+    await user.click(
+      await screen.findByRole("button", { name: "Upcoming, 1 need attention" }),
+    );
+
+    expect(screen.getByRole("heading", { name: "Due (1)" })).toBeVisible();
+    expect(screen.getByText("Southbank Energy")).toBeVisible();
+    expect(screen.getByText("autopay")).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: "Close upcoming" }));
+    expect(
+      screen.getByText("Ask anything about your documents"),
+    ).toBeInTheDocument();
+  });
+
+  it("shows no internal milestone names anywhere in the shell (#159)", async () => {
+    // Wiki/watcher status fail here (unmocked), which renders the panel's
+    // error line too: that string must not leak jargon either.
+    render(<App />);
+
+    expect(
+      await screen.findByText("Knowledge base status unavailable"),
+    ).toBeInTheDocument();
+    for (const text of allUserFacingText()) {
+      expect(text).not.toMatch(/phase\s*\d/i);
+    }
+  });
+
+  it("hides Upcoming while Gmail is off (GET /gmail/status is 404)", async () => {
+    render(<App />);
+
+    await waitFor(() => expect(api.gmailStatus).toHaveBeenCalled());
+    // Let the rejected probe settle before asserting absence.
+    await act(async () => undefined);
+    expect(
+      screen.queryByRole("button", { name: /upcoming/i }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("shows Upcoming once Gmail is enabled, even before it is connected", async () => {
+    vi.spyOn(api, "gmailStatus").mockResolvedValue(GMAIL_NOT_CONNECTED);
+
+    render(<App />);
+
+    expect(
+      await screen.findByRole("button", { name: "Upcoming" }),
+    ).toBeVisible();
+  });
+
+  it("collapses the empty Artifacts pane to a slim toggle", async () => {
+    render(<App />);
+    const user = userEvent.setup();
+
+    expect(
+      screen.queryByRole("heading", { name: "Artifacts" }),
+    ).not.toBeInTheDocument();
+
+    const show = screen.getAllByRole("button", { name: "Show artifacts" })[0];
+    expect(show).toHaveAttribute("aria-expanded", "false");
+    await user.click(show);
+    expect(screen.getByRole("heading", { name: "Artifacts" })).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: "Hide artifacts" }));
+    expect(
+      screen.queryByRole("heading", { name: "Artifacts" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("keeps the empty-state Upload working while the pane is collapsed", async () => {
+    const pickerClick = vi
+      .spyOn(HTMLInputElement.prototype, "click")
+      .mockImplementation(() => undefined);
+
+    render(<App />);
+    const user = userEvent.setup();
+
+    await user.click(screen.getByRole("button", { name: /^upload$/i }));
+    await user.click(screen.getByRole("button", { name: /upload files/i }));
+
+    // The picker input lives in the (collapsed) pane and is still mounted.
+    expect(pickerClick).toHaveBeenCalledTimes(1);
+    expect(pickerClick.mock.contexts[0]).toBe(
+      screen.getByLabelText("Choose files to ingest"),
+    );
+  });
+
+  it("opens the Artifacts pane when an upload starts and keeps it once files are added", async () => {
+    vi.spyOn(api, "ingestUpload").mockResolvedValue({ status: "started" });
+    vi.spyOn(api, "ingestStatus").mockResolvedValue(INGEST_DONE);
+
+    render(<App />);
+
+    fireEvent.change(screen.getByLabelText("Choose files to ingest"), {
+      target: { files: [new File(["# Notes"], "notes.md")] },
+    });
+
+    // Visible as soon as the upload starts, so progress isn't hidden.
+    expect(
+      await screen.findByRole("heading", { name: "Artifacts" }),
+    ).toBeVisible();
+    expect(
+      await screen.findByText(/^1 added/, {}, { timeout: 3000 }),
+    ).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Artifacts" })).toBeVisible();
+  });
+
+  it("opens the Artifacts pane for a partial upload and shows the skipped file", async () => {
+    vi.spyOn(api, "ingestUpload").mockResolvedValue({ status: "started" });
+    vi.spyOn(api, "ingestStatus").mockResolvedValue({
+      ...INGEST_DONE,
+      state: "partial",
+      documents: 2,
+      files: [
+        ...INGEST_DONE.files,
+        { file_path: "scan.pdf", status: "failed", chunks: 0, error: "No text found" },
+      ],
+    });
+
+    render(<App />);
+
+    fireEvent.change(screen.getByLabelText("Choose files to ingest"), {
+      target: {
+        files: [new File(["# Notes"], "notes.md"), new File(["%PDF"], "scan.pdf")],
+      },
+    });
+
+    expect(
+      await screen.findByText("1 added · 1 skipped", {}, { timeout: 3000 }),
+    ).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Artifacts" })).toBeVisible();
+  });
+
+  it("opens the sidebar as a drawer from the menu button and closes it on navigation", async () => {
+    render(<App />);
+    const user = userEvent.setup();
+
+    const menu = screen.getByRole("button", { name: "Open menu" });
+    expect(menu).toHaveAttribute("aria-expanded", "false");
+
+    await user.click(menu);
+    expect(menu).toHaveAttribute("aria-expanded", "true");
+
+    await user.click(screen.getByRole("button", { name: /^Sources$/ }));
+    expect(menu).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("closes the sidebar drawer with Escape", async () => {
+    render(<App />);
+    const user = userEvent.setup();
+
+    const menu = screen.getByRole("button", { name: "Open menu" });
+    await user.click(menu);
+    expect(menu).toHaveAttribute("aria-expanded", "true");
+
+    await user.keyboard("{Escape}");
+    expect(menu).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("collapses the sidebar to a rail on wide screens and remembers it (#186)", async () => {
+    installMatchMedia(true);
+    try {
+      render(<App />);
+      const user = userEvent.setup();
+
+      await user.click(screen.getByRole("button", { name: "Collapse sidebar" }));
+
+      expect(screen.getByRole("button", { name: "Expand sidebar" })).toBeVisible();
+      expect(screen.queryByRole("heading", { name: "Knowledge base" })).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Sources" })).toBeVisible();
+
+      // A reload restores the rail.
+      cleanup();
+      render(<App />);
+      const expand = screen.getByRole("button", { name: "Expand sidebar" });
+
+      await user.click(expand);
+      expect(screen.getByRole("button", { name: "Collapse sidebar" })).toBeVisible();
+      expect(screen.getByRole("heading", { name: "Knowledge base" })).toBeInTheDocument();
+    } finally {
+      Reflect.deleteProperty(window, "matchMedia");
+    }
+  });
+
+  it("always shows the full sidebar in the small-screen drawer (#186)", async () => {
+    installMatchMedia(false);
+    localStorage.setItem("copilot_sidebar_collapsed", "true");
+    try {
+      render(<App />);
+      const user = userEvent.setup();
+
+      await user.click(screen.getByRole("button", { name: "Open menu" }));
+
+      expect(screen.getByRole("heading", { name: "Knowledge base" })).toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: /Collapse sidebar|Expand sidebar/ }),
+      ).not.toBeInTheDocument();
+    } finally {
+      Reflect.deleteProperty(window, "matchMedia");
+    }
   });
 });

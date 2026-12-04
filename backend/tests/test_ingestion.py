@@ -221,7 +221,7 @@ async def test_ingest_folder_orchestrates_files_and_progress(
         def __init__(self, root_path: Path) -> None:
             self.root_path = root_path
 
-        def iter_supported_files(self):
+        def iter_supported_files(self, strict=False):
             return iter(file_paths)
 
     async def fake_ingest_file(
@@ -319,7 +319,7 @@ async def test_ingest_folder_does_not_swallow_internal_type_errors(
         def __init__(self, root_path: Path) -> None:
             self.root_path = root_path
 
-        def iter_supported_files(self):
+        def iter_supported_files(self, strict=False):
             return iter(file_paths)
 
     async def fake_init_db() -> None:
@@ -394,7 +394,7 @@ async def test_ingest_folder_processes_files_with_bounded_concurrency(
         def __init__(self, root_path: Path) -> None:
             self.root_path = root_path
 
-        def iter_supported_files(self):
+        def iter_supported_files(self, strict=False):
             return iter(file_paths)
 
     async def fake_ingest_file(
@@ -669,4 +669,10 @@ async def test_ingest_folder_empty_folder(
 
     result = await IngestService().ingest_folder(tmp_path)
 
-    assert result == {"status": "ok", "documents": 0, "chunks": 0, "files": []}
+    assert result == {
+        "status": "ok",
+        "documents": 0,
+        "chunks": 0,
+        "files": [],
+        "present": [],
+    }

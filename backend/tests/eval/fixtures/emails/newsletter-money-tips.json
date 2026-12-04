@@ -1,0 +1,12 @@
+{
+  "id": "newsletter-money-tips",
+  "category": "newsletter",
+  "from": "news@pennywise.example",
+  "subject": "5 ways to cut your $500 power bill",
+  "received_at": "2026-12-02T19:00:00+11:00",
+  "body_text": "Pennywise Weekly\n\nAussie households pay around $500 a quarter for electricity. Here are five ways to pay less...\n\n1. Switch plans\n2. Check your due dates so you never pay late fees\n...\n\nUnsubscribe",
+  "notes": "Talks about bills and due dates in general — a negative with every pre-filter cue present.",
+  "expected": {
+    "kind": "none"
+  }
+}

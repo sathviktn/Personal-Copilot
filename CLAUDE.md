@@ -25,6 +25,11 @@ Inspired by two approaches combined:
 1. **RAG (Retrieval-Augmented Generation)** — chunk, embed, retrieve at query time
 2. **Karpathy LLM Wiki pattern** — pre-synthesise documents into a structured wiki for better cross-document reasoning
 
+Since Phase 3 / M5 there is also a **proactive layer** (ADR-009): opt-in, read-only Gmail sync →
+local bill extraction → reminders in an Upcoming panel. Same local-first rules: email bodies are
+never stored, nothing is sent to a cloud model, and it is off unless `GMAIL_ENABLED=true`.
+Design: `docs/proactive-assistant.md`.
+
 ***
 
 ## Tech Stack
@@ -87,50 +92,84 @@ personal-copilot/
 │   │   ├── main.py                  ← app factory, lifespan, CORS, router wiring
 │   │   ├── api/                     ← one route module per feature area
 │   │   │   ├── health.py, query.py, ingest.py, wiki.py, sources.py,
-│   │   │   ├── watcher.py, google_drive.py, conversations.py
+│   │   │   ├── watcher.py, google_drive.py, conversations.py,
+│   │   │   ├── gmail.py             ← OAuth, status, POST sync, DELETE disconnect & delete; owns the poll-loop tasks (#72, #73, #82)
+│   │   │   ├── reminders.py         ← GET list + PATCH confirm/edit/done/dismiss/snooze (#79)
+│   │   │   └── admin.py             ← /admin/*: stats, config, files, chunks, clear, reset; 404 unless enabled, X-Admin-Token (#161)
 │   │   ├── core/
 │   │   │   ├── config.py            ← Pydantic Settings (loads .env)
 │   │   │   ├── database.py          ← async SQLAlchemy + pgvector bootstrap
 │   │   │   ├── jobs.py              ← shared background-task state pattern
+│   │   │   ├── health_state.py      ← degraded-state registry behind /health (#32)
 │   │   │   ├── path_policy.py       ← ingest folder allowlist (ALLOWED_INGEST_ROOTS, symlink-safe)
 │   │   │   └── reset_db.py          ← `make reset-db` helper (drop all + re-migrate)
-│   │   ├── migrations/              ← Alembic env + versions (inside app/ so Docker ships it; ADR-008)
+│   │   ├── migrations/              ← Alembic env + versions 0001_baseline … 0003_user_ownership_stamps (inside app/ so Docker ships it; ADR-008)
 │   │   ├── services/
-│   │   │   ├── ingestion.py         ← chunk → embed → transactional store
+│   │   │   ├── ingestion.py         ← chunk → embed → transactional store (rows scoped by source_id)
+│   │   │   ├── reconcile.py         ← forget files gone from a source folder + orphan wiki pages; strict listing (#175)
+│   │   │   ├── wiki_paths.py        ← wiki/<raw path> page paths ↔ originals (shared, cycle-free)
 │   │   │   ├── retrieval.py         ← namespace-aware pgvector cosine search
-│   │   │   ├── rag_service.py       ← wiki-first routing + refusal contract
+│   │   │   ├── citations.py         ← chunks → one citation per file, weak files dropped, wiki → original path (#157)
+│   │   │   ├── rag_service.py       ← wiki-first routing + refusal contract; query() and stream() share one tier walk
+│   │   │   ├── answer_stream.py     ← SSE event type + RefusalGate: a refusal is never streamed in part (#167)
 │   │   │   ├── wiki_compiler.py     ← LLM Wiki compile/store
 │   │   │   ├── watcher.py           ← polling watcher (mtime snapshots)
-│   │   │   └── google_drive_auth.py ← OAuth URL/exchange/refresh (disabled by default)
+│   │   │   ├── google_drive_auth.py ← OAuth URL/exchange/refresh (disabled by default)
+│   │   │   ├── gmail_auth.py        ← gmail.readonly OAuth, 0600 token file, reauth_required state, revoke (#72, #82)
+│   │   │   ├── gmail_sync.py        ← bounded full sync + history partial sync + poll loop; cursor in gmail_sync_state; no-op until connected; one forced refresh per sync on 401 (#73, #141, #143)
+│   │   │   ├── gmail_data.py        ← purge every Gmail-derived row in one transaction (#82)
+│   │   │   ├── bill_prefilter.py    ← pure regex gate before LLM extraction (M5, #75)
+│   │   │   ├── fact_extractor.py    ← qwen3 JSON-schema bill extraction + email_facts upsert (#76)
+│   │   │   ├── fact_validators.py   ← pure validators → stored high/low confidence (#76)
+│   │   │   ├── reminder_planner.py  ← fact → one deduped reminder; Melbourne-time remind_at (#77)
+│   │   │   ├── gmail_pipeline.py    ← MessageProcessor: prefilter → extractor → save_fact + planner (#132)
+│   │   │   ├── reminder_scheduler.py ← SingletonTask loop; fire_due_reminders() = M7 notification hook (#78)
+│   │   │   └── admin_data.py        ← count/list/clear SQL behind the admin API; data only, never schema (#161)
 │   │   ├── connectors/
 │   │   │   ├── base.py              ← SourceConnector Protocols + factory
-│   │   │   ├── local_folder.py      ← .md/.pdf loader
-│   │   │   └── google_drive.py      ← Drive BFS connector (experimental)
+│   │   │   ├── local_folder.py      ← .md/.txt/.pdf/.docx/.pptx loader
+│   │   │   ├── google_drive.py      ← Drive BFS connector (experimental)
+│   │   │   └── gmail.py             ← read-only Gmail REST connector (GmailConnector Protocol; bodies in memory only; #73)
 │   │   └── models/
 │   │       ├── chunk.py             ← ChunkRecord ORM (vector(768), namespace, file_hash)
 │   │       ├── conversation.py      ← conversation + message ORM
 │   │       ├── source.py            ← durable `sources` rows (local folder / Drive) for the Sources panel
+│   │       ├── gmail_sync_state.py  ← singleton sync-cursor row (#71)
+│   │       ├── email_fact.py        ← one validated bill fact per message, with its evidence quote (#71)
+│   │       ├── reminder.py          ← reminder state machine row; ON DELETE CASCADE from its fact (#71)
+│   │       ├── ownership.py         ← UserOwnedMixin: user_confirmed_at / user_edited_at stamps on email_facts + reminders (#145)
 │   │       └── schemas.py           ← Pydantic request/response models
-│   └── tests/                       ← 248 tests + 9 eval cases; require_db / require_ollama skip-gates;
-│                                       tests/eval/ = golden set: fast gate (default, no Ollama)
-│                                       + slow DeepEval judge (`-m eval`)
+│   └── tests/                       ← 868 tests + 12 eval cases; require_db / require_ollama skip-gates;
+│                                       tests/eval/ = two golden sets, each with a fast gate (default, no Ollama)
+│                                       and a slow local-model tier (`-m eval`): RAG answers (DeepEval judge)
+│                                       and bill extraction (30 synthetic emails in fixtures/emails/)
 ├── frontend/
 │   ├── Dockerfile                   ← node build → nginx (ARM64); served on :3000 by compose
 │   ├── nginx/default.conf.template  ← SPA fallback + security headers (strict CSP, nosniff, no-referrer, frame-ancestors 'none')
 │   ├── vite.config.ts               ← dev server :5175 (strictPort) + proxy list for every backend route prefix
 │   └── src/
 │       ├── App.tsx                  ← thin shell
-│       ├── hooks/                   ← useChat, useSources, useGoogleDrive, useHealth, useSettings, useToasts
-│       ├── components/              ← ChatView, ChatMessage, Sidebar, SourcesPanel, IngestPanel,
-│       │                               Phase2Controls, SettingsPage, GoogleDriveModal, ToastStack, …
+│       ├── hooks/                   ← useChat, useSources, useGoogleDrive, useHealth, useSettings, useToasts,
+│       │                               useReminders (60 s poll + pure groupReminders; #80),
+│       │                               useGmail (status poll + connect / sync / disconnect; #82; the shell
+│       │                               also reads it to hide Upcoming while Gmail is off, #159),
+│       │                               useArtifactPane (Artifacts pane collapsed while the chat has none; #159)
+│       │                               useSidebarCollapsed (wide-screen icon rail, persisted; drawer below lg always full; #186)
+│       ├── components/              ← ChatView, ChatMessage, Sidebar (collapsible rail + row menus, #186), ActionMenu, SourcesPanel, IngestPanel,
+│       │                               KnowledgeBaseControls (wiki + watcher; was Phase2Controls, #159), SettingsPage, GoogleDriveModal, ToastStack,
+│       │                               UpcomingPanel (due / upcoming / needs your check / later; #80, #146),
+│       │                               GmailCard (Settings → Integrations; #82), …
+│       ├── reminderDisplay.ts       ← pure helpers for UpcomingPanel (due-date format, Gmail link, edit diff)
 │       ├── *.test.ts(x)             ← Vitest + Testing Library, colocated with source
 │       └── api/client.ts            ← typed fetch wrapper
 ├── infra/docker/                    ← docker-compose.yml (+ docker-compose.dev.yml: Postgres on 127.0.0.1 for host dev); Dockerfiles live in backend/ and frontend/
 ├── docs/
 │   ├── architecture.md, api.md, connectors.md, development-guide.md,
-│   ├── ingestion-pipeline.md, wiki-compiler.md, research.md,
-│   ├── security.md                  ← threat model (local single-user assumptions, controls, open findings)
-│   └── adr/adr-001-pgvector.md … adr-008-alembic.md
+│   ├── ingestion-pipeline.md, wiki-compiler.md, research.md, releasing.md,
+│   ├── proactive-assistant.md       ← M5 design, failure modes, extraction eval results
+│   ├── demo-gmail-reminders.md      ← manual end-to-end walkthrough against a test inbox
+│   ├── security.md                  ← threat model (local single-user assumptions, controls, open findings; §7 = Gmail)
+│   └── adr/adr-001-pgvector.md … adr-009-proactive-assistant.md
 └── workspace/                       ← GITIGNORED — personal docs go here
 ```
 
@@ -146,6 +185,7 @@ All loaded from `.env` via Pydantic Settings in `backend/app/core/config.py`.
 # LLM (all local — there is no OpenAI key anywhere in this project)
 LLM_MODEL=qwen3:14b
 LLM_PROVIDER=ollama
+LLM_NUM_CTX=8192            # one context size for every qwen3 call; a per-call size reloads the model (#158)
 
 # Database
 DATABASE_URL=postgresql://copilot:copilot@localhost:5432/copilot
@@ -163,6 +203,7 @@ WIKI_AUTO_COMPILE_ENABLED=false  # off by default: auto-recompile would queue ch
 
 # Retrieval
 RETRIEVAL_MIN_SCORE=0.5
+CITATION_SCORE_MARGIN=0.15   # citations only (#157): drop files scoring > margin under the best cited file
 HYBRID_SEARCH_ENABLED=true   # pgvector + Postgres full-text, RRF-fused
 RRF_K=60
 HYDE_ENABLED=false           # hypothetical-answer embedding; costs one LLM call
@@ -177,6 +218,37 @@ GOOGLE_CLIENT_ID=
 GOOGLE_CLIENT_SECRET=
 GOOGLE_REDIRECT_URI=http://localhost:8000/google-drive/auth/callback
 GOOGLE_DRIVE_TOKEN_PATH=./workspace/.google-drive-token.json   # config.py default
+
+# Gmail (Phase 3, #72; disabled by default — every /gmail/* route 404s until enabled)
+# Reuses GOOGLE_CLIENT_ID/SECRET; scope is only gmail.readonly; separate token file.
+GMAIL_ENABLED=false
+GMAIL_REDIRECT_URI=http://localhost:8000/gmail/auth/callback
+GMAIL_TOKEN_PATH=.local/gmail-token.json
+# Gmail sync (#73): first full sync window, poll cadence, messages.get throttle
+# (format=full costs 60 quota units of 6,000/user/min; 90/min = 5,400).
+GMAIL_INITIAL_LOOKBACK_DAYS=60
+GMAIL_POLL_INTERVAL_MINUTES=15
+GMAIL_MAX_GETS_PER_MINUTE=90
+
+# Bill extraction (#76). Stored confidence is "high" only if every deterministic
+# validator passes AND the model's advisory confidence is >= this floor.
+# extractor_version is derived ("<LLM_MODEL>/bill-<prompt+schema hash>"), not configured.
+EXTRACTOR_MIN_MODEL_CONFIDENCE=0.7
+
+# Reminder timing (#77, decision 4): ONE global setting, no per-reminder overrides.
+# remind_at = (due_date - LEAD_DAYS) at TIME_OF_DAY in TIMEZONE, via zoneinfo, stored UTC.
+REMINDER_LEAD_DAYS=1
+REMINDER_TIME_OF_DAY=09:00
+REMINDER_TIMEZONE=Australia/Melbourne
+# Reminder scheduler (#78): tick cadence for scheduled→due / snoozed→due.
+# First tick runs immediately at startup (catch-up); loop runs only when GMAIL_ENABLED=true.
+REMINDER_SCHEDULER_INTERVAL_SECONDS=60
+
+# System/admin API (#161): /admin/* inspect, clear and reset routes for testing.
+# Off by default (every admin route 404s). Needs a token of 24+ characters, sent
+# as the X-Admin-Token header; a shorter token keeps the routes hidden.
+ADMIN_API_ENABLED=false
+ADMIN_API_TOKEN=
 
 # App (config.py default also allows :5173/:5174 and the compose frontend on :3000)
 CORS_ORIGINS=["http://localhost:5175","http://127.0.0.1:5175"]
@@ -259,6 +331,19 @@ query
 HyDE query expansion ships behind a config flag. Cross-encoder reranking is added
 only if the golden-set eval proves relevant chunks are landing below the top-5 cut.
 
+### Phase 3 — Proactive layer (M5, opt-in via `GMAIL_ENABLED`)
+```
+Gmail (gmail.readonly)
+    → GmailSyncService (full sync 60 d, then history.list every 15 min; cursor in gmail_sync_state)
+    → bill_prefilter (pure regex gate; recall-first)
+    → FactExtractor (qwen3:14b, JSON-schema output, email fenced as untrusted data)
+    → fact_validators (evidence must be verbatim; compute stored high/low confidence)
+    → email_facts → ReminderPlanner (dedupe key; remind_at 09:00 Melbourne the day before, stored UTC)
+    → reminders → ReminderScheduler (60 s tick: scheduled/snoozed → due)
+    → GET/PATCH /reminders → Upcoming panel
+```
+The body is held in memory only. Component table and diagram: `docs/architecture.md`.
+
 ***
 
 ## Key Rules (Never Break These)
@@ -282,17 +367,20 @@ only if the golden-set eval proves relevant chunks are landing below the top-5 c
 ## Phase Roadmap
 
 The roadmap was collapsed from six phases to three (ADR-007). Optimize for solo
-development, iteration speed, and retrieval quality — not infrastructure breadth.
+development, iteration speed, and product value — not infrastructure breadth.
+ADR-009 extends Phase 3 with a second, proactive track (one new external source: Gmail, read-only).
 
 | Phase | What gets built | Key skills demonstrated |
 |---|---|---|
 | 1 — Foundation | TDD ingestion + RAG + FastAPI + React + Docker Compose + CI | LangChain, pgvector, TDD, FastAPI, Docker |
-| 2 — Consolidate & Complete (current) | LLM Wiki layer + watcher with opt-in debounced wiki auto-compile + local upload + experimental Google Drive connector + conversation persistence (PostgreSQL) + doc/code consolidation + small DeepEval golden set | Karpathy Wiki pattern, pragmatic descoping, eval-driven development |
+| 2 — Consolidate & Complete (shipped, v0.6.0) | LLM Wiki layer + watcher with opt-in debounced wiki auto-compile + local upload + experimental Google Drive connector + conversation persistence (PostgreSQL) + doc/code consolidation + small DeepEval golden set | Karpathy Wiki pattern, pragmatic descoping, eval-driven development |
 | 3 — Retrieval Quality (core shipped) | Hybrid full-text + vector search with RRF ✔; HyDE behind a flag ✔; golden set as regression gate; cross-encoder reranking only if the golden set proves it's needed | Hybrid retrieval, evaluation, evidence-driven tuning |
+| 3 — Proactive assistant (M5, current; experimental: feature-complete on `phase-3`, live Gmail verification pending #153) | Read-only Gmail sync → deterministic pre-filter → local structured extraction + validators → deduplicated reminders → scheduler → Reminders API → Upcoming panel; disconnect & delete (ADR-009) | Structured LLM output, prompt-injection defence, eval-gated extraction, privacy by design |
 
 Cut deliberately (ADR-007): Terraform, Qdrant/BGE-M3 swap, ElevenLabs TTS
 (cloud TTS contradicts local-first; any future voice must be local-only).
 Kubernetes is not a phase — at most a small optional portfolio demo later.
+Next: M6 onboarding (#41), M7 desktop notifications (#42, hooks into `fire_due_reminders`).
 
 ***
 
@@ -351,8 +439,10 @@ issue branch ──PR──▶ phase-N ──PR──▶ develop ──PR──�
 
 - **Branches:** `main` = released code only (tags `vX.Y.Z`, latest `v0.6.0`). `develop` = integration
   of finished phases. `phase-N` = the current phase. `phase-1` is a frozen snapshot.
-- **Current phase branch: `phase-2`** (milestones M2–M4: upgrades, security, Phase 2 polish).
-  Feature milestones (M5+) get a new `phase-3`, cut from `develop` when they start.
+- **Current phase branch: `phase-4`** (milestone M5.5: core polish, v0.7; cut from `develop` after M5).
+  `phase-3` (M5: proactive assistant) and `phase-2` (M2–M4) are finished and merged into `develop`.
+- **Dependabot** version updates target `develop`, never a phase branch (#173); after merging one,
+  merge `develop` down into the current phase branch (back-merge rule below).
 - **One issue per branch**, cut from the current phase branch, named `<issue-number>-short-name`
   (e.g. `29-alembic-migrations`). PR it back into that phase branch.
 - **Commits** follow Conventional Commits and reference the issue (e.g. `feat: add alembic baseline migration (#29)`).
@@ -373,7 +463,22 @@ issue branch ──PR──▶ phase-N ──PR──▶ develop ──PR──�
 
 **Phase 1 — Foundation: shipped.** Full RAG path works end-to-end (Ollama + pgvector + FastAPI + React); Docker Compose single-command start; CI green. Historical detail lives in CHANGELOG.md and git history — do not duplicate it here.
 
-**Phase 2 — Consolidate & Complete: in progress.**
+**Phase 3 / M5 — Proactive assistant: experimental, feature-complete on `phase-3`, not yet released.**
+Off by default (`GMAIL_ENABLED=false`). Built and covered by automated tests with fakes plus the
+real-model extraction eval, but **not yet run end to end against a live Gmail account**: the owner
+deferred the live demo (2026-12-03) to #153, so Gmail ships labelled experimental, like Google Drive.
+Every sub-issue of epic #40 except the stretch #84 (PDF attachments) has landed: schema (#71),
+Gmail OAuth (#72), sync (#73), golden set (#74), pre-filter (#75), extractor + validators (#76),
+planner (#77), scheduler (#78), pipeline (#132), Reminders API (#79), Upcoming panel (#80),
+Gmail card + disconnect & delete (#82), docs + demo (#83), and the audit fixes #141 (no sync
+before connect), #143 (revoked grant → reconnect), #145 (user edits survive re-extraction),
+#146 (Later group). Open follow-ups: #131, #142, #144, #147, #148. Last real-model extraction run
+(2026-12-03, qwen3:14b): amount/currency/due-date accuracy 1.00, false-high reminders 0,
+bill recall 0.88 (misses tracked in #131). Running `docs/demo-gmail-reminders.md` against a
+test inbox (#153) is what removes the experimental label; it does not block `phase-3` → `develop` → `main`.
+Known gaps are listed in ADR-009 "As built".
+
+**Phase 2 — Consolidate & Complete: shipped (v0.6.0).**
 
 Shipped:
 - LLM Wiki layer (`WikiCompiler`, `namespace="wiki"` storage, wiki-first query routing with raw fallback)
@@ -385,7 +490,7 @@ Shipped:
 - Conversation persistence in PostgreSQL (`conversations`/`messages` tables, full CRUD) — chats survive refresh
 - Golden-set RAG evaluation under `tests/eval/`: a fast deterministic gate (expected source ranks first; refusal routing uncited) runs on every `pytest`/CI without Ollama (#35), and the slow DeepEval faithfulness judge runs via `pytest -m eval`
 - ADR-006 (wiki layer), ADR-007 (descoping), docs/research.md; empty `infra/k8s/`/`infra/terraform/` removed; AGENTS.md reduced to a pointer at this file
-- 248 backend tests green, 93% coverage (ruff + mypy clean) — re-verified 2026-12-02; see `docs/AUDIT.md` for the full takeover audit and known runtime issues
+- 868 backend tests green, 94.9% coverage; 207 frontend Vitest tests (ruff + mypy clean) — re-verified 2026-12-03 on `phase-3` after the audit fixes; see `docs/AUDIT.md` for the full takeover audit and known runtime issues
 
 Also shipped since:
 - Frontend consolidation (`App.tsx` 1,159 → ~155 lines; feature hooks under `src/hooks/`), frontend wiring for conversation persistence (load/hydrate/create-lazily/mirror turns), and a delete-conversation UI
@@ -428,7 +533,7 @@ Remaining (v1 polish, evidence-gated):
 - [x] frontend/src/components/SourceCard.tsx (basename + path + `% match` badge; button when `onClick` present)
 - [x] frontend/src/components/ChatMessage.tsx (user vs assistant bubble; `react-markdown` for assistant; SourceCard grid below)
 - [x] frontend/src/components/IngestPanel.tsx (folder-path input + source-type chips + submit; spinner + success/error states)
-- [x] frontend/src/components/Phase2Controls.tsx (wiki compile + watcher controls + status polling)
+- [x] frontend/src/components/Phase2Controls.tsx (wiki compile + watcher controls + status polling; renamed KnowledgeBaseControls.tsx in #159)
 - [x] frontend/src/App.tsx (two-pane shell; health polling; chat list + input; loading placeholder; auto-scroll; inline error messages)
 - [x] frontend/index.html (title = "Personal Copilot")
 - [x] docker-compose.yml final (single-command startup; ARM64-aware; host Ollama)

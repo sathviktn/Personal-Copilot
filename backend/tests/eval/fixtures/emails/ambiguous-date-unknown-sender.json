@@ -1,0 +1,21 @@
+{
+  "id": "ambiguous-date-unknown-sender",
+  "category": "ambiguous_dmy_mdy",
+  "from": "invoices@pixelforge.example",
+  "subject": "Pixelforge invoice — payment due 01/02/2027",
+  "received_at": "2026-12-02T20:00:00+00:00",
+  "body_text": "Invoice PF-5590\n\nDesign retainer — December\nAmount due: $450.00\nPayment due: 01/02/2027\n\nPixelforge Studio",
+  "notes": "Day-first gives 1 Feb 2027, month-first gives 2 Jan 2027; sender is not clearly AU, so confidence must be low (validator 3).",
+  "expected": {
+    "kind": "bill",
+    "payee": "Pixelforge Studio",
+    "amount": "450.00",
+    "currency": "AUD",
+    "due_date": "2027-02-01",
+    "is_autopay": false,
+    "is_paid_receipt": false,
+    "evidence": "Amount due: $450.00\nPayment due: 01/02/2027",
+    "confidence": "low",
+    "dedupe_group": null
+  }
+}

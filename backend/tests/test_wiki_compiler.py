@@ -275,3 +275,41 @@ async def test_wiki_compiler_skips_failed_page_generation() -> None:
 
     page_paths = [page.metadata["file_path"] for page in pages]
     assert page_paths == ["wiki/a.md", "wiki/c.md", "wiki/index.md"]
+
+
+async def test_wiki_page_path_round_trips_to_its_origin_document() -> None:
+    """Citations rely on this: a wiki page's path records its raw source (#157).
+
+    The ``chunks`` table has no metadata column, so the page path itself is
+    the durable record of origin. Generation and citation mapping must use
+    the same two helpers or the mapping silently drifts.
+    """
+    from app.services.wiki_compiler import (
+        WikiCompiler,
+        origin_of_wiki_path,
+        wiki_page_path,
+    )
+
+    pages = await WikiCompiler(llm=FakeWikiLLM()).generate_pages(
+        [
+            Document(
+                page_content="Atlas notes",
+                metadata={"file_path": "projects/atlas-migration.md"},
+            )
+        ]
+    )
+
+    page, index = pages
+    assert page.metadata["file_path"] == wiki_page_path("projects/atlas-migration.md")
+    assert origin_of_wiki_path(page.metadata["file_path"]) == (
+        "projects/atlas-migration.md"
+    )
+    # The index is compiled from every page, so it has no single origin.
+    assert origin_of_wiki_path(index.metadata["file_path"]) is None
+
+
+def test_origin_of_wiki_path_rejects_non_wiki_paths() -> None:
+    from app.services.wiki_compiler import origin_of_wiki_path
+
+    assert origin_of_wiki_path("projects/atlas-migration.md") is None
+    assert origin_of_wiki_path("wiki/") is None

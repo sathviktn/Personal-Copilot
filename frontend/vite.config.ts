@@ -19,11 +19,19 @@ export default defineConfig({
       "/health": backendTarget,
       "/ingest": backendTarget,
       "/google-drive": backendTarget,
+      "/gmail": backendTarget,
       "/wiki": backendTarget,
       "/watcher": backendTarget,
+      // Streamed answers (#167). Listed before "/query" (which would also
+      // match) to document it: http-proxy pipes each chunk through as it
+      // arrives and the dev server never compresses proxied responses, so
+      // tokens reach the browser unbuffered. The backend also sends
+      // `X-Accel-Buffering: no` and `Cache-Control: no-cache`.
+      "/query/stream": backendTarget,
       "/query": backendTarget,
       "/conversations": backendTarget,
       "/sources": backendTarget,
+      "/reminders": backendTarget,
     },
   },
   test: {

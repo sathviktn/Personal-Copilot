@@ -191,7 +191,7 @@ def test_watcher_file_scan_prunes_hidden_directories() -> None:
     """Watcher scans should avoid descending into hidden directories."""
     watcher = (REPO_ROOT / "backend" / "app" / "services" / "watcher.py").read_text()
 
-    assert "os.walk(self.folder_path)" in watcher
+    assert "os.walk(self.folder_path, onerror=raise_walk_error)" in watcher
     assert "dirs[:] =" in watcher
     assert '.rglob("*")' not in watcher
 
@@ -246,10 +246,15 @@ def test_agents_env_example_uses_local_ollama_llm_defaults() -> None:
 
 
 def test_frontend_settings_keep_overlap_below_chunk_size() -> None:
-    """Saved chunk overlap must be clamped below the selected chunk size."""
+    """Saved chunk overlap must be clamped below the effective chunk size.
+
+    Since #160 the effective size is the override or the server default;
+    the behaviour itself is covered by SettingsPage.test.tsx.
+    """
     settings_page = FRONTEND_SETTINGS_PAGE.read_text()
 
-    assert "Math.min(1000, chunkSizeVal - 10)" in settings_page
+    clamp = "Math.min(CHUNK_OVERLAP_MAX, effectiveSize - CHUNK_OVERLAP_GAP)"
+    assert clamp in settings_page
 
 
 def test_frontend_markdown_typography_plugin_is_configured() -> None:

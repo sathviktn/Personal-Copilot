@@ -25,7 +25,17 @@ from langchain_core.documents import Document
 from langchain_ollama import ChatOllama
 
 from app.core.config import settings
+from app.core.database import AsyncSessionLocal
 from app.services.ingestion import IngestService, chunk_documents
+from app.services.reconcile import forget_orphan_wiki_pages
+
+# Re-exported: callers (citations, tests) import the path helpers from here.
+from app.services.wiki_paths import (  # noqa: F401
+    WIKI_INDEX_PATH,
+    WIKI_PATH_PREFIX,
+    origin_of_wiki_path,
+    wiki_page_path,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -107,6 +117,13 @@ class OllamaWikiLLM:
             model=settings.llm_model,
             base_url=settings.ollama_base_url,
             temperature=0,
+            # Without this Ollama uses its default size, which reloads the
+            # model chat is using, and back again afterwards (#158).
+            num_ctx=settings.llm_num_ctx,
+            # Compile makes one call per source file, so hidden thinking
+            # multiplies; the prompt's /no_think marker alone is ignored
+            # by current Ollama (#155).
+            reasoning=False,
         )
         response = await llm.ainvoke(prompt)
         return str(response.content).strip()
@@ -144,8 +161,8 @@ class WikiCompiler:
             return Document(
                 page_content=_okf_page(file_path, markdown, WIKI_PAGE_CONFIDENCE),
                 metadata={
-                    "source": f"wiki/{file_path}",
-                    "file_path": f"wiki/{file_path}",
+                    "source": wiki_page_path(file_path),
+                    "file_path": wiki_page_path(file_path),
                     "source_type": "wiki",
                     "namespace": "wiki",
                     "raw_source": file_path,
@@ -170,6 +187,13 @@ class WikiCompiler:
         pages = await self.generate_pages(raw_docs)
         chunks = chunk_documents(pages, source_type="wiki", namespace="wiki")
         result = await IngestService().ingest_documents(chunks, namespace="wiki")
+        # Storing only replaces pages it regenerated; a page whose original
+        # was deleted (before #175, or while this compile ran) would linger.
+        # Checked against the raw rows in the DB *now*, not the snapshot
+        # this compile started from.
+        async with AsyncSessionLocal() as session:
+            async with session.begin():
+                await forget_orphan_wiki_pages(session, drop_index=False)
         return {"status": "ok", "pages": len(pages), "chunks": result["chunks"]}
 
     @staticmethod
@@ -191,8 +215,8 @@ class WikiCompiler:
         return Document(
             page_content=_okf_page("index.md", content, confidence="high"),
             metadata={
-                "source": "wiki/index.md",
-                "file_path": "wiki/index.md",
+                "source": WIKI_INDEX_PATH,
+                "file_path": WIKI_INDEX_PATH,
                 "source_type": "wiki",
                 "namespace": "wiki",
             },

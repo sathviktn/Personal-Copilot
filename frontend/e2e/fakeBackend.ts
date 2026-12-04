@@ -11,6 +11,18 @@
  * Postgres. The backend's RAG behaviour already has its own pytest suite;
  * this layer exists to prove the *browser* wiring end to end.
  *
+ * `POST /query/stream` (#167) answers with a real Server-Sent Events body:
+ * two `status` events, the answer split into word `token` events, then
+ * `done`. `route.fulfill` delivers the body in one piece, so this proves
+ * the browser parses the protocol and renders/persists the final answer;
+ * the token-by-token timing itself is covered by the Vitest suites.
+ *
+ * Specs can seed persisted conversations (`options.conversations`, #186):
+ * `GET /conversations` lists them with their real `message_count`,
+ * `GET /conversations/{id}` returns their seeded history (empty unless a
+ * spec gives `messages`, #188), and `DELETE /conversations/{id}` removes
+ * one and records its id in `log.deleted`.
+ *
  * The fake records what the UI sent (uploaded file names, query bodies) so
  * specs can assert the request contract, and it fails loudly (HTTP 599 +
  * `unexpected`) on any backend call it doesn't know about.
@@ -27,6 +39,8 @@ const BACKEND_PREFIXES = [
   "/query",
   "/conversations",
   "/sources",
+  "/reminders",
+  "/gmail",
 ];
 
 /** Canned answer + citation the fake returns for every `/query`. */
@@ -39,10 +53,30 @@ export interface FakeAnswer {
 export interface FakeBackendLog {
   /** File names sent in multipart `POST /ingest/upload` bodies. */
   uploadedFiles: string[];
-  /** Parsed JSON bodies of every `POST /query`. */
+  /** Parsed JSON bodies of every `POST /query` and `POST /query/stream`. */
   queries: Record<string, unknown>[];
+  /** Which query endpoint each entry of `queries` went to. */
+  queryPaths: string[];
+  /** Bodies of every `POST /conversations/{id}/messages`. */
+  persisted: { role: string; content: string }[];
+  /** Ids sent to `DELETE /conversations/{id}`. */
+  deleted: string[];
   /** Backend calls the fake had no handler for (`METHOD /path`). */
   unexpected: string[];
+}
+
+/** A persisted conversation to seed the sidebar with. */
+export interface FakeConversation {
+  id: string;
+  title: string;
+  /** Saved history returned on read; empty when omitted. */
+  messages?: { role: "user" | "assistant"; content: string }[];
+}
+
+/** Optional state for {@link installFakeBackend}. */
+export interface FakeBackendOptions {
+  /** Conversations `GET /conversations` returns, most recent first. */
+  conversations?: FakeConversation[];
 }
 
 const NOW = "2026-12-03T00:00:00Z";
@@ -61,6 +95,22 @@ function isBackendPath(pathname: string): boolean {
   );
 }
 
+/** Encode one Server-Sent Event the way the backend does. */
+function sse(event: string, data: unknown): string {
+  return `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+}
+
+/** The full `/query/stream` body for `answer`: status, word tokens, done. */
+function streamBody(answer: FakeAnswer): string {
+  const tokens = answer.answer.match(/\S+\s*/g) ?? [];
+  return [
+    sse("status", { stage: "searching" }),
+    sse("status", { stage: "answering" }),
+    ...tokens.map((text) => sse("token", { text })),
+    sse("done", answer),
+  ].join("");
+}
+
 /** Pull `filename="…"` values out of a multipart body. */
 function multipartFileNames(request: Request): string[] {
   const body = request.postDataBuffer()?.toString("latin1") ?? "";
@@ -73,6 +123,7 @@ function multipartFileNames(request: Request): string[] {
  * Args:
  *   page: The Playwright page to intercept.
  *   answer: What `/query` should return.
+ *   options: Seeded conversations (none by default).
  *
  * Returns:
  *   A live log of what the UI sent.
@@ -80,8 +131,17 @@ function multipartFileNames(request: Request): string[] {
 export async function installFakeBackend(
   page: Page,
   answer: FakeAnswer,
+  options: FakeBackendOptions = {},
 ): Promise<FakeBackendLog> {
-  const log: FakeBackendLog = { uploadedFiles: [], queries: [], unexpected: [] };
+  const log: FakeBackendLog = {
+    uploadedFiles: [],
+    queries: [],
+    queryPaths: [],
+    persisted: [],
+    deleted: [],
+    unexpected: [],
+  };
+  let conversations = [...(options.conversations ?? [])];
   // Ingest lifecycle: idle → (upload) → running for one poll → done.
   let ingestPolls = 0;
   let messageSeq = 0;
@@ -103,12 +163,29 @@ export async function installFakeBackend(
           return json(route, { state: "idle", folder_path: null, last_event_path: null, error: null });
         case "GET /sources":
           return json(route, { sources: [] });
+        // The shell polls reminders for the sidebar badge (#80); none here.
+        case "GET /reminders":
+          return json(route, { reminders: [] });
+        // Default config: Gmail off, so every /gmail route 404s and the
+        // shell hides Upcoming (#159).
+        case "GET /gmail/status":
+          return json(route, { detail: "Not Found" }, 404);
         case "GET /google-drive/status":
           return json(route, { connected: false, token_path: "" });
         case "GET /conversations":
-          return json(route, { conversations: [] });
+          return json(route, {
+            conversations: conversations.map(({ id, title, messages = [] }) => ({
+              id,
+              title,
+              updated_at: NOW,
+              message_count: messages.length,
+            })),
+          });
         case "POST /conversations":
           return json(route, { id: "conv-e2e", title: "New chat", updated_at: NOW, message_count: 0 });
+        // Settings reads the server chunk defaults (#160).
+        case "GET /ingest/defaults":
+          return json(route, { chunk_size: 400, chunk_overlap: 50 });
         case "POST /ingest/upload":
           log.uploadedFiles.push(...multipartFileNames(request));
           ingestPolls = 0;
@@ -131,19 +208,49 @@ export async function installFakeBackend(
             documents_done: running ? 0 : files.length,
             chunks: running ? 0 : files.length * 3,
             files: running ? [] : files,
+            failed: 0,
             error: null,
           });
         }
         case "POST /query":
           log.queries.push(request.postDataJSON() as Record<string, unknown>);
+          log.queryPaths.push(pathname);
           return json(route, answer);
+        case "POST /query/stream":
+          log.queries.push(request.postDataJSON() as Record<string, unknown>);
+          log.queryPaths.push(pathname);
+          return route.fulfill({
+            status: 200,
+            contentType: "text/event-stream",
+            headers: { "cache-control": "no-cache", "x-accel-buffering": "no" },
+            body: streamBody(answer),
+          });
       }
 
       // `POST /conversations/{id}/messages` — persist and echo.
       if (method === "POST" && /^\/conversations\/[^/]+\/messages$/.test(pathname)) {
         const body = request.postDataJSON() as { role: string; content: string };
+        log.persisted.push(body);
         messageSeq += 1;
         return json(route, { id: `msg-${messageSeq}`, sources: [], created_at: NOW, ...body });
+      }
+
+      // Seeded conversations: seeded history on read, removal on delete.
+      const conversationMatch = /^\/conversations\/([^/]+)$/.exec(pathname);
+      const seeded = conversations.find((c) => c.id === conversationMatch?.[1]);
+      if (seeded && method === "GET") {
+        const messages = (seeded.messages ?? []).map((message, i) => ({
+          id: `${seeded.id}-msg-${i + 1}`,
+          sources: [],
+          created_at: NOW,
+          ...message,
+        }));
+        return json(route, { id: seeded.id, title: seeded.title, created_at: NOW, messages });
+      }
+      if (seeded && method === "DELETE") {
+        log.deleted.push(seeded.id);
+        conversations = conversations.filter((c) => c.id !== seeded.id);
+        return route.fulfill({ status: 204, body: "" });
       }
 
       log.unexpected.push(key);

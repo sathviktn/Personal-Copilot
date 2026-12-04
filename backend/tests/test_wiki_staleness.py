@@ -28,7 +28,11 @@ async def _seed(*rows: tuple[str, datetime]) -> None:
                 session.add(
                     ChunkRecord(
                         id=uuid4(),
-                        file_path=f"{namespace}/{i}.md",
+                        # Every compile writes the corpus index; a wiki
+                        # without one lost a page since (#175).
+                        file_path="wiki/index.md"
+                        if namespace == "wiki"
+                        else f"{namespace}/{i}.md",
                         chunk_index=0,
                         namespace=namespace,
                         indexed_at=indexed_at,

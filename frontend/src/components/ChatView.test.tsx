@@ -66,6 +66,7 @@ function renderChat(overrides: Partial<ChatViewProps> = {}) {
     onInputChange: vi.fn(),
     onModeChange: vi.fn(),
     onSend: vi.fn(),
+    onStop: vi.fn(),
     onToggleIngestMenu: vi.fn(),
     onCloseIngestMenu: vi.fn(),
     onCloseEmptyUploadMenu: vi.fn(),
@@ -78,7 +79,7 @@ function renderChat(overrides: Partial<ChatViewProps> = {}) {
 }
 
 const composer = () =>
-  screen.getByPlaceholderText("Ask a question. Enter sends, Shift+Enter adds a line.");
+  screen.getByPlaceholderText("Ask a question. Shift+Enter for a new line.");
 
 describe("ChatView", () => {
   afterEach(() => {
@@ -90,6 +91,41 @@ describe("ChatView", () => {
     renderChat();
     expect(screen.getByText("Ask anything about your documents")).toBeVisible();
     expect(screen.getByRole("button", { name: /^Upload$/ })).toBeVisible();
+  });
+
+  it("says the history is loading instead of showing an empty chat (#188)", () => {
+    renderChat({
+      conversation: {
+        id: "c3",
+        title: "Saved chat",
+        messages: [],
+        artifacts: [],
+        backendId: "c3",
+        hydrated: false,
+        messageCount: 4,
+      },
+    });
+    expect(screen.getByRole("status")).toHaveTextContent("Loading messages");
+    expect(screen.queryByText("Ask anything about your documents")).not.toBeInTheDocument();
+  });
+
+  it("says when a saved chat's history could not load (#188)", () => {
+    renderChat({
+      conversation: {
+        id: "c3",
+        title: "Saved chat",
+        messages: [],
+        artifacts: [],
+        backendId: "c3",
+        hydrated: false,
+        messageCount: 4,
+        loadFailed: true,
+      },
+    });
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Couldn't load this chat's messages",
+    );
+    expect(screen.queryByText("Ask anything about your documents")).not.toBeInTheDocument();
   });
 
   it("falls back to a 'New chat' title when no conversation is active", () => {
@@ -109,13 +145,44 @@ describe("ChatView", () => {
     expect(screen.queryByText("Ask anything about your documents")).not.toBeInTheDocument();
   });
 
-  it("shows a placeholder bubble and locks the composer while loading", () => {
+  it("announces an accessible waiting status and locks the composer while loading", () => {
     renderChat({ conversation: answeredConversation, loading: true, input: "next" });
 
-    expect(screen.getByText("...")).toBeInTheDocument();
+    // #160: a labelled live region, not a bare "..." bubble.
+    expect(screen.getByRole("status")).toHaveTextContent("Searching your documents…");
+    expect(screen.queryByText("...")).not.toBeInTheDocument();
     expect(composer()).toBeDisabled();
     expect(screen.getByRole("combobox")).toBeDisabled();
-    expect(screen.getByRole("button", { name: /Send/ })).toBeDisabled();
+    // #167: while an answer is in flight Send becomes Stop.
+    expect(screen.queryByRole("button", { name: /Send/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Stop/ })).toBeEnabled();
+  });
+
+  it("Stop calls onStop while an answer is in flight", async () => {
+    const props = renderChat({ conversation: answeredConversation, loading: true });
+
+    await userEvent.click(screen.getByRole("button", { name: /Stop/ }));
+
+    expect(props.onStop).toHaveBeenCalledTimes(1);
+  });
+
+  it("names the step before the first token: searching, then writing", () => {
+    renderChat({ conversation: answeredConversation, loading: true, waitingStatus: "answering" });
+    expect(screen.getByRole("status")).toHaveTextContent("Writing the answer…");
+    cleanup();
+
+    renderChat({ conversation: answeredConversation, loading: true, waitingStatus: "searching" });
+    expect(screen.getByRole("status")).toHaveTextContent("Searching your documents…");
+  });
+
+  it("hides the waiting status once tokens are streaming in", () => {
+    renderChat({ conversation: answeredConversation, loading: true, waitingStatus: null });
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  });
+
+  it("shows no waiting status when idle", () => {
+    renderChat({ conversation: answeredConversation });
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
   });
 
   it("disables Send for whitespace-only input", () => {

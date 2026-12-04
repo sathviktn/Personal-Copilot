@@ -1,18 +1,30 @@
 /**
  * Top-level shell for the Personal Copilot UI.
  *
- * Phase 1 now uses a three-pane assistant layout:
+ * A three-pane assistant layout:
  *
  *   - Left rail (`Sidebar`): new chat button, conversation list, health,
- *     and the Sources/Settings view switch.
- *   - Center (`ChatView` / `SettingsPage` / `SourcesPanel`): transcript +
- *     composer, settings, or the multi-source dashboard.
+ *     the Upcoming/Sources/Settings view switch and the Knowledge base
+ *     controls. Upcoming only appears when the backend has Gmail enabled.
+ *   - Center (`ChatView` / `SettingsPage` / `SourcesPanel` /
+ *     `UpcomingPanel`): transcript + composer, settings, the multi-source
+ *     dashboard, or the bill-reminder panel (#80).
  *   - Right rail (`ArtifactPanel`): ingest control and artifacts from
- *     folders selected in the active conversation.
+ *     folders selected in the active conversation; collapsed to a slim
+ *     toggle while the chat has none (`useArtifactPane`).
+ *
+ * Responsive shell (#159): below `lg` the sidebar becomes a drawer opened
+ * from a top bar's menu button, and below `xl` the open Artifacts pane
+ * overlays the chat, so the transcript and composer keep the full width
+ * at tablet (~800 px) and phone (~390 px) sizes without horizontal scroll.
+ * From `lg` up the sidebar can collapse to an icon rail (#186,
+ * `useSidebarCollapsed`); the drawer below `lg` always shows it in full.
  *
  * The shell is deliberately thin: feature state lives in the hooks under
  * `src/hooks/` (`useChat`, `useHealth`, `useSettings`, `useGoogleDrive`,
- * `useSources`, `useToasts`) and the panes are presentational components.
+ * `useSources`, `useReminders`, `useToasts`, `useArtifactPane`,
+ * `useSidebarCollapsed`) and the panes are
+ * presentational components.
  * App only owns cross-cutting UI glue — the view switch, the two
  * upload-menu popovers (which both the chat pane and the Drive flow need
  * to close), and the shared `IngestPanel` imperative handle.
@@ -24,7 +36,8 @@
  * Sources dashboard is a separate, durable, global concept — connecting a
  * folder there is independent of which chat (if any) is open.
  */
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { FileText, Menu } from "lucide-react";
 import type { IngestStatus } from "./api/client";
 import { ArtifactPanel } from "./components/ArtifactPanel";
 import { ChatView } from "./components/ChatView";
@@ -34,10 +47,15 @@ import { SettingsPage } from "./components/SettingsPage";
 import { Sidebar } from "./components/Sidebar";
 import { SourcesPanel } from "./components/SourcesPanel";
 import { ToastStack } from "./components/ToastStack";
+import { UpcomingPanel } from "./components/UpcomingPanel";
+import { useArtifactPane } from "./hooks/useArtifactPane";
 import { useChat } from "./hooks/useChat";
+import { useGmail } from "./hooks/useGmail";
 import { GOOGLE_DRIVE_ENABLED, useGoogleDrive } from "./hooks/useGoogleDrive";
 import { useHealth } from "./hooks/useHealth";
+import { useReminders } from "./hooks/useReminders";
 import { useSettings } from "./hooks/useSettings";
+import { useSidebarCollapsed } from "./hooks/useSidebarCollapsed";
 import { useSources } from "./hooks/useSources";
 import { useToasts } from "./hooks/useToasts";
 
@@ -46,31 +64,67 @@ import { useToasts } from "./hooks/useToasts";
  * view switch, upload-menu popovers, and the shared IngestPanel handle.
  */
 function App() {
-  const [view, setView] = useState<"chat" | "settings" | "sources">("chat");
+  const [view, setView] = useState<
+    "chat" | "settings" | "sources" | "upcoming"
+  >("chat");
   const [ingestMenuOpen, setIngestMenuOpen] = useState(false);
   const [emptyUploadMenuOpen, setEmptyUploadMenuOpen] = useState(false);
   const ingestPanelRef = useRef<IngestPanelHandle | null>(null);
+  // Small-screen sidebar drawer; ignored (always shown) from `lg` up.
+  const [navOpen, setNavOpen] = useState(false);
+  // Wide-screen icon rail (#186); never collapsed below lg (drawer layout).
+  const sidebar = useSidebarCollapsed();
 
   const health = useHealth();
   const { settings, dark, saveSettings, toggleTheme } = useSettings();
   const chat = useChat();
   const toasts = useToasts();
   const sources = useSources(toasts.pushToast);
+  // Polls from the shell (not from the panel) so the sidebar badge stays
+  // current while the user is in chat.
+  const reminders = useReminders(toasts.pushToast);
+  // Only the enabled/disabled signal is used here: a 404 from
+  // `/gmail/status` means GMAIL_ENABLED=false, so Upcoming is hidden. Before
+  // the first answer (or while the backend is down) `status` is null too,
+  // which keeps the experimental feature out of sight until it's confirmed.
+  const gmail = useGmail(toasts.pushToast);
+  const upcomingEnabled = gmail.status !== null;
+  const artifacts = chat.activeConversation?.artifacts ?? [];
+  const artifactPane = useArtifactPane(chat.activeId, artifacts.length);
   const drive = useGoogleDrive(ingestPanelRef, () => {
-    // A Drive upload starts from the modal; close any menus behind it.
+    // A Drive upload starts from the modal; close any menus behind it and
+    // show the pane so its progress is visible.
     setIngestMenuOpen(false);
     setEmptyUploadMenuOpen(false);
+    artifactPane.setOpen(true);
   });
+
+  // Escape closes the drawer: its backdrop covers the menu button, so
+  // keyboard users need a way out that isn't a pointer tap.
+  useEffect(() => {
+    if (!navOpen) return;
+    function onKey(event: KeyboardEvent) {
+      if (event.key === "Escape") setNavOpen(false);
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [navOpen]);
+
+  /** Switch the main view and close the small-screen drawer. */
+  function showView(next: typeof view) {
+    setView(next);
+    setNavOpen(false);
+  }
 
   function handleNewChat() {
     const created = chat.newChat();
-    setView("chat");
+    showView("chat");
     if (created) setEmptyUploadMenuOpen(false);
   }
 
   function handleSelectConversation(id: string) {
     chat.selectConversation(id);
-    setView("chat");
+    showView("chat");
   }
 
   /** Empty-state "Upload" button: toggle the local menu, close other popovers. */
@@ -87,29 +141,98 @@ function App() {
   }
 
   return (
-    <div className={dark ? "flex h-screen w-screen bg-neutral-950 text-neutral-100" : "flex h-screen w-screen bg-neutral-100 text-neutral-900"}>
-      <Sidebar
-        theme={settings.theme}
-        health={health}
-        conversations={chat.conversations}
-        activeId={chat.activeId}
-        view={view}
-        googleDriveEnabled={GOOGLE_DRIVE_ENABLED}
-        onToggleTheme={toggleTheme}
-        onNewChat={handleNewChat}
-        onOpenGoogleDrive={drive.openModal}
-        onSelectConversation={handleSelectConversation}
-        onDeleteConversation={(id) => void chat.deleteConversation(id)}
-        onToggleSettings={() => setView(view === "settings" ? "chat" : "settings")}
-        onToggleSources={() => setView(view === "sources" ? "chat" : "sources")}
-      />
+    // h-dvh + w-full (not h-screen/w-screen): no overflow from mobile browser
+    // chrome or a vertical scrollbar, so the page never scrolls sideways.
+    <div className={dark ? "flex h-dvh w-full overflow-hidden bg-neutral-950 text-neutral-100" : "flex h-dvh w-full overflow-hidden bg-neutral-100 text-neutral-900"}>
+      {navOpen && (
+        // Drawer backdrop (small screens only); clicking it closes the menu.
+        <button
+          type="button"
+          tabIndex={-1}
+          aria-label="Close menu"
+          onClick={() => setNavOpen(false)}
+          className="fixed inset-0 z-30 bg-black/40 lg:hidden"
+        />
+      )}
+      <div
+        id="app-sidebar"
+        className={
+          navOpen
+            ? "fixed inset-y-0 left-0 z-40 flex shadow-xl lg:static lg:z-auto lg:shadow-none"
+            : "hidden lg:flex"
+        }
+      >
+        <Sidebar
+          theme={settings.theme}
+          health={health}
+          conversations={chat.conversations}
+          activeId={chat.activeId}
+          view={view}
+          googleDriveEnabled={GOOGLE_DRIVE_ENABLED}
+          onToggleTheme={toggleTheme}
+          onNewChat={handleNewChat}
+          onOpenGoogleDrive={drive.openModal}
+          onSelectConversation={handleSelectConversation}
+          onDeleteConversation={(id) => void chat.deleteConversation(id)}
+          onToggleSettings={() => showView(view === "settings" ? "chat" : "settings")}
+          onToggleSources={() => showView(view === "sources" ? "chat" : "sources")}
+          onToggleUpcoming={() => showView(view === "upcoming" ? "chat" : "upcoming")}
+          attentionCount={
+            reminders.groups.due.length + reminders.groups.needsReview.length
+          }
+          upcomingEnabled={upcomingEnabled}
+          collapsed={sidebar.collapsed}
+          onToggleCollapsed={sidebar.collapsible ? sidebar.toggle : undefined}
+        />
+      </div>
 
       <main className={dark ? "flex min-w-0 flex-1 flex-col bg-neutral-950" : "flex min-w-0 flex-1 flex-col bg-white"}>
+        <header
+          className={
+            dark
+              ? "flex items-center gap-2 border-b border-neutral-800 px-3 py-2 lg:hidden"
+              : "flex items-center gap-2 border-b border-neutral-200 px-3 py-2 lg:hidden"
+          }
+        >
+          <button
+            type="button"
+            onClick={() => setNavOpen((open) => !open)}
+            aria-label="Open menu"
+            aria-expanded={navOpen}
+            aria-controls="app-sidebar"
+            className={
+              dark
+                ? "rounded-md p-1.5 text-neutral-300 hover:bg-neutral-800"
+                : "rounded-md p-1.5 text-neutral-600 hover:bg-neutral-100"
+            }
+          >
+            <Menu size={18} />
+          </button>
+          {/* Not a heading: the sidebar's h1 is the page title. */}
+          <span className="text-sm font-semibold">Personal Copilot</span>
+          {!artifactPane.open && (
+            // Phones have no collapsed rail; this is the way back to the pane.
+            <button
+              type="button"
+              onClick={() => artifactPane.setOpen(true)}
+              aria-label="Show artifacts"
+              aria-expanded={false}
+              className={
+                dark
+                  ? "ml-auto rounded-md p-1.5 text-neutral-300 hover:bg-neutral-800 md:hidden"
+                  : "ml-auto rounded-md p-1.5 text-neutral-600 hover:bg-neutral-100 md:hidden"
+              }
+            >
+              <FileText size={18} />
+            </button>
+          )}
+        </header>
         {view === "settings" && (
           <SettingsPage
             settings={settings}
             onSave={saveSettings}
             onClose={() => setView("chat")}
+            onToast={toasts.pushToast}
           />
         )}
         {view === "sources" && (
@@ -125,11 +248,23 @@ function App() {
             onClose={() => setView("chat")}
           />
         )}
-        {view === "chat" && (
+        {view === "upcoming" && upcomingEnabled && (
+          <UpcomingPanel
+            groups={reminders.groups}
+            loading={reminders.loading}
+            error={reminders.error}
+            theme={settings.theme}
+            onAct={reminders.act}
+            onClose={() => setView("chat")}
+          />
+        )}
+        {/* If Gmail turns off while Upcoming is open, fall back to chat. */}
+        {(view === "chat" || (view === "upcoming" && !upcomingEnabled)) && (
           <ChatView
             conversation={chat.activeConversation}
             theme={settings.theme}
             loading={chat.loading}
+            waitingStatus={chat.streamStatus}
             input={chat.input}
             mode={chat.mode}
             scrollRef={chat.scrollRef}
@@ -140,6 +275,7 @@ function App() {
             onInputChange={chat.setInput}
             onModeChange={chat.setMode}
             onSend={chat.sendMessage}
+            onStop={chat.stopGeneration}
             onToggleIngestMenu={() => setIngestMenuOpen((open) => !open)}
             onCloseIngestMenu={() => setIngestMenuOpen(false)}
             onCloseEmptyUploadMenu={() => setEmptyUploadMenuOpen(false)}
@@ -150,7 +286,9 @@ function App() {
       </main>
 
       <ArtifactPanel
-        artifacts={chat.activeConversation?.artifacts ?? []}
+        artifacts={artifacts}
+        open={artifactPane.open}
+        onOpenChange={artifactPane.setOpen}
         onIngestComplete={handleIngestComplete}
         ingestPanelRef={ingestPanelRef}
         chunkSize={settings.chunkSize}

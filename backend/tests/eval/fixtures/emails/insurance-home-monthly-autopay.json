@@ -1,0 +1,20 @@
+{
+  "id": "insurance-home-monthly-autopay",
+  "category": "insurance_renewal",
+  "from": "noreply@kookaburra-insure.example.com.au",
+  "subject": "Upcoming monthly premium — home & contents",
+  "received_at": "2026-12-04T08:00:00+11:00",
+  "body_text": "Hi Morgan,\n\nA reminder that your monthly home & contents premium of $86.15 will be debited from your card ending 4242 on 14 December 2026.\n\nYou don't need to do anything.\n\nKookaburra Insure",
+  "expected": {
+    "kind": "bill",
+    "payee": "Kookaburra Insure",
+    "amount": "86.15",
+    "currency": "AUD",
+    "due_date": "2026-12-14",
+    "is_autopay": true,
+    "is_paid_receipt": false,
+    "evidence": "monthly home & contents premium of $86.15 will be debited from your card ending 4242 on 14 December 2026",
+    "confidence": "high",
+    "dedupe_group": null
+  }
+}

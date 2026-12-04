@@ -1,5 +1,5 @@
 /**
- * Regression tests for the Phase 2 sidebar controls.
+ * Regression tests for the sidebar Knowledge base controls (wiki compile + folder watcher).
  *
  * These tests cover polling edge cases that are hard to see manually:
  * transient API failures should not leave stale error text once later
@@ -13,7 +13,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { api } from "../api/client";
 import type { WatcherStatus, WikiStatus } from "../api/client";
-import { Phase2Controls } from "./Phase2Controls";
+import { KnowledgeBaseControls } from "./KnowledgeBaseControls";
 
 const wikiStatus: WikiStatus = {
   state: "idle",
@@ -30,7 +30,7 @@ const watcherStatus: WatcherStatus = {
   error: null,
 };
 
-describe("Phase2Controls", () => {
+describe("KnowledgeBaseControls", () => {
   afterEach(() => {
     vi.useRealTimers();
     cleanup();
@@ -43,15 +43,15 @@ describe("Phase2Controls", () => {
       .mockResolvedValue(wikiStatus);
     vi.spyOn(api, "watcherStatus").mockResolvedValue(watcherStatus);
 
-    render(<Phase2Controls />);
+    render(<KnowledgeBaseControls />);
 
-    expect(await screen.findByText("Phase 2 status unavailable")).toBeVisible();
+    expect(await screen.findByText("Knowledge base status unavailable")).toBeVisible();
 
-    await userEvent.click(screen.getByTitle("Refresh Phase 2 status"));
+    await userEvent.click(screen.getByTitle("Refresh status"));
 
     await waitFor(() =>
       expect(
-        screen.queryByText("Phase 2 status unavailable"),
+        screen.queryByText("Knowledge base status unavailable"),
       ).not.toBeInTheDocument(),
     );
   });
@@ -64,22 +64,46 @@ describe("Phase2Controls", () => {
       .mockResolvedValueOnce(watcherStatus)
       .mockResolvedValue(watcherStatus);
 
-    render(<Phase2Controls />);
+    render(<KnowledgeBaseControls />);
 
-    expect(await screen.findByTitle("Refresh Phase 2 status")).toBeVisible();
+    expect(await screen.findByTitle("Refresh status")).toBeVisible();
 
-    await userEvent.click(screen.getByTitle("Refresh Phase 2 status"));
+    await userEvent.click(screen.getByTitle("Refresh status"));
 
-    expect(await screen.findByText("Phase 2 status unavailable")).toBeVisible();
+    expect(await screen.findByText("Knowledge base status unavailable")).toBeVisible();
+  });
+
+  it("names the panel for what it does, not an internal milestone (#159)", async () => {
+    vi.spyOn(api, "wikiStatus").mockResolvedValue(wikiStatus);
+    vi.spyOn(api, "watcherStatus").mockResolvedValue(watcherStatus);
+
+    render(<KnowledgeBaseControls />);
+
+    expect(
+      await screen.findByRole("heading", { name: "Knowledge base" }),
+    ).toBeVisible();
+    expect(screen.getByRole("button", { name: "Refresh status" })).toBeVisible();
+  });
+
+  it("reports a failed action without milestone jargon", async () => {
+    vi.spyOn(api, "wikiStatus").mockResolvedValue(wikiStatus);
+    vi.spyOn(api, "watcherStatus").mockResolvedValue(watcherStatus);
+    // A non-Error rejection exercises the generic fallback message.
+    vi.spyOn(api, "compileWiki").mockRejectedValue("boom");
+
+    render(<KnowledgeBaseControls />);
+    await userEvent.click(await screen.findByRole("button", { name: /Compile wiki/ }));
+
+    expect(await screen.findByText("Action failed")).toBeVisible();
   });
 
   it("does not show google drive controls while the feature is gated off", async () => {
     vi.spyOn(api, "wikiStatus").mockResolvedValue(wikiStatus);
     vi.spyOn(api, "watcherStatus").mockResolvedValue(watcherStatus);
 
-    render(<Phase2Controls />);
+    render(<KnowledgeBaseControls />);
 
-    expect(await screen.findByText("Phase 2")).toBeVisible();
+    expect(await screen.findByText("Knowledge base")).toBeVisible();
     expect(screen.queryByText("Google Drive")).not.toBeInTheDocument();
   });
 
@@ -94,7 +118,7 @@ describe("Phase2Controls", () => {
     );
     vi.spyOn(api, "watcherStatus").mockResolvedValue(watcherStatus);
 
-    render(<Phase2Controls />);
+    render(<KnowledgeBaseControls />);
 
     await vi.advanceTimersByTimeAsync(3000);
 
@@ -116,7 +140,7 @@ describe("Phase2Controls", () => {
     });
     vi.spyOn(api, "watcherStatus").mockResolvedValue(watcherStatus);
 
-    render(<Phase2Controls />);
+    render(<KnowledgeBaseControls />);
 
     const hint = await screen.findByRole("note");
     expect(hint).toHaveTextContent("Wiki is out of date");
@@ -132,7 +156,7 @@ describe("Phase2Controls", () => {
     });
     vi.spyOn(api, "watcherStatus").mockResolvedValue(watcherStatus);
 
-    render(<Phase2Controls />);
+    render(<KnowledgeBaseControls />);
 
     expect(await screen.findByRole("note")).toHaveTextContent("not compiled yet");
   });
@@ -145,7 +169,7 @@ describe("Phase2Controls", () => {
     ]) {
       vi.spyOn(api, "wikiStatus").mockResolvedValue(status);
       vi.spyOn(api, "watcherStatus").mockResolvedValue(watcherStatus);
-      render(<Phase2Controls />);
+      render(<KnowledgeBaseControls />);
       await screen.findAllByText(status.state);
       expect(screen.queryByRole("note")).not.toBeInTheDocument();
       cleanup();
