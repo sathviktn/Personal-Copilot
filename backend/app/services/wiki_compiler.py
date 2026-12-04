@@ -25,7 +25,17 @@ from langchain_core.documents import Document
 from langchain_ollama import ChatOllama
 
 from app.core.config import settings
+from app.core.database import AsyncSessionLocal
 from app.services.ingestion import IngestService, chunk_documents
+from app.services.reconcile import forget_orphan_wiki_pages
+
+# Re-exported: callers (citations, tests) import the path helpers from here.
+from app.services.wiki_paths import (  # noqa: F401
+    WIKI_INDEX_PATH,
+    WIKI_PATH_PREFIX,
+    origin_of_wiki_path,
+    wiki_page_path,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -48,34 +58,6 @@ Document text:
 
 # LLM-synthesized content is never "high" confidence — see module docstring.
 WIKI_PAGE_CONFIDENCE = "medium"
-
-# Every wiki page path is ``wiki/<raw source path>``. The ``chunks`` table
-# keeps typed columns only (no metadata blob, ADR-003), so this prefix is
-# the durable record of which user document a page was compiled from;
-# citations map it back with :func:`origin_of_wiki_path` (#157).
-WIKI_PATH_PREFIX = "wiki/"
-WIKI_INDEX_PATH = f"{WIKI_PATH_PREFIX}index.md"
-
-
-def wiki_page_path(raw_source: str) -> str:
-    """Return the stored path of the wiki page compiled from ``raw_source``."""
-    return f"{WIKI_PATH_PREFIX}{raw_source}"
-
-
-def origin_of_wiki_path(file_path: str) -> str | None:
-    """Return the raw document a wiki page was compiled from, if it has one.
-
-    Args:
-        file_path: A stored chunk path such as ``wiki/projects/atlas.md``.
-
-    Returns:
-        The original path (``projects/atlas.md``), or ``None`` for the
-        corpus index (built from every page, so no single origin) and for
-        paths that are not wiki pages at all.
-    """
-    if file_path == WIKI_INDEX_PATH or not file_path.startswith(WIKI_PATH_PREFIX):
-        return None
-    return file_path[len(WIKI_PATH_PREFIX) :] or None
 
 
 def okf_id(raw_source: str) -> str:
@@ -205,6 +187,13 @@ class WikiCompiler:
         pages = await self.generate_pages(raw_docs)
         chunks = chunk_documents(pages, source_type="wiki", namespace="wiki")
         result = await IngestService().ingest_documents(chunks, namespace="wiki")
+        # Storing only replaces pages it regenerated; a page whose original
+        # was deleted (before #175, or while this compile ran) would linger.
+        # Checked against the raw rows in the DB *now*, not the snapshot
+        # this compile started from.
+        async with AsyncSessionLocal() as session:
+            async with session.begin():
+                await forget_orphan_wiki_pages(session, drop_index=False)
         return {"status": "ok", "pages": len(pages), "chunks": result["chunks"]}
 
     @staticmethod

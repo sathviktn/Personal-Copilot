@@ -11,6 +11,14 @@ is reported as a failed artifact instead of aborting the whole folder.
 
 Phase 2 also stamps ``file_hash`` and ``namespace`` so raw and wiki rows can
 live in the same table while future optimisations can skip unchanged files.
+
+Ownership (#175): a file's rows are replaced or deleted only within its
+owner, ``source_id`` (NULL for one-off ``/ingest`` folders and uploads), so
+two sources that both hold ``notes.md`` never overwrite each other. A file
+that can no longer be read or parsed loses its old rows. Removing files
+that left the folder altogether is :mod:`app.services.reconcile`'s job; a
+source sync lists the folder strictly (``present`` in the result) so the
+caller can reconcile against it.
 """
 
 import asyncio
@@ -19,13 +27,14 @@ import logging
 from collections.abc import Awaitable, Callable, Iterable, Sequence
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import TypeVar
+from typing import Any, TypeVar
 from uuid import UUID
 
 from langchain_core.documents import Document
 from langchain_ollama import OllamaEmbeddings
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from sqlalchemy import delete
+from sqlalchemy.exc import SQLAlchemyError
 
 from app.connectors.base import AsyncSourceConnector, connector_from_source
 from app.connectors.local_folder import LocalFolderConnector
@@ -33,6 +42,7 @@ from app.core.config import settings
 from app.core.database import AsyncSessionLocal
 from app.models.chunk import ChunkRecord
 from app.models.schemas import LocalSourceConfig, SourceConfig
+from app.services.reconcile import forget_orphan_wiki_pages
 
 logger = logging.getLogger(__name__)
 
@@ -223,6 +233,13 @@ def _file_result(file_path: str, chunks: int = 0, error: str | None = None) -> d
     }
 
 
+def _owned_by(source_id: UUID | None) -> Any:
+    """WHERE clause for rows owned by ``source_id`` (NULL = no source)."""
+    if source_id is None:
+        return ChunkRecord.source_id.is_(None)
+    return ChunkRecord.source_id == source_id
+
+
 def _summarize_file_results(file_results: list[dict]) -> dict:
     """Fold per-file results into the service's ``{status, documents, ...}``."""
     ingested = [item for item in file_results if item["status"] == "ingested"]
@@ -253,31 +270,82 @@ class IngestService:
         chunk_overlap: int | None = None,
         source_id: UUID | None = None,
     ) -> dict:
-        """Load, chunk, embed, and store one local file."""
+        """Load, chunk, embed, and store one local file.
+
+        A file that is on disk but can no longer be read or parsed loses
+        its old chunks (#175): its previous text must not stay answerable.
+        The failure is still reported, so the source shows an error.
+        """
         relative_path = self._relative_path(connector.root_path, file_path)
         try:
             documents = await asyncio.to_thread(connector.load_file, file_path)
-            chunks = chunk_documents(
-                documents,
-                source_type=source_type,
-                namespace=namespace,
-                chunk_size=chunk_size,
-                chunk_overlap=chunk_overlap,
-            )
-            vectors = await _embed_chunks_batched(chunks, embeddings) if chunks else []
-            await self._replace_file_chunks(
-                relative_path=relative_path,
-                namespace=namespace,
-                source_type=source_type,
-                chunks=chunks,
-                vectors=vectors,
-                source_id=source_id,
-            )
-            logger.info("ingested file %s with %s chunks", relative_path, len(chunks))
-            return _file_result(relative_path, chunks=len(chunks))
         except Exception as exc:
+            logger.exception("failed to read file %s", relative_path)
+            await self._forget_unreadable(
+                relative_path, source_type, namespace, source_id
+            )
+            return _file_result(relative_path, error=str(exc))
+        try:
+            stored = await self._store_documents(
+                relative_path,
+                documents,
+                embeddings,
+                (source_type, namespace, source_id),
+                (chunk_size, chunk_overlap),
+            )
+        except Exception as exc:
+            # Embedding/DB failures keep the previous rows: likely transient.
             logger.exception("failed to ingest file %s", relative_path)
             return _file_result(relative_path, error=str(exc))
+        logger.info("ingested file %s with %s chunks", relative_path, stored)
+        return _file_result(relative_path, chunks=stored)
+
+    async def _store_documents(
+        self,
+        relative_path: str,
+        documents: list[Document],
+        embeddings: OllamaEmbeddings,
+        target: tuple[str, str, UUID | None],
+        window: tuple[int | None, int | None],
+    ) -> int:
+        """Chunk, embed and replace one loaded file's rows.
+
+        Args:
+            target: ``(source_type, namespace, source_id)`` the rows belong to.
+            window: ``(chunk_size, chunk_overlap)`` overrides, or ``None``.
+
+        Returns:
+            How many chunks were stored (0 for an emptied file, whose old
+            rows are still replaced, i.e. removed).
+        """
+        source_type, namespace, source_id = target
+        chunks = chunk_documents(
+            documents,
+            source_type=source_type,
+            namespace=namespace,
+            chunk_size=window[0],
+            chunk_overlap=window[1],
+        )
+        vectors = await _embed_chunks_batched(chunks, embeddings) if chunks else []
+        await self._replace_file_chunks(
+            relative_path, namespace, source_type, chunks, vectors, source_id
+        )
+        return len(chunks)
+
+    async def _forget_unreadable(
+        self,
+        relative_path: str,
+        source_type: str,
+        namespace: str,
+        source_id: UUID | None,
+    ) -> None:
+        """Delete an unparseable file's old rows; log (never raise) on failure."""
+        try:
+            await self.delete_file_chunks(
+                relative_path, source_type, namespace, source_id=source_id
+            )
+        except (SQLAlchemyError, OSError):
+            logger.exception("could not drop old chunks of %s", relative_path)
 
     async def _replace_file_chunks(
         self,
@@ -288,7 +356,7 @@ class IngestService:
         vectors: list[list[float]],
         source_id: UUID | None = None,
     ) -> None:
-        """Atomically replace one file's rows in one namespace."""
+        """Atomically replace one file's rows in one namespace and owner."""
         async with AsyncSessionLocal() as session:
             async with session.begin():
                 await session.execute(
@@ -296,6 +364,7 @@ class IngestService:
                         ChunkRecord.namespace == namespace,
                         ChunkRecord.file_path == relative_path,
                         ChunkRecord.source_type == source_type,
+                        _owned_by(source_id),
                     )
                 )
                 session.add_all(
@@ -319,8 +388,13 @@ class IngestService:
         relative_path: str,
         source_type: str,
         namespace: str = "raw",
+        source_id: UUID | None = None,
     ) -> None:
-        """Delete all chunks for one source-relative path inside one namespace."""
+        """Delete one file's chunks (one namespace and owner).
+
+        Deleting raw rows also drops the wiki page compiled from that file
+        once no source holds it any more (#175, #103), in one transaction.
+        """
         async with AsyncSessionLocal() as session:
             async with session.begin():
                 await session.execute(
@@ -328,14 +402,18 @@ class IngestService:
                         ChunkRecord.namespace == namespace,
                         ChunkRecord.file_path == relative_path,
                         ChunkRecord.source_type == source_type,
+                        _owned_by(source_id),
                     )
                 )
+                if namespace == "raw":
+                    await forget_orphan_wiki_pages(session)
 
     async def ingest_local_path(
         self,
         folder_path: Path | str,
         file_path: Path | str,
         namespace: str = "raw",
+        source_id: UUID | None = None,
     ) -> dict:
         """Re-index one supported file under an existing local folder."""
         root_path = Path(folder_path)
@@ -348,6 +426,7 @@ class IngestService:
             embeddings=embeddings,
             source_type="local",
             namespace=namespace,
+            source_id=source_id,
         )
 
     async def delete_local_path(
@@ -355,6 +434,7 @@ class IngestService:
         folder_path: Path | str,
         file_path: Path | str,
         namespace: str = "raw",
+        source_id: UUID | None = None,
     ) -> None:
         """Delete one local file's chunks after the source file was removed."""
         root_path = Path(folder_path)
@@ -364,6 +444,7 @@ class IngestService:
             relative_path=relative_path,
             source_type="local",
             namespace=namespace,
+            source_id=source_id,
         )
 
     async def ingest_folder(
@@ -376,14 +457,16 @@ class IngestService:
         namespace: str = "raw",
         source_id: UUID | None = None,
     ) -> dict:
-        """Re-ingest every supported local file under ``folder_path``."""
+        """Re-ingest every supported local file under ``folder_path``.
+
+        The result's ``present`` lists every ingestible file found, so a
+        source sync can reconcile against it (#175).
+        """
         connector = LocalFolderConnector(root_path=Path(folder_path))
-        files = await asyncio.to_thread(list, connector.iter_supported_files())
+        files, present = await self._scan_folder(connector, source_id, progress)
         total_files = len(files)
-        if progress is not None:
-            progress("scanned", 0, total_files)
         if not files:
-            return {"status": "ok", "documents": 0, "chunks": 0, "files": []}
+            return _summarize_file_results([]) | {"present": present}
 
         await _bootstrap_schema()
         embeddings = get_embeddings()
@@ -403,7 +486,27 @@ class IngestService:
         file_results = await _gather_with_progress(
             files, ingest_one, progress, total_files
         )
-        return _summarize_file_results(file_results)
+        return _summarize_file_results(file_results) | {"present": present}
+
+    async def _scan_folder(
+        self,
+        connector: LocalFolderConnector,
+        source_id: UUID | None,
+        progress: ProgressCallback | None,
+    ) -> tuple[list[Path], list[str]]:
+        """List a folder's ingestible files and their source-relative paths.
+
+        For a source (``source_id`` set) the walk is strict: a folder in the
+        tree that cannot be read raises, so the sync fails and reconciles
+        nothing, instead of treating its files as deleted (#175).
+        """
+        files = await asyncio.to_thread(
+            list, connector.iter_supported_files(strict=source_id is not None)
+        )
+        if progress is not None:
+            progress("scanned", 0, len(files))
+        present = [self._relative_path(connector.root_path, f) for f in files]
+        return files, present
 
     async def ingest_source(
         self,
@@ -457,7 +560,7 @@ class IngestService:
         if progress is not None:
             progress("scanned", 0, total_files)
         if not chunks:
-            return {"status": "ok", "documents": 0, "chunks": 0, "files": []}
+            return _summarize_file_results([])
 
         await _bootstrap_schema()
         embeddings = get_embeddings()
@@ -471,6 +574,8 @@ class IngestService:
         file_results = await _gather_with_progress(
             list(by_file.items()), ingest_one, progress, total_files
         )
+        # No ``present``: connectors behind this path (Google Drive) skip
+        # folders they fail to list, so "not listed" is not "deleted" (#175).
         return _summarize_file_results(file_results)
 
     async def _ingest_prepared_file(

@@ -914,7 +914,9 @@ async def test_watcher_change_ingests_only_changed_file(
     ingested_paths: list[Path] = []
 
     class FakeIngestService:
-        async def ingest_local_path(self, folder_path, file_path, namespace="raw"):
+        async def ingest_local_path(
+            self, folder_path, file_path, namespace="raw", source_id=None
+        ):
             assert folder_path == tmp_path
             assert namespace == "raw"
             ingested_paths.append(file_path)
@@ -943,7 +945,9 @@ async def test_watcher_change_deletes_removed_file_chunks(
     deleted_paths: list[tuple[Path, Path, str]] = []
 
     class FakeIngestService:
-        async def delete_local_path(self, folder_path, file_path, namespace="raw"):
+        async def delete_local_path(
+            self, folder_path, file_path, namespace="raw", source_id=None
+        ):
             deleted_paths.append((folder_path, file_path, namespace))
 
     monkeypatch.setattr(watcher_api, "IngestService", FakeIngestService)
@@ -972,7 +976,9 @@ async def test_watcher_change_failure_does_not_stop_polling(
     scheduled_wiki: list[float] = []
 
     class BrokenIngestService:
-        async def ingest_local_path(self, folder_path, file_path, namespace="raw"):
+        async def ingest_local_path(
+            self, folder_path, file_path, namespace="raw", source_id=None
+        ):
             raise RuntimeError("temporary file failure")
 
     monkeypatch.setattr(watcher_api, "IngestService", BrokenIngestService)
@@ -1007,12 +1013,16 @@ async def test_watcher_batch_processes_every_path_and_schedules_wiki_once(
         def __init__(self) -> None:
             services.append(self)
 
-        async def ingest_local_path(self, folder_path, file_path, namespace="raw"):
+        async def ingest_local_path(
+            self, folder_path, file_path, namespace="raw", source_id=None
+        ):
             if file_path == broken:
                 raise RuntimeError("bad file")
             calls.append(("ingest", file_path))
 
-        async def delete_local_path(self, folder_path, file_path, namespace="raw"):
+        async def delete_local_path(
+            self, folder_path, file_path, namespace="raw", source_id=None
+        ):
             calls.append(("delete", file_path))
 
     monkeypatch.setattr(watcher_api, "IngestService", FakeIngestService)
