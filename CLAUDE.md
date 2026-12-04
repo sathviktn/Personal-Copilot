@@ -415,8 +415,10 @@ Cut deliberately (ADR-007): Terraform, Qdrant/BGE-M3 swap, ElevenLabs TTS
 (cloud TTS contradicts local-first; any future voice must be local-only).
 Kubernetes is not a phase — at most a small optional portfolio demo later.
 Current: M8 answer quality on `phase-6`: answer traces (#184) and a larger golden set (#168) first, because they are
-the instruments; then contextual retrieval (#169) and cross-encoder reranking (#170), each behind a flag that
-flips on only on a measured gain; plus the admin page (#185). M6 onboarding shipped in v0.8.0 (#41).
+the instruments; then contextual retrieval (#169) behind a flag that flips on only on a measured gain; plus the
+admin page (#185) and the citation fix the baseline exposed (#234). Cross-encoder reranking (#170) was closed as
+not needed: the 42-case baseline puts every answer chunk in the top five (`docs/evaluation.md`); reopen only if a
+larger corpus shows otherwise. M6 onboarding shipped in v0.8.0 (#41).
 Road to 1.0.0 (owner decision, 2026-12-04: core product first): M8 answer quality, then the M3 security
 P1s (#98, #99), then M9 agentic retrieval and MCP (#171, #172), then one full end-to-end round. Paused until
 after 1.0: the Gmail/Google leftovers of M5 (#153, #142, #147, #131, #144, #84) and M7 desktop notifications
