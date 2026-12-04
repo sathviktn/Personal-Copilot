@@ -92,6 +92,9 @@ describe("App conversation async updates", () => {
   beforeEach(() => {
     installLocalStorageStub();
     localStorage.clear();
+    // The first-run guide (#207) replaces the empty chat state; these tests
+    // are about the shell, so they start past it. Its own block below clears it.
+    localStorage.setItem("copilot_first_run_done", "true");
     vi.spyOn(api, "health").mockResolvedValue({
       status: "ok",
       version: "test",
@@ -552,5 +555,84 @@ describe("App conversation async updates", () => {
     } finally {
       Reflect.deleteProperty(window, "matchMedia");
     }
+  });
+
+  describe("first-run guide (#207)", () => {
+    beforeEach(() => localStorage.removeItem("copilot_first_run_done"));
+
+    it("shows on an empty knowledge base and leads to the first question", async () => {
+      vi.spyOn(api, "ingestUpload").mockResolvedValue({ status: "started" });
+      vi.spyOn(api, "ingestStatus").mockResolvedValue(INGEST_DONE);
+      const summary = vi.spyOn(knowledgeApi, "summary");
+      render(<App />);
+      const user = userEvent.setup();
+
+      const guide = await screen.findByRole("region", { name: "Get started" });
+      expect(screen.queryByText("Ask anything about your documents")).not.toBeInTheDocument();
+      // Readiness comes from /health (the mock has no `models`, so those
+      // two rows stay unknown rather than "missing").
+      expect(within(guide).getAllByText("Running")).toHaveLength(2);
+
+      // Step 2 reuses the shared IngestPanel picker in the Artifacts pane.
+      const pickerClick = vi.spyOn(HTMLInputElement.prototype, "click").mockImplementation(() => undefined);
+      await user.click(within(guide).getByRole("button", { name: "Choose files" }));
+      expect(pickerClick.mock.contexts[0]).toBe(screen.getByLabelText("Choose files to ingest"));
+      pickerClick.mockRestore();
+
+      summary.mockResolvedValue({
+        files: 1,
+        passages: 3,
+        wiki: { state: "not_compiled", pages: 0, compiled_at: null },
+      });
+      vi.spyOn(knowledgeApi, "listFiles").mockResolvedValue({
+        files: [{ file_path: "notes.md", passages: 3, indexed_at: "", has_wiki_page: false }],
+      });
+      fireEvent.change(screen.getByLabelText("Choose files to ingest"), {
+        target: { files: [new File(["# Notes"], "notes.md")] },
+      });
+
+      // Indexed: step 3's prompt fills the composer; nothing is sent for the user.
+      const prompt = await screen.findByRole(
+        "button",
+        { name: "Summarise the key points of notes.md" },
+        { timeout: 3000 },
+      );
+      await waitFor(() => expect(localStorage.getItem("copilot_first_run_done")).toBe("true"));
+      await user.click(prompt);
+      expect(screen.getByPlaceholderText(/Ask a question/)).toHaveValue(
+        "Summarise the key points of notes.md",
+      );
+      expect(screen.getByRole("region", { name: "Get started" })).toBeVisible();
+    });
+
+    it("an existing user with indexed files never sees it", async () => {
+      vi.spyOn(knowledgeApi, "summary").mockResolvedValue({
+        files: 2,
+        passages: 9,
+        wiki: { state: "not_compiled", pages: 0, compiled_at: null },
+      });
+      render(<App />);
+
+      expect(await screen.findByText("Ask anything about your documents")).toBeVisible();
+      await waitFor(() => expect(knowledgeApi.summary).toHaveBeenCalled());
+      expect(screen.queryByRole("region", { name: "Get started" })).not.toBeInTheDocument();
+    });
+
+    it("stays dismissed after a reload", async () => {
+      const first = render(<App />);
+      const user = userEvent.setup();
+      await user.click(
+        within(await screen.findByRole("region", { name: "Get started" })).getByRole("button", {
+          name: "Skip guide",
+        }),
+      );
+      expect(screen.queryByRole("region", { name: "Get started" })).not.toBeInTheDocument();
+      expect(screen.getByText("Ask anything about your documents")).toBeVisible();
+      first.unmount();
+
+      render(<App />);
+      await waitFor(() => expect(knowledgeApi.summary).toHaveBeenCalledTimes(2));
+      expect(screen.queryByRole("region", { name: "Get started" })).not.toBeInTheDocument();
+    });
   });
 });

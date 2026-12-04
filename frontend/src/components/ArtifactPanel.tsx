@@ -56,6 +56,8 @@ export interface ArtifactPanelProps {
    * the user picks files, so upload progress is never hidden.
    */
   onOpenChange: (open: boolean) => void;
+  /** Every `IngestPanel` status change, for the first-run guide (#207). */
+  onIngestStatusChange?: (status: IngestStatus) => void;
 }
 
 /**
@@ -82,6 +84,7 @@ export function ArtifactPanel({
   theme,
   open,
   onOpenChange,
+  onIngestStatusChange,
 }: ArtifactPanelProps) {
   const dark = isDarkTheme(theme);
   const totals = useMemo(() => {
@@ -192,6 +195,7 @@ export function ArtifactPanel({
             <IngestPanel
               ref={ingestPanelRef}
               onIngestComplete={onIngestComplete}
+              onStatusChange={onIngestStatusChange}
               showButton={false}
               chunkSize={chunkSize}
               chunkOverlap={chunkOverlap}

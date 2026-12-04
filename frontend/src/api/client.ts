@@ -35,6 +35,15 @@ const BASE_URL = (import.meta.env.VITE_API_URL ?? "").replace(
   "",
 );
 
+/** One configured Ollama model in `/health` (#207). */
+export interface ModelStatus {
+  role: "embedding" | "chat";
+  /** Configured name, as typed after `ollama pull`. */
+  name: string;
+  /** `null` when Ollama could not be asked, so "missing" is never guessed. */
+  present: boolean | null;
+}
+
 /** Response body of `GET /health`. */
 export interface HealthResponse {
   /** Always "ok" if the API process is running. */
@@ -59,6 +68,11 @@ export interface HealthResponse {
   last_background_error?: BackgroundErrorInfo | null;
   /** Backend's single "show amber" flag: hybrid degraded or a recent (15 min) background error. */
   degraded?: boolean;
+  /**
+   * Whether the configured embedding and chat models are pulled (#207).
+   * Optional so an older backend without the field still type-checks.
+   */
+  models?: ModelStatus[];
 }
 
 /** One captured background-job failure, as reported by `/health`. */

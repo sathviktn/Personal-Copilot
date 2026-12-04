@@ -43,6 +43,11 @@ interface IngestPanelProps {
   chunkOverlap?: number | null;
   /** Active app theme so the panel matches the surrounding shell. */
   theme?: ThemeMode;
+  /**
+   * Fired with every status change, including the initial idle one, so the
+   * first-run guide (#207) can mirror progress without a second poller.
+   */
+  onStatusChange?: (status: IngestStatus) => void;
 }
 
 /** Imperative handle used by the chat composer ingest button. */
@@ -174,7 +179,7 @@ function FileResultList({
  * still fires `onChange`.
  */
 export const IngestPanel = forwardRef<IngestPanelHandle, IngestPanelProps>(
-  function IngestPanel({ onIngestComplete, showButton = true, chunkSize, chunkOverlap, theme = "light" }, ref) {
+  function IngestPanel({ onIngestComplete, showButton = true, chunkSize, chunkOverlap, theme = "light", onStatusChange }, ref) {
   const dark = theme === "dark";
   const folderInputRef = useRef<DirectoryInput | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -192,6 +197,11 @@ export const IngestPanel = forwardRef<IngestPanelHandle, IngestPanelProps>(
     files: [],
     error: null,
   });
+
+  // Report status to the parent; a callback, not state here, so no loop.
+  useEffect(() => {
+    onStatusChange?.(status);
+  }, [status, onStatusChange]);
 
   useEffect(() => {
     return () => {
