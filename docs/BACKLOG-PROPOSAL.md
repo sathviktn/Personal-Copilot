@@ -80,7 +80,7 @@
 | Milestone | Epic | Scope sketch | Labels |
 |---|---|---|---|
 | **M5 · Proactive assistant — target Fri 12 Mar 2027** | [#40](https://github.com/sathviktn/personal-copilot/issues/40) Gmail-driven proactive reminders | ADR-009 (direction change vs ADR-007); read-only Gmail connector with incremental sync; structured fact extraction (bill: payee, amount, due date, link to source email) with its own golden set; `reminders` table + scheduler; in-app "Upcoming" panel; every reminder cites its source. | `epic` `feature` `P1` |
-| **M6 · Onboarding v1.0 — target Fri 2 Apr 2027** | [#41](https://github.com/sathviktn/personal-copilot/issues/41) Clone → running in 10 minutes | One-command setup (`make setup`) checks Docker/Ollama/RAM and pulls models; hardware tiers (14B vs smaller model); first-run wizard to add a source; README quickstart verified on a clean machine. | `epic` `feature` `P2` |
+| **M6 · Onboarding — target Fri 2 Apr 2027** | [#41](https://github.com/sathviktn/personal-copilot/issues/41) Clone → running in 10 minutes | One-command setup (`make setup`) checks Docker/Ollama/RAM and pulls models; hardware tiers (14B vs smaller model); first-run wizard to add a source; README quickstart verified on a clean machine. | `epic` `feature` `P2` |
 | **M7 · Desktop notifications — target Fri 16 Apr 2027** | [#42](https://github.com/sathviktn/personal-copilot/issues/42) Reminders reach you outside the app | Native desktop notifications for due reminders (OS notifier or PWA/web push); snooze/dismiss; quiet hours. | `epic` `feature` `P2` |
 
 **Backlog, not scheduled:** TypeScript 7, Vitest 5, jsdom 31 majors; Ollama model trials (`qwen3.5`, `nomic-embed-text-v2-moe`) gated on the golden set; self-hosting with auth + HTTPS for phone access.

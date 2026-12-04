@@ -6,6 +6,14 @@ this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-04
+
+Two milestones in one release.
+
+Milestone M5.5, **core polish**: answers arrive in seconds and stream token by token, citations
+point at one original file each, a source sync forgets deleted files, and the app shell gained a
+collapsible sidebar, chat-row menus and a token-gated admin API (off by default).
+
 Milestone M5, the **proactive assistant**: the app reads Gmail (read-only), finds bills with
 the local model, and reminds you the day before each is due. Off by default
 (`GMAIL_ENABLED=false`). Design: `docs/proactive-assistant.md`; decision record: ADR-009.
