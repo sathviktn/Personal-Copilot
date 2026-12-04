@@ -18,9 +18,10 @@
  * the token-by-token timing itself is covered by the Vitest suites.
  *
  * Specs can seed persisted conversations (`options.conversations`, #186):
- * `GET /conversations` lists them, `GET /conversations/{id}` returns an
- * empty history, and `DELETE /conversations/{id}` removes one and records
- * its id in `log.deleted`.
+ * `GET /conversations` lists them with their real `message_count`,
+ * `GET /conversations/{id}` returns their seeded history (empty unless a
+ * spec gives `messages`, #188), and `DELETE /conversations/{id}` removes
+ * one and records its id in `log.deleted`.
  *
  * The fake records what the UI sent (uploaded file names, query bodies) so
  * specs can assert the request contract, and it fails loudly (HTTP 599 +
@@ -68,6 +69,8 @@ export interface FakeBackendLog {
 export interface FakeConversation {
   id: string;
   title: string;
+  /** Saved history returned on read; empty when omitted. */
+  messages?: { role: "user" | "assistant"; content: string }[];
 }
 
 /** Optional state for {@link installFakeBackend}. */
@@ -171,11 +174,11 @@ export async function installFakeBackend(
           return json(route, { connected: false, token_path: "" });
         case "GET /conversations":
           return json(route, {
-            conversations: conversations.map(({ id, title }) => ({
+            conversations: conversations.map(({ id, title, messages = [] }) => ({
               id,
               title,
               updated_at: NOW,
-              message_count: 0,
+              message_count: messages.length,
             })),
           });
         case "POST /conversations":
@@ -232,11 +235,17 @@ export async function installFakeBackend(
         return json(route, { id: `msg-${messageSeq}`, sources: [], created_at: NOW, ...body });
       }
 
-      // Seeded conversations: empty history on read, removal on delete.
+      // Seeded conversations: seeded history on read, removal on delete.
       const conversationMatch = /^\/conversations\/([^/]+)$/.exec(pathname);
       const seeded = conversations.find((c) => c.id === conversationMatch?.[1]);
       if (seeded && method === "GET") {
-        return json(route, { id: seeded.id, title: seeded.title, created_at: NOW, messages: [] });
+        const messages = (seeded.messages ?? []).map((message, i) => ({
+          id: `${seeded.id}-msg-${i + 1}`,
+          sources: [],
+          created_at: NOW,
+          ...message,
+        }));
+        return json(route, { id: seeded.id, title: seeded.title, created_at: NOW, messages });
       }
       if (seeded && method === "DELETE") {
         log.deleted.push(seeded.id);

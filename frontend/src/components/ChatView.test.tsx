@@ -93,6 +93,41 @@ describe("ChatView", () => {
     expect(screen.getByRole("button", { name: /^Upload$/ })).toBeVisible();
   });
 
+  it("says the history is loading instead of showing an empty chat (#188)", () => {
+    renderChat({
+      conversation: {
+        id: "c3",
+        title: "Saved chat",
+        messages: [],
+        artifacts: [],
+        backendId: "c3",
+        hydrated: false,
+        messageCount: 4,
+      },
+    });
+    expect(screen.getByRole("status")).toHaveTextContent("Loading messages");
+    expect(screen.queryByText("Ask anything about your documents")).not.toBeInTheDocument();
+  });
+
+  it("says when a saved chat's history could not load (#188)", () => {
+    renderChat({
+      conversation: {
+        id: "c3",
+        title: "Saved chat",
+        messages: [],
+        artifacts: [],
+        backendId: "c3",
+        hydrated: false,
+        messageCount: 4,
+        loadFailed: true,
+      },
+    });
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Couldn't load this chat's messages",
+    );
+    expect(screen.queryByText("Ask anything about your documents")).not.toBeInTheDocument();
+  });
+
   it("falls back to a 'New chat' title when no conversation is active", () => {
     renderChat({ conversation: undefined });
     expect(screen.getByRole("heading", { name: "New chat" })).toBeVisible();

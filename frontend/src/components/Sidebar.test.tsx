@@ -96,7 +96,39 @@ describe("Sidebar", () => {
     expect(screen.getByText("Kubernetes notes")).toBeVisible();
     expect(screen.getByText("Tax return")).toBeVisible();
     expect(screen.getByText(/2 messages · 0 uploads/)).toBeVisible();
-    expect(screen.getByText(/0 messages · 1 uploads/)).toBeVisible();
+    expect(screen.getByText(/0 messages · 1 upload$/)).toBeVisible();
+  });
+
+  it("shows the server's message count for a chat that is not opened yet (#188)", () => {
+    renderSidebar({
+      conversations: [
+        ...conversations,
+        {
+          id: "c3",
+          title: "Unopened chat",
+          messages: [],
+          artifacts: [],
+          backendId: "c3",
+          hydrated: false,
+          messageCount: 4,
+        },
+        {
+          id: "c4",
+          title: "One-liner",
+          messages: [],
+          artifacts: [],
+          backendId: "c4",
+          hydrated: false,
+          messageCount: 1,
+        },
+      ],
+    });
+
+    const unopened = screen.getByRole("button", { name: /^Unopened chat/ });
+    expect(unopened).toHaveTextContent("4 messages · 0 uploads");
+    // Singular reads as a sentence, not "1 messages".
+    const single = screen.getByRole("button", { name: /^One-liner/ });
+    expect(single).toHaveTextContent("1 message · 0 uploads");
   });
 
   it("selects and deletes conversations independently", async () => {
