@@ -66,6 +66,16 @@ updates:
       docker-minor-and-patch:
         patterns: ["*"]
         update-types: [minor, patch]
+    # For the python image a "minor" bump is a new language version (3.11 ->
+    # 3.15 arrived inside the minor-and-patch group). The interpreter is
+    # pinned in backend/.python-version and CI never builds the image, so
+    # such a PR goes green without proving anything. A Python upgrade is a
+    # deliberate change to the pin, CI and the Dockerfile together (#198).
+    ignore:
+      - dependency-name: python
+        update-types:
+          - version-update:semver-major
+          - version-update:semver-minor
     commit-message:
       prefix: build
 
