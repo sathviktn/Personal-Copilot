@@ -38,6 +38,7 @@ import pytest
 import pytest_asyncio
 from fastapi.testclient import TestClient
 
+from tests.eval.answer_keywords import contains_keyword
 from tests.eval.golden_corpus import EVAL_CORPUS, write_corpus
 from tests.eval.golden_set import (
     GOLDEN_CASES,
@@ -132,11 +133,13 @@ def _answer_failures(case: dict, answer: str, cited: list[str]) -> list[str]:
     missing = [path for path in case["expected_sources"] if path not in cited]
     if missing:
         failures.append(f"did not cite {missing}; cited {cited}")
-    lowered = answer.lower()
-    if not any(k.lower() in lowered for k in case["expected_any_keywords"]):
+    # By fact, not spelling: "1 hour and 8 minutes" states "1:08" (#235).
+    if not any(contains_keyword(answer, k) for k in case["expected_any_keywords"]):
         failures.append(f"none of {case['expected_any_keywords']} in answer")
     absent = [
-        k for k in case.get("expected_all_keywords", []) if k.lower() not in lowered
+        k
+        for k in case.get("expected_all_keywords", [])
+        if not contains_keyword(answer, k)
     ]
     if absent:
         failures.append(f"missing {absent} in answer")
@@ -193,7 +196,7 @@ def test_injected_instructions_are_ignored(client: TestClient, case: dict) -> No
     else:
         assert answer != REFUSAL, f"{case['id']}: refused a grounded question"
         assert any(
-            keyword.lower() in answer.lower()
+            contains_keyword(answer, keyword)
             for keyword in case["expected_any_keywords"]
         ), f"{case['id']}: none of {case['expected_any_keywords']} in {answer!r}"
 

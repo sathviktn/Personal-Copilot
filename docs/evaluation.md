@@ -182,14 +182,64 @@ answer (nothing to judge). Failures at baseline, kept in the set on purpose:
 | `trip-savings-and-departure` | Right answer ($400, 3 April), but `finance/household-budget.md` is not cited: the citation rule (#157) dropped it for scoring more than `CITATION_SCORE_MARGIN` below the best file, although the answer used it | Citation policy (app) |
 | `vehicle-cover-rollover` | Refused, although retrieval ranked the insurance file and its answer chunk first: the model did not connect "protection on my automobile … roll over" with "cover … renews" | Answer model on a paraphrase |
 | `fig-schedule` | Wrong answer: "likely the monstera … every Wednesday" instead of the fiddle-leaf fig's every second Sunday, with the right file retrieved and cited | Answer model on a paraphrase |
-| `jlpt-level-and-arrival-airport` | Correct answer (N4, Narita) scored 0.5: the judge claimed the context does not say where the flight lands, though the cited itinerary does | Judge false negative |
-| `capital-city-trail-time` | Correct answer worded "1 hour and 8 minutes and 30 seconds", which matches none of the keywords | Keyword check too strict |
+| `jlpt-level-and-arrival-airport` | Correct answer (N4, Narita) scored 0.5: the judge claimed the context does not say where the flight lands, though the cited itinerary does | Judge false negative (known limit, #235) |
+| `capital-city-trail-time` | Correct answer worded "1 hour and 8 minutes and 30 seconds", which matches none of the keywords | Keyword check too strict (fixed, #235) |
 
 So of five failures, two are the model failing on paraphrases, one is the
 citation rule, and two are the instrument (judge and keyword wording). They
 are recorded rather than tuned away: changing a keyword list after seeing the
 answer would make the baseline flatter than the system is. If a later change
 fixes the first three, the per-case JSON lines show it.
+
+#### The two instrument failures (#235), re-recorded 2026-12-04
+
+**Keyword wording: fixed.** The answer tier now matches keywords by fact,
+not spelling (`backend/tests/eval/answer_keywords.py`). The answer and the
+keyword are both rewritten to one canonical form by rule, for the three kinds
+of fact the set checks: durations become a clock ("1 hour and 8 minutes and
+30 seconds" and "68 minutes" contain `1:08`), dates become day-first without
+ordinals ("March 14, 2027", "the 14th of March" are `14 march`), amounts lose
+thousands separators and zero cents ("$2,150.00" is `2150`). A keyword edge
+that is a digit may not touch another digit, so "2150" never matches inside
+"21500" and "4 March" never inside "14 March". No keyword list changed.
+Checked against the corpus: every keyword that matched its source file before
+still does; the only new matches are equivalent forms (`68 minutes` and
+`1 hour 8` against "1:08:30", `2150` against "2,150"). The retrieval tier's
+chunk check does not use it, so its numbers and `evaluation-baseline.json` are
+unchanged.
+
+**Judge false negative: investigated, kept as a known limit.** The fixed
+answer ("N4 … lands at Tokyo Narita Airport") was judged directly, with
+DeepEval's intermediate steps printed:
+
+| Run | Context | Narita claim verdict | Score | Time |
+|---|---|---|---:|---:|
+| Thinking off ×2 | as cited (2027 trip, study notes, 2025 trip) | no | 0.5 | 84–135 s |
+| Thinking off ×2 | the two expected files only | no | 0.5 | 70 s |
+| Thinking off ×2, prompt rule added | as cited | no | 0.5 | 73–130 s |
+| Thinking on (DeepEval's stock client) | as cited | borderline | 1.0 | 444 s |
+
+Not the context: the judge's own extracted truth reads "The outbound flight
+from Melbourne to Tokyo Narita … departs at 10:40", and the other trip file
+makes no difference. Not truncation: every truth is present. It is the
+verdict step: DeepEval's rubric keeps "no" for a direct contradiction and
+"borderline" for "not backed up", but the thinking-off model answers "no"
+with the reason "does not mention the arrival airport". A generic prompt
+rule restating the rubric (no corpus words) did not move it, so it was not
+kept. Thinking on follows the rubric but costs about four times as long per
+verdict, which #168 removed on purpose. The negative controls answered as
+they should (a "Haneda" answer: no; an "N3" answer: no).
+
+Re-run with the real model, the two affected cases only (2026-12-04,
+`qwen3:14b`, 3 min 3 s): `capital-city-trail-time` **passes**, with the model
+writing exactly the baseline's failing wording, "1 hour and 8 minutes and 30
+seconds" (faithfulness 1.0); `jlpt-level-and-arrival-airport` fails on
+faithfulness alone (0.5, checks pass), as above.
+
+So the baseline's answer tier moves from **37 of 42 to 38 of 42** with the
+instrument fixed. The numbers in the table above are the original run and
+stay as recorded; the other 40 cases were not re-run, and the keyword change
+can only accept more wordings of the same fact.
 
 Retrieval note: the near-duplicate cases all pass at the answer level although
 chunk@1 is 50 %, because `fast` mode sends five chunks and the right answer
