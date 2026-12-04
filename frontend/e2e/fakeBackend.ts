@@ -39,6 +39,7 @@ const BACKEND_PREFIXES = [
   "/query",
   "/conversations",
   "/sources",
+  "/knowledge",
   "/reminders",
   "/gmail",
 ];
