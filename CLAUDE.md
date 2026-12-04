@@ -148,7 +148,7 @@ personal-copilot/
 │   │       ├── answer_trace.py      ← one answer trace per question; passages as references; cascades with its conversation (#184)
 │   │       ├── ownership.py         ← UserOwnedMixin: user_confirmed_at / user_edited_at stamps on email_facts + reminders (#145)
 │   │       └── schemas.py           ← Pydantic request/response models
-│   └── tests/                       ← 1,249 tests (+ 44 `-m eval`); require_db / require_ollama skip-gates;
+│   └── tests/                       ← 1,368 tests (+ 45 `-m eval`); require_db / require_ollama skip-gates;
 │                                       tests/eval/ = two golden sets. RAG: 42 cases over a 24-file synthetic
 │                                       corpus (golden_set.py, golden_corpus.py) in three tiers: fast gate (default,
 │                                       no Ollama), retrieval metrics (`-m eval`, embeddings only, seconds; JSON +
@@ -414,11 +414,12 @@ ADR-009 extends Phase 3 with a second, proactive track (one new external source:
 Cut deliberately (ADR-007): Terraform, Qdrant/BGE-M3 swap, ElevenLabs TTS
 (cloud TTS contradicts local-first; any future voice must be local-only).
 Kubernetes is not a phase — at most a small optional portfolio demo later.
-Current: M8 answer quality on `phase-6`: answer traces (#184) and a larger golden set (#168) first, because they are
-the instruments; then contextual retrieval (#169) behind a flag that flips on only on a measured gain; plus the
-admin page (#185) and the citation fix the baseline exposed (#234). Cross-encoder reranking (#170) was closed as
-not needed: the 42-case baseline puts every answer chunk in the top five (`docs/evaluation.md`); reopen only if a
-larger corpus shows otherwise. M6 onboarding shipped in v0.8.0 (#41).
+Current: M8 answer quality and the M3 security P1s shipped in v0.9.0; next is M9, agentic retrieval and MCP
+(#171, #172). M8 built the instruments first (answer traces #184, a 42-case golden set #168), then contextual
+retrieval (#169) behind a flag that stays off until a measured gain, the admin page (#185) and the citation fix
+the baseline exposed (#234). Cross-encoder reranking (#170) was closed as not needed: the 42-case baseline puts
+every answer chunk in the top five (`docs/evaluation.md`); reopen only if a larger corpus shows otherwise.
+M6 onboarding shipped in v0.8.0 (#41).
 Road to 1.0.0 (owner decision, 2026-12-04: core product first): M8 answer quality, then the M3 security
 P1s (#98, #99), then M9 agentic retrieval and MCP (#171, #172), then one full end-to-end round. Paused until
 after 1.0: the Gmail/Google leftovers of M5 (#153, #142, #147, #131, #144, #84) and M7 desktop notifications
@@ -486,7 +487,7 @@ issue branch ──PR──▶ phase-N ──PR──▶ develop ──PR──�
  (one issue)        (current phase)   (integration)   (released)
 ```
 
-- **Branches:** `main` = released code only (tags `vX.Y.Z`, latest `v0.8.0`). `develop` = integration
+- **Branches:** `main` = released code only (tags `vX.Y.Z`, latest `v0.9.0`). `develop` = integration
   of finished phases. `phase-N` = the current phase. `phase-1` is a frozen snapshot.
 - **Current phase branch: `phase-6`** (milestone M8: answer quality; cut from `develop` after v0.8.0).
   `phase-5` (M6: onboarding, shipped as v0.8.0), `phase-4` (M5.5: core polish, shipped as v0.7.0),
@@ -519,6 +520,15 @@ issue branch ──PR──▶ phase-N ──PR──▶ develop ──PR──�
 ## Current Status
 
 **Phase 1 — Foundation: shipped.** Full RAG path works end-to-end (Ollama + pgvector + FastAPI + React); Docker Compose single-command start; CI green. Historical detail lives in CHANGELOG.md and git history — do not duplicate it here.
+
+**M8 — Answer quality + M3 security P1s: shipped (v0.9.0, 2026-12-04).** Every answer records a trace (tier
+walk, passage references, stage timings) readable through the token-gated admin page (#184, #227, #185, #230);
+a 42-case golden set with a seconds-fast retrieval tier and a flag on/off compare is the regression gate
+(#168, #235); a multi-document answer cites every file it used (#234); contextual retrieval ships behind a flag
+that stays off (#169); reranking was closed as not needed on the measured baseline (#170). The local API refuses
+cross-origin writes, foreign Host headers and oversized uploads (#98, #99, #101). Visual refresh on design
+tokens with a WCAG AA contrast test in both themes (#236, #239). One end-to-end round on the Compose stack
+passed. 1,368 backend tests (96.0% coverage) and 512 frontend tests green at release.
 
 **M6 — Onboarding: shipped (v0.8.0, 2026-12-04).** `make setup` checks and prepares a new machine and
 recommends a model tier (#205, #206); the Compose path works from a fresh clone with a non-root backend
