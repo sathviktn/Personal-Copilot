@@ -46,6 +46,10 @@ embeddings, calls `RetrievalService.retrieve` the way the raw tier of
 `RagService` does (20 candidate chunks, `namespace="raw"`), and never loads the
 chat model, so it takes seconds and can be repeated freely while a flag is
 being tuned. HyDE is not applied there (it needs the chat model).
+`CONTEXTUAL_RETRIEVAL_ENABLED` is the exception: it applies at ingest, so with
+it on this tier's ingest loads the chat model (about a minute), and every
+report records the ingest cost (seconds, chunks, model calls, files given
+lines).
 
 ### The metrics
 
@@ -205,3 +209,78 @@ average between 20 and 30, so grounded cases took 16–37 s each at the start an
 60–160 s later; an idle machine should be faster (estimated, not measured). A per-case
 breakdown can be written with `GOLDEN_SET_RESULTS=<path>` (one JSON line per
 case: checks, score, cited files, answer, seconds).
+
+## Contextual retrieval (#169), 2026-12-04
+
+`CONTEXTUAL_RETRIEVAL_ENABLED` off against on, everything else as in the
+baseline. With the flag on, ingest asks `qwen3:14b` for one situating line per
+chunk of every document of two or more chunks
+([ingestion-pipeline.md](ingestion-pipeline.md#contextual-retrieval-169-off-by-default));
+the line is embedded with the chunk and searched by the keyword leg, and the
+answer model never sees it. Command:
+`make eval-retrieval-compare FLAG=CONTEXTUAL_RETRIEVAL_ENABLED`.
+
+### Retrieval, on minus off
+
+```
+category          n   top-1   top-5     MRR chunk@1 chunk@5
+single_fact       8      +0      +0   +0.00      +0      +0
+multi_doc         6      +0      +0   +0.00      +0      +0
+table_number      6      +0      +0   +0.00     +17      +0
+paraphrase        6      +0      +0   +0.00      +0     -17
+near_duplicate    6      +0      +0   +0.00     +50      +0
+injection         1      +0      +0   +0.00      +0      +0
+overall          33      +0      +0   +0.00     +12      -3
+```
+
+Overall with the flag on: top-1 94 %, top-5 100 %, MRR 0.96 (all unchanged),
+**chunk@1 94 %** (82 % off), chunk@5 97 % (100 % off). Three runs with the
+flag on agreed case for case; the off runs matched the baseline apart from the
+known `old-router-admin-page` flip (one of three).
+
+Cases that flipped:
+
+| Case | Change | Why |
+|---|---|---|
+| `longest-run-route` | chunk@1 miss → hit | October's run table now says "Running log for October 2026, the table of runs" |
+| `october-total-distance` | top-1 and chunk@1 miss → hit | Same line: the month is no longer only in the title chunk |
+| `kyoto-stay-2027` | chunk@1 miss → hit | "Japan trip — April 2027, the accommodation schedule" |
+| `new-router-network` | chunk@1 miss → hit | "New router (installed June 2026), the current settings" |
+| `old-router-admin-page` | chunk@1 miss → hit | "Old router (retired June 2026), the settings" (also the noisy case) |
+| `capital-city-trail-time` | top-1 and chunk@1 hit → miss | The question names no month; September's run table, whose line also says "dates, distances, times, and routes", now edges out October's. Both files and the answer chunk stay in the top five |
+| `last-title-completed` | chunk@5 hit → miss | The 2025 trip's three lines all say "(completed)", so the keyword leg ranks them above the reading list's only chunk, which drops to sixth. File rank unchanged (fourth) |
+
+Of the baseline misses, all six chunk@1 misses and one of the two top-1
+misses are fixed; `last-title-completed` (a paraphrase with no shared keyword)
+stays missed. The near-duplicate twins, the failure this feature targets, go
+from 50 % to 100 % chunk@1.
+
+**First design, discarded.** The first run gave every document a line,
+including one-chunk documents, and the model opened most lines with "Passage 1
+is the main content of the '…' document". That run moved chunk@1 only +6 and
+lost a paraphrase top-1 (`afternoon-drink`), a top-5 (`last-title-completed`)
+and a multi-doc chunk@1: a line on a one-chunk document only restates it,
+adding summary words that pull unrelated questions toward it. One-chunk
+documents now get no line (no call), and the prompt asks the line to start
+with the subject. The numbers above are the second design; the first is
+recorded so that the choice is not mistaken for tuning to the set.
+
+### Ingest cost
+
+24 files, 33 chunks, 7 of the files with two or more chunks:
+
+| | Flag off | Flag on |
+|---|---:|---:|
+| Model calls | 0 | 7 (one per multi-chunk document; none has more than 8 chunks) |
+| Ingest wall clock | 1.6 s | 68.6 s |
+| Per document | 0.07 s | 2.9 s |
+| Per chunk | 0.05 s | 2.1 s |
+| Per model call | – | 9.6 s |
+
+Measured on an otherwise idle M5 MacBook (24 GB) with `qwen3:14b` already
+loaded. While another session's answer eval shared the model, the same ingest
+took 104–128 s. The first design made 24 calls (381 s under that load). Cost
+scales with the number of multi-chunk documents, about 10 s each per 8
+chunks, so a 1,000-chunk corpus of long files would add roughly 20 minutes to
+a full re-index (estimated, not measured). Only the ingest pays: questions
+cost the same with the flag on.

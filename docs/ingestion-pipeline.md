@@ -70,7 +70,8 @@ any page whose original is gone and writes a fresh index.
 | `namespace` | varchar(32) | `"raw"` or `"wiki"` |
 | `file_hash` | varchar(64) | SHA-256 of logical source content |
 | `indexed_at` | timestamptz | UTC |
-| `content` | text | raw chunk text |
+| `content` | text | raw chunk text (what citations show and the answer model reads) |
+| `context` | text, nullable | situating line for contextual retrieval (#169); NULL when the flag was off, for wiki rows, or when the model failed for that file |
 | `embedding` | `vector(768)` | nomic-embed-text |
 
 ## `chunk_documents(documents, source_type="local", namespace="raw") -> list[Document]`
@@ -88,6 +89,48 @@ Splits with `RecursiveCharacterTextSplitter(chunk_size=settings.chunk_size, chun
 | `file_hash` | SHA-256 per logical file/page set | computed |
 
 Chunks are grouped by `file_path` first so `chunk_index` restarts per file even when the connector emits multiple `Document`s per file (e.g. one per PDF page).
+
+## Contextual retrieval (#169, off by default)
+
+A 400-character chunk often loses what it is about: the Kyoto row of an
+itinerary table does not say which trip, a router's settings do not say which
+router. With `CONTEXTUAL_RETRIEVAL_ENABLED=true`, ingest asks the local chat
+model (`LLM_MODEL`, same `LLM_NUM_CTX`, thinking off, temperature 0, so Ollama
+keeps its one loaded copy) for one short sentence per raw chunk that situates
+it in its document (`app/services/chunk_context.py`). Anthropic described the
+technique as "contextual retrieval" (2024).
+
+- **For retrieval only.** The line is stored in `chunks.context`, embedded in
+  front of the chunk (`line + "\n\n" + chunk`) and included in the full-text
+  input: the GIN index and the keyword leg use
+  `to_tsvector('english', (coalesce(context, '') || ' ') || content)`, so a
+  row without a line searches exactly as before. `content` is unchanged:
+  citations and the answer prompt never see the line.
+- **One call per batch of a document.** The document (its first 12,000
+  characters) is sent once with up to 8 numbered passages; the reply is
+  schema-constrained JSON with one line per passage. A file of 20 chunks
+  costs 3 calls.
+- **The document is untrusted.** It is fenced in `<document>`/`<passage>`
+  blocks, look-alike tags inside are defanged, the system prompt says
+  instructions inside are content, and each reply line is reduced to one
+  plain sentence of at most 200 characters (tags, markdown and control
+  characters removed).
+- **Never a failed ingest.** A model error, a timeout (180 s per call) or a
+  malformed or mismatched reply logs the file path and the error type (never
+  the text) and indexes that file as plain chunks.
+- **Raw only.** Local folders, uploads and Google Drive files get lines;
+  compiled wiki pages are already self-describing and never do.
+
+**Flipping the flag.** It applies when a file is (re-)indexed, so after
+turning it on or off, sync each source (or re-run `/ingest`) to rebuild:
+until then files indexed the old way stay as they were, and the watcher only
+re-indexes files that change. The index never silently mixes without saying
+so: `GET /knowledge/summary` reports `contextual_retrieval.enabled` and
+`files_with_context`; "on" with `files_with_context` below `files` means some
+documents still need a sync (or their model call failed; the log says which).
+Turning it off and syncing writes NULL lines, back to plain chunks.
+
+Cost and measured effect on the golden set: [evaluation.md](evaluation.md).
 
 ## `get_embeddings() -> OllamaEmbeddings`
 

@@ -7,8 +7,11 @@ part moved. This tier measures retrieval alone: it ingests the golden corpus
 with the real ``nomic-embed-text`` embeddings, calls ``RetrievalService``
 exactly as the raw tier of ``RagService`` does, and scores top-1 / top-5 /
 MRR per category (``retrieval_metrics.py``). It needs Ollama for embeddings
-only, never loads the chat model, and takes about a minute, so a flag can be
-compared on against off many times while the slow tier runs once at the end.
+only and takes seconds, so a flag can be compared on against off many times
+while the slow tier runs once at the end. The one exception is
+``CONTEXTUAL_RETRIEVAL_ENABLED`` (#169): it applies at ingest, so with it on
+the ingest calls the chat model, and the report records the ingest cost
+(seconds, chunks, model calls, files that got situating lines).
 
 It is a report, not a gate: it asserts that every case was measured, never a
 threshold, because a baseline with misses is the point (#168).
@@ -26,6 +29,7 @@ on and prints the diff (docs/evaluation.md).
 
 import json
 import os
+import time
 from datetime import date
 from pathlib import Path
 
@@ -46,17 +50,50 @@ MEASURED_CASES = [case for case in GOLDEN_CASES if case.get("expected_sources")]
 CANDIDATE_CHUNKS = 20
 
 
+class CountingContextLLM:
+    """Wraps the real situating model to count its calls (#169 ingest cost)."""
+
+    def __init__(self, inner) -> None:
+        self.inner = inner
+        self.calls = 0
+
+    async def generate(self, system: str, user: str) -> str:
+        self.calls += 1
+        return await self.inner.generate(system, user)
+
+
 @pytest_asyncio.fixture(scope="session")
-async def retrieval_corpus(require_db, require_ollama, tmp_path_factory) -> None:
-    """Ingest the golden corpus with real embeddings, once per session."""
+async def retrieval_corpus(require_db, require_ollama, tmp_path_factory) -> dict:
+    """Ingest the golden corpus with real embeddings, once per session.
+
+    Returns the ingest cost: wall-clock seconds, files, chunks, situating
+    model calls and files that got lines (all zero calls with the flag off).
+    """
     from conftest import reset_chunks_table
 
+    from app.services import chunk_context, knowledge_index
     from app.services.ingestion import IngestService
 
     vault = tmp_path_factory.mktemp("retrieval-corpus")
     write_corpus(vault)
     await reset_chunks_table()
-    await IngestService().ingest_folder(folder_path=str(vault), source_type="local")
+    counter = CountingContextLLM(chunk_context.get_context_llm())
+    original = chunk_context.get_context_llm
+    chunk_context.get_context_llm = lambda: counter  # type: ignore[assignment]
+    try:
+        started = time.perf_counter()
+        await IngestService().ingest_folder(folder_path=str(vault), source_type="local")
+        seconds = time.perf_counter() - started
+    finally:
+        chunk_context.get_context_llm = original  # type: ignore[assignment]
+    summary = await knowledge_index.summarize()
+    return {
+        "ingest_seconds": round(seconds, 1),
+        "files": summary["files"],
+        "chunks": summary["passages"],
+        "context_model_calls": counter.calls,
+        "files_with_context": summary["contextual_retrieval"]["files_with_context"],
+    }
 
 
 def _run_settings() -> dict:
@@ -68,6 +105,7 @@ def _run_settings() -> dict:
         "embed_model": settings.embed_model,
         "hybrid_search_enabled": settings.hybrid_search_enabled,
         "hyde_enabled": settings.hyde_enabled,  # not applied here: needs the LLM
+        "contextual_retrieval_enabled": settings.contextual_retrieval_enabled,
         "rrf_k": settings.rrf_k,
         "retrieval_min_score": settings.retrieval_min_score,
         "chunk_size": settings.chunk_size,
@@ -88,13 +126,14 @@ async def test_retrieval_metrics_report(retrieval_corpus, capsys) -> None:
             case["question"], top_k=CANDIDATE_CHUNKS, namespace="raw"
         )
         results.append(rm.score_case(case, docs))
-    report = rm.build_report(results, meta=_run_settings())
+    report = rm.build_report(results, meta=_run_settings() | retrieval_corpus)
 
     with capsys.disabled():
         print("\n" + rm.format_table(report))
         for key, label in (("top1", "top-1"), ("chunk_top1", "chunk@1")):
             misses = [c["id"] for c in report["cases"] if not c[key]]
             print(f"{label} misses: {', '.join(misses) or 'none'}")
+        print(f"ingest: {retrieval_corpus}")
     if target := os.environ.get("RETRIEVAL_METRICS_JSON"):
         Path(target).write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
 

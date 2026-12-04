@@ -145,6 +145,19 @@ class Settings(BaseSettings):
         validation_alias=AliasChoices("HYDE_ENABLED", "hyde_enabled"),
     )
 
+    # Contextual retrieval (#169): at ingest, the chat model writes one line
+    # situating each raw chunk in its document; the line is embedded and
+    # searched with the chunk, never shown. Off by default: it costs one model
+    # call per document (batched) at ingest, and it applies to files indexed
+    # while it is on, so after flipping it, sync each source to rebuild
+    # (GET /knowledge/summary reports how many files carry context).
+    contextual_retrieval_enabled: bool = Field(
+        default=False,
+        validation_alias=AliasChoices(
+            "CONTEXTUAL_RETRIEVAL_ENABLED", "contextual_retrieval_enabled"
+        ),
+    )
+
     # Maximum number of files embedded at the same time during folder
     # ingestion. Ollama runs locally, so a small cap improves throughput
     # without swamping the model server or opening too many DB sessions.

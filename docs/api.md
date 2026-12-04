@@ -338,7 +338,8 @@ GET /knowledge/files/passages?file_path=&offset=0&limit=20    -> one page of pas
 {
   "files": 2,
   "passages": 3,
-  "wiki": {"state": "up_to_date", "pages": 1, "compiled_at": "2026-12-01T09:10:00Z"}
+  "wiki": {"state": "up_to_date", "pages": 1, "compiled_at": "2026-12-01T09:10:00Z"},
+  "contextual_retrieval": {"enabled": false, "files_with_context": 0}
 }
 ```
 
@@ -346,6 +347,10 @@ GET /knowledge/files/passages?file_path=&offset=0&limit=20    -> one page of pas
   "Stale" is the `/wiki/status` rule: documents changed after the last
   compile, or a deletion removed the corpus index (#52, #175).
 - `wiki.pages` excludes the corpus index; `compiled_at` is the last compile.
+- `contextual_retrieval.enabled` is `CONTEXTUAL_RETRIEVAL_ENABLED` now (it
+  applies to the next ingest); `files_with_context` counts documents indexed
+  with situating lines (#169). Below `files` while enabled means some
+  documents were indexed before the flag was turned on: sync their source.
 
 `GET /knowledge/files`:
 
