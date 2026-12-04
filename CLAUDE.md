@@ -73,7 +73,7 @@ personal-copilot/
 ├── AGENTS.md                        ← 5-line pointer to CLAUDE.md for Codex (ADR-007) — don't duplicate content there
 ├── README.md
 ├── CHANGELOG.md                     ← Keep a Changelog; version source of truth is backend/pyproject.toml (see docs/releasing.md)
-├── Makefile                         ← lint, test, reset-db, dev-be, dev-fe, dev-postgres, compose-up
+├── Makefile                         ← setup, setup-check, lint, test, reset-db, dev-be, dev-fe, dev-postgres, compose-up
 ├── .env                             ← Never commit (gitignored)
 ├── .env.example                     ← Commit this (no real values)
 ├── .github/workflows/
@@ -83,7 +83,9 @@ personal-copilot/
 │                                       (pr-review.yml is a local-only experiment and is gitignored)
 ├── scripts/
 │   ├── dev-backend.sh               ← checks Ollama, starts Postgres, uv sync, ruff, pytest, then uvicorn
-│   └── dev-frontend.sh              ← npm install, lint, typecheck, build, then vite
+│   ├── dev-frontend.sh              ← npm install, lint, typecheck, build, then vite
+│   ├── setup_local.py               ← `make setup` / `make setup-check`: prerequisite checks, env file (never overwritten), uv sync, npm ci, model pulls; stdlib, python3.9+ (#205)
+│   └── model_tiers.json             ← hardware tiers (memory → LLM_MODEL + LLM_NUM_CTX); read by setup_local.py and the docs test (#206)
 ├── backend/
 │   ├── pyproject.toml               ← uv managed; ruff/mypy/pytest config lives here
 │   ├── alembic.ini                  ← Alembic CLI config (runtime builds its own; ADR-008)
@@ -395,10 +397,14 @@ phases are done** (`docs/releasing.md`). Never tag an intermediate milestone 1.0
 ## How to Run (Quick Reference)
 
 Prerequisites: Docker, `uv`, Node 26 LTS (`frontend/.nvmrc`: CI reads it; a test keeps the Dockerfile's `node:` major in sync), Ollama on the host with `nomic-embed-text` and
-`qwen3:14b` pulled. Ollama always runs on the host, never in Compose.
+`qwen3:14b` pulled (or the smaller tier `make setup` recommends; `scripts/model_tiers.json`). Ollama always runs on the host, never in Compose.
 
 ```bash
-# Install
+# First run on a new machine: checks prerequisites, recommends a model tier,
+# creates the env file if missing, installs deps, pulls models (#205, #206)
+make setup                     # or: make setup-check (report only, changes nothing)
+
+# Install (make setup does this)
 cd backend && uv sync          # never pip
 cd frontend && npm ci
 

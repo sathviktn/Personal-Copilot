@@ -3,7 +3,72 @@
 > Status: Active
 
 ## Overview
-How to run the Personal Copilot test suite, lint checks, dev server, and Phase 2 Docker stack on a local M5 MacBook.
+How to set up a new machine, then run the Personal Copilot test suite, lint checks, dev servers and Docker stack. Tuned on an M5 MacBook (24 GB); smaller machines pick a smaller model tier (below).
+
+## First run: `make setup`
+
+Start here on a new machine (#205). From the repo root:
+
+```bash
+make setup-check   # report only: downloads, installs and writes nothing
+make setup         # get the machine ready, then print the next command
+```
+
+Prerequisites it checks, one line each with the fix when one is missing:
+Docker installed and running, `uv`, Node with the major in `frontend/.nvmrc`
+(plus npm), Ollama installed and reachable (`OLLAMA_BASE_URL`, default
+`http://localhost:11434`), the embedding model and the configured chat model
+pulled, and the host ports the run paths publish (3000 and 8000 for Compose;
+5432, 8000 and 5175 for the dev servers).
+
+What `make setup` changes, and only when needed:
+
+- **Env file:** creates the repo-root env file from the example file, with the
+  recommended tier's `LLM_MODEL` and `LLM_NUM_CTX` filled in and owner-only
+  permissions. An existing env file is never touched; if its model differs
+  from the recommendation, the output shows the two lines you could change.
+- **Dependencies:** `uv sync --locked` in `backend/` (skipped when `uv sync
+  --check` says the venv matches `uv.lock`) and `npm ci` in `frontend/`
+  (skipped when `node_modules` already matches `package-lock.json`). `uv`
+  may fetch Python 3.11 itself if the machine lacks it.
+- **Models:** prints `Will download: …` with approximate sizes, then runs
+  `ollama pull` for each missing model. It never stops or restarts Ollama.
+
+It exits 1 when a required check fails and 0 otherwise; a port that is already
+in use is a warning, not a failure. A second run changes nothing and ends with
+`Nothing changed`. The last line is always the command to run next
+(`make compose-up` on a ready machine). The script is `scripts/setup_local.py`:
+plain `python3`, standard library only (macOS's 3.9 works), so it runs before
+any dependency is installed.
+
+### Model tiers
+
+`make setup` reads total memory and recommends a tier. The table is data in
+`scripts/model_tiers.json`; `backend/tests/test_setup_script.py` fails if this
+table drifts from it. The embedding model is `nomic-embed-text` on every tier,
+because the `vector(768)` column depends on it. Any tier can be overridden by
+setting `LLM_MODEL` and `LLM_NUM_CTX` yourself; `GET /health` reports the
+values the backend loaded (`llm_model`, `llm_num_ctx`).
+
+| Memory | `LLM_MODEL` | `LLM_NUM_CTX` | Download | Status |
+|---|---|---|---|---|
+| 24 GB or more | `qwen3:14b` | `8192` | ~9.3 GB | measured |
+| 16 GB | `qwen3:8b` | `8192` | ~5.2 GB | recommended, not yet measured |
+| 8 GB | `qwen3:4b` | `4096` | ~2.5 GB | recommended, not yet measured |
+
+Plus `nomic-embed-text` (~0.3 GB) on every tier. Sizes are approximate, from
+the Ollama library listing.
+
+- **Measured:** the 24 GB tier is the reference machine (M5 MacBook, 24 GB,
+  v0.7.0, December 2026): a warm one-sentence answer takes 1.5–5 s (#155), and
+  the golden sets run on this model.
+- **Not yet measured:** the 16 GB and 8 GB rows are recommendations, not
+  results. Before they count as measured, each needs its warm answer time and
+  a pass of the fast golden-set gate plus the refusal cases; a model that
+  breaks the refusal contract is dropped from the table.
+- A machine within 1 GB of a tier's minimum gets that tier (Linux reports a
+  little less than the installed memory). Below 8 GB, `make setup` warns and
+  suggests the smallest tier.
 
 ## Environment Variables
 
@@ -16,6 +81,7 @@ How to run the Personal Copilot test suite, lint checks, dev server, and Phase 2
 | `ollama_base_url` | `http://localhost:11434` | Local Ollama daemon — **minimum version 0.23** (tested; check with `ollama --version` or `ollama_version` in `GET /health`) |
 | `embed_model` | `nomic-embed-text` | Pulled via `ollama pull nomic-embed-text` (768-dim) |
 | `llm_model` | `qwen3:14b` | Pulled via `ollama pull qwen3:14b`. A reasoning model: every call site passes `reasoning=False` (Ollama's `think` parameter) so it answers directly; the `/no_think` prompt marker alone is ignored by current Ollama and costs ~20 s per answer (#155) |
+| `llm_num_ctx` | `8192` | One context size for every chat-model call (#158); the model tiers above lower it on small machines |
 | `postgres_dsn` | `postgresql://copilot:copilot@localhost:5432/copilot` | Docker-compose default |
 | `hybrid_search_enabled` | `true` | Fuse pgvector + Postgres full-text rankings with RRF |
 | `rrf_k` | `60` | RRF constant (Cormack et al., SIGIR 2009) |
@@ -26,6 +92,9 @@ Pydantic Settings is **case-insensitive** and uses `AliasChoices` for repo-frien
 ## Run commands
 
 ```bash
+# First run on a new machine (see "First run" above)
+make setup
+
 # Full local stack (Ollama still runs on the host; see "Docker Compose stack" below)
 ollama serve
 make compose-up   # mkdir -p workspace + docker compose ... up --build
