@@ -14,6 +14,16 @@ adds ``think=False`` to every ``chat`` call. DeepEval's own ``generate`` /
 ``a_generate`` (retry policy, schema parsing, multimodal handling) stay
 untouched, so a DeepEval upgrade keeps working unless it renames
 ``load_model``. No new dependency.
+
+Known limit (#235): with thinking off, the judge sometimes answers "no" for
+a claim the context supports by plain meaning, although DeepEval's rubric
+keeps "no" for a direct contradiction. On `jlpt-level-and-arrival-airport`
+it scores "the flight lands at Narita" against "flight from Melbourne to
+Tokyo Narita" as unsupported in every thinking-off run (six of six, with or
+without other files in context, and with an added prompt rule restating the
+rubric); with thinking on it answers "borderline" and scores 1.0, but takes
+444 s instead of about 100 s. Kept as a recorded limit rather than paying
+that for every verdict; evidence in docs/evaluation.md.
 """
 
 from typing import Any
