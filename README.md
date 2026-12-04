@@ -176,18 +176,21 @@ ollama pull nomic-embed-text
 ollama pull qwen3:14b
 ```
 
-**Start everything:**
+**Start everything** (no env file needed; the first build takes a few minutes):
 
 ```bash
-docker compose -f infra/docker/docker-compose.yml up --build
+make compose-up
+# same as: mkdir -p workspace && docker compose -f infra/docker/docker-compose.yml up --build
 ```
 
 Open **http://localhost:3000** (backend: `http://localhost:8000`). Then:
 
 1. Check the health dot in the sidebar is green (Ollama ✓ DB ✓).
 2. Drop documents into `./workspace/` (gitignored — your data stays local). Supported today: `.md`, `.txt`, `.pdf`, `.docx`, `.pptx`.
-3. Use **Upload** to ingest the folder. Local ingests auto-start the watcher and schedule wiki refreshes after changes settle.
-4. Ask a question. Citations appear under each answer, and your chats persist across refreshes.
+3. Under **Sources**, add a local folder with the path **`/workspace`**. That is `./workspace` as the container sees it; a host path such as `/Users/you/…` does not exist inside the container and is refused. (Or use **Upload** to send a folder from the browser.)
+4. Ask a question. Citations appear under each answer, and your chats and index survive `docker compose down` / `up` (they live in the `postgres_data` volume; only `down -v` deletes them).
+
+On Linux (not yet tested by the project), Ollama listens on `127.0.0.1` only, which the backend container cannot reach through `host.docker.internal`; make it listen on the Docker bridge too (for example `OLLAMA_HOST=0.0.0.0`, behind a firewall, since that exposes Ollama's unauthenticated API to your network). If a model is missing, the chat says which `ollama pull` to run. `make compose-check` validates the Compose file and builds both images without starting anything.
 
 > 🔒 **Network exposure:** the API has no authentication (single-user, local-first), so Compose publishes the UI and API on `127.0.0.1` only — other devices on your Wi-Fi can't reach them. Postgres (default `copilot/copilot` credentials) is not published at all; `make dev-postgres` adds the `docker-compose.dev.yml` override, which exposes it on `127.0.0.1:5432` for a host-run backend and tests. See the [threat model](docs/security.md) for what else is (and isn't) defended.
 

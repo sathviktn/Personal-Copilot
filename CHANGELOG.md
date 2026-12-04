@@ -7,6 +7,7 @@ this project adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Fixed
+- **The Docker Compose path works from a fresh clone** (#204), verified end to end with the real local model: a cited answer, the exact refusal sentence, a streamed answer, and chats and index that survive `down` / `up`. Compose no longer requires an env file (it exited 1 before building anything); the backend always allows the :3000 frontend through CORS, even when an env file copied from the example sets `CORS_ORIGINS`; the ingest allowlist is the `/workspace` mount, and a refused path's 403 now names the folders that do work; `make compose-up` creates `workspace/` first. A model that is not pulled now gets the `ollama pull` commands in the chat instead of "ensure Ollama is running". New `make compose-check` and a `Compose` CI workflow validate the Compose file, build both images and smoke-test the stack whenever an image input changes.
 - **Dependabot no longer proposes a new Python for the backend image** (#198): the grouped Docker update had bundled `python:3.11-slim` → `3.15-slim`, a language-version change CI cannot check because it never builds the image. Major and minor bumps of the `python` image are now ignored; a Python upgrade stays a deliberate change to the pin, CI and the Dockerfile together.
 
 ## [0.7.0] - 2026-12-04

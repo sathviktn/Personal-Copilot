@@ -1,4 +1,4 @@
-.PHONY: lint test test-backend reset-db dev dev-be dev-fe dev-postgres dev-ollama compose-up
+.PHONY: lint test test-backend reset-db dev dev-be dev-fe dev-postgres dev-ollama compose-up compose-check
 
 lint:
 	cd backend && uv run ruff check .
@@ -29,5 +29,15 @@ dev-postgres:
 dev-ollama:
 	ollama serve &
 
+# Create workspace/ first: Docker Engine on Linux would create a missing bind
+# source owned by root, and you could not drop files into it (#204).
 compose-up:
+	mkdir -p workspace
 	docker compose -f infra/docker/docker-compose.yml up --build
+
+# Same check as .github/workflows/compose.yml, minus the smoke test: validate
+# the Compose file and build both images. Its own project name, so it never
+# retags the images of a stack you run with `make compose-up` (#204).
+compose-check:
+	docker compose -p personal-copilot-check -f infra/docker/docker-compose.yml config --quiet
+	docker compose -p personal-copilot-check -f infra/docker/docker-compose.yml build

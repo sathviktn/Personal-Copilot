@@ -22,12 +22,27 @@ services:
     build:
       context: ../../backend
       dockerfile: Dockerfile
+    # Optional (#204): a fresh clone has no env file, and the short form
+    # (a bare path) is required, so `config` and `up` exited 1 before
+    # building anything. When the file exists it still supplies the user's
+    # settings; the `environment:` block below wins over it key by key.
     env_file:
-      - ../../.env
+      - path: ../../.env
+        required: false
     environment:
       DATABASE_URL: postgresql://copilot:copilot@postgres:5432/copilot
       OLLAMA_BASE_URL: http://host.docker.internal:11434
       DOCS_FOLDER: /workspace
+      # The repo's workspace/ folder is the only thing the container can see,
+      # so it is the only ingest root (the default adds $HOME, which here is
+      # the container's empty /root). A 403 names it, so a user who types a
+      # host path is told to use /workspace instead (#204).
+      ALLOWED_INGEST_ROOTS: '["/workspace"]'
+      # The frontend below is served on :3000. Pinned here because an env
+      # file copied from the example lists only the Vite dev origins, which
+      # would replace the built-in default and make the browser's preflight
+      # from :3000 fail with a 400 (#204).
+      CORS_ORIGINS: '["http://localhost:3000","http://127.0.0.1:3000"]'
       GOOGLE_DRIVE_TOKEN_PATH: /workspace/.google-drive-token.json
     extra_hosts:
       - "host.docker.internal:host-gateway"

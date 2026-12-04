@@ -33,10 +33,20 @@ class IngestPathNotAllowedError(PermissionError):
     """Raised when a requested ingest folder is outside every allowed root."""
 
 
-ALLOWLIST_DETAIL = (
-    "Folder is outside the allowed ingest roots. Add its parent to "
-    "ALLOWED_INGEST_ROOTS to allow it."
-)
+def _allowlist_detail(roots: list[Path]) -> str:
+    """The 403 text: which folders work, then how to allow another.
+
+    Naming the roots matters under Docker Compose (#204): the user types a
+    host path that does not exist in the container, and only the mount
+    (``/workspace``) can work, so "add its parent to the allowlist" alone
+    sends them the wrong way. The roots are the user's own config, so
+    showing them to the (local, single-user) client reveals nothing new.
+    """
+    names = ", ".join(str(root) for root in roots)
+    return (
+        f"Folder is outside the allowed ingest roots ({names}). Use a folder "
+        "under one of them, or add its parent to ALLOWED_INGEST_ROOTS."
+    )
 
 
 def allowed_ingest_roots() -> list[Path]:
@@ -70,6 +80,7 @@ def require_allowed_ingest_path(folder_path: str) -> Path:
     # strict=False: a missing folder still resolves lexically, so a typo is
     # judged by where it *would* be and the connector reports "not found".
     resolved = Path(folder_path).expanduser().resolve()
-    if any(resolved.is_relative_to(root) for root in allowed_ingest_roots()):
+    roots = allowed_ingest_roots()
+    if any(resolved.is_relative_to(root) for root in roots):
         return resolved
-    raise IngestPathNotAllowedError(ALLOWLIST_DETAIL)
+    raise IngestPathNotAllowedError(_allowlist_detail(roots))

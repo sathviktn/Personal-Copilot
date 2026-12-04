@@ -1,5 +1,5 @@
 # Development Guide
-> Last Updated: 2026-06-09
+> Last Updated: 2026-12-04
 > Status: Active
 
 ## Overview
@@ -26,9 +26,9 @@ Pydantic Settings is **case-insensitive** and uses `AliasChoices` for repo-frien
 ## Run commands
 
 ```bash
-# Full local stack (Ollama still runs on the host)
+# Full local stack (Ollama still runs on the host; see "Docker Compose stack" below)
 ollama serve
-docker compose -f infra/docker/docker-compose.yml up --build
+make compose-up   # mkdir -p workspace + docker compose ... up --build
 
 # Tests (full suite minus the golden-set eval, which `addopts` deselects —
 # DB tests auto-skip if Postgres isn't up)
@@ -100,6 +100,67 @@ make reset-db
 # Start Ollama (if not running)
 ollama serve &
 ```
+
+## Docker Compose stack
+
+The one-command path, verified end to end from a fresh clone in #204 (macOS,
+Apple Silicon, Docker Desktop, host Ollama with `qwen3:14b` + `nomic-embed-text`).
+
+```bash
+ollama serve                 # on the host, never in Compose
+make compose-up              # UI http://localhost:3000, API http://localhost:8000
+make compose-check           # validate the Compose file + build both images, start nothing
+```
+
+What a new user needs to know:
+
+- **No env file is needed.** The repo-root env file is optional
+  (`required: false`); if it exists it supplies your settings, but the
+  backend's `environment:` block wins over it for the values Compose must
+  control: `DATABASE_URL` (the `postgres` service), `OLLAMA_BASE_URL`
+  (`host.docker.internal`), `DOCS_FOLDER`, `ALLOWED_INGEST_ROOTS` and
+  `CORS_ORIGINS`. `CORS_ORIGINS` is pinned to the :3000 origins because the
+  example env file lists only the Vite dev origins, which would otherwise block
+  the Compose frontend.
+- **Ingest `/workspace`.** `./workspace` is bind-mounted at `/workspace` and is
+  the only ingest root. In **Sources**, add a local folder with the path
+  `/workspace` (or a folder under it). A host path such as
+  `/Users/you/…/workspace` does not exist inside the container and gets a 403
+  that names `/workspace`.
+- **Data survives restarts.** Chats, sources and the index live in the
+  `postgres_data` volume: `docker compose down` then `up` keeps them; only
+  `down -v` deletes them. Migrations run on every start (`alembic upgrade head`),
+  including the first one against an empty volume.
+- **Ollama on the host.** The backend reaches it at
+  `http://host.docker.internal:11434`. If Ollama is down, `/health` reports
+  `"ollama": false` and the chat says to start it; if a model is not pulled,
+  the chat names the `ollama pull` commands. On Linux (not yet tested by the
+  project), Ollama listens on `127.0.0.1` only, which containers cannot reach:
+  make it listen on the Docker bridge too (for example `OLLAMA_HOST=0.0.0.0`,
+  behind a firewall).
+- **Streaming** (`POST /query/stream`) goes straight from the browser to the API
+  on :8000, not through nginx, so nothing buffers it.
+
+To check a stack by hand without a browser (this is what #204 ran; use your
+own project name with `-p` if you also run the default stack):
+
+```bash
+curl -s localhost:8000/health
+curl -s -X POST localhost:8000/sources -H 'content-type: application/json' \
+  -d '{"label":"Workspace","source":{"type":"local","folder_path":"/workspace"}}'
+curl -s -X POST localhost:8000/query -H 'content-type: application/json' \
+  -d '{"question":"<something your documents answer>"}'
+curl -sN -X POST localhost:8000/query/stream -H 'content-type: application/json' \
+  -d '{"question":"<same>"}'
+curl -sI localhost:3000      # CSP, nosniff, no-referrer, X-Frame-Options, …
+```
+
+CI: `.github/workflows/compose.yml` runs on any change to `infra/docker/**`, the
+Dockerfiles, `.dockerignore` files, the nginx template or the lockfiles. On a
+native arm64 runner it validates the Compose file, builds both images, starts
+the stack and checks `/health` (database up, so migrations ran) and the
+frontend's security headers. There is no Ollama in CI, so the answer path stays
+a manual check.
 
 ## Related
 - [Architecture](architecture.md)
