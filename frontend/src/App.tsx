@@ -256,6 +256,7 @@ function App() {
             conversation={chat.activeConversation}
             theme={settings.theme}
             loading={chat.loading}
+            waitingStatus={chat.streamStatus}
             input={chat.input}
             mode={chat.mode}
             scrollRef={chat.scrollRef}
@@ -266,6 +267,7 @@ function App() {
             onInputChange={chat.setInput}
             onModeChange={chat.setMode}
             onSend={chat.sendMessage}
+            onStop={chat.stopGeneration}
             onToggleIngestMenu={() => setIngestMenuOpen((open) => !open)}
             onCloseIngestMenu={() => setIngestMenuOpen(false)}
             onCloseEmptyUploadMenu={() => setEmptyUploadMenuOpen(false)}

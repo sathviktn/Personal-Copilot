@@ -58,3 +58,36 @@ describe("ChatMessage sources", () => {
     expect(screen.queryByText(/% match/)).not.toBeInTheDocument();
   });
 });
+
+describe("ChatMessage streaming states (#167)", () => {
+  it("marks a stopped answer and keeps its text", () => {
+    render(<ChatMessage role="assistant" content="Partial answer" stopped />);
+
+    expect(screen.getByText("Partial answer")).toBeInTheDocument();
+    expect(screen.getByText("Stopped")).toBeInTheDocument();
+  });
+
+  it("shows a mid-stream error under the partial text", () => {
+    render(
+      <ChatMessage
+        role="assistant"
+        content="Half an"
+        error="Please ensure Ollama is running."
+      />,
+    );
+
+    expect(screen.getByText("Half an")).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Please ensure Ollama is running.",
+    );
+  });
+
+  it("marks a message that is still being written as busy", () => {
+    const { container } = render(
+      <ChatMessage role="assistant" content="Writing" streaming />,
+    );
+
+    expect(container.querySelector('[aria-busy="true"]')).not.toBeNull();
+    expect(screen.queryByText("Stopped")).not.toBeInTheDocument();
+  });
+});

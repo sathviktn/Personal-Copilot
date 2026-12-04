@@ -30,6 +30,11 @@ server {
     add_header Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()" always;
     add_header Cross-Origin-Opener-Policy "same-origin" always;
 
+    # Streamed answers (#167): the bundle calls the API at ${API_ORIGIN}
+    # directly, so POST /query/stream never passes through this server and
+    # nothing here can buffer it. If the API is ever proxied from here, that
+    # location needs `proxy_buffering off;` and no gzip for
+    # text/event-stream (guarded by backend/tests/test_frontend_nginx.py).
     location / {
         # SPA fallback: unknown paths serve index.html so client routing works.
         try_files $uri $uri/ /index.html;

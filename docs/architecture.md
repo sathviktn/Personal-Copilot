@@ -16,7 +16,9 @@ workspace/
   -> hybrid retrieval: pgvector cosine + Postgres full-text, RRF-fused
   -> RagService wiki-first/raw-fallback routing (optional HyDE probe)
   -> ChatOllama(qwen3:14b) with strict grounding prompt
-  -> FastAPI QueryResponse
+  -> FastAPI QueryResponse (POST /query), or the same answer as
+     Server-Sent Events (POST /query/stream: status → tokens → done),
+     with a refusal gate so a refusal is never streamed in part (#167)
   -> ConversationRecord/MessageRecord persisted in PostgreSQL
   -> React chat UI with citations, restored from history on reload
 ```

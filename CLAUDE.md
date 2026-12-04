@@ -108,7 +108,8 @@ personal-copilot/
 │   │   │   ├── ingestion.py         ← chunk → embed → transactional store
 │   │   │   ├── retrieval.py         ← namespace-aware pgvector cosine search
 │   │   │   ├── citations.py         ← chunks → one citation per file, weak files dropped, wiki → original path (#157)
-│   │   │   ├── rag_service.py       ← wiki-first routing + refusal contract
+│   │   │   ├── rag_service.py       ← wiki-first routing + refusal contract; query() and stream() share one tier walk
+│   │   │   ├── answer_stream.py     ← SSE event type + RefusalGate: a refusal is never streamed in part (#167)
 │   │   │   ├── wiki_compiler.py     ← LLM Wiki compile/store
 │   │   │   ├── watcher.py           ← polling watcher (mtime snapshots)
 │   │   │   ├── google_drive_auth.py ← OAuth URL/exchange/refresh (disabled by default)

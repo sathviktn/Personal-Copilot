@@ -429,6 +429,50 @@ Retrieved chunks are treated as **untrusted data** (#27): each is wrapped in a `
 | `question` | string | required | |
 | `top_k` | int | `5` | `1 <= top_k <= 50` |
 
+## `POST /query/stream`
+
+The same question, answered token by token as **Server-Sent Events** (#167). The body is the `POST /query` body; routing, prompt, mode settings, `reasoning=False`, the shared `LLM_NUM_CTX` and the citation rule are the same code path, so the final answer equals what `POST /query` returns. `POST /query` is unchanged and remains the API for scripts, tests and the eval. The chat UI uses the stream and falls back to `POST /query` only if the stream cannot start.
+
+Response: `200`, `Content-Type: text/event-stream`, `Cache-Control: no-cache`, `X-Accel-Buffering: no` (tells nginx-style proxies not to buffer). An invalid body is a `422` like `/query`. Each event is one `event:` line and one JSON `data:` line:
+
+| Event | Data | When |
+|---|---|---|
+| `status` | `{"stage": "searching" \| "answering"}` | Before the first token: `searching` once, `answering` before each model call (it can repeat; treat it as idempotent) |
+| `token` | `{"text": "..."}` | A text delta to append |
+| `done` | `{"answer": "...", "sources": [...]}` | Last event on success. Exactly the `POST /query` response; `answer` is authoritative (replace the streamed text with it) and `sources` arrive only here |
+| `error` | `{"message": "..."}` | Last event on failure (e.g. Ollama stopped). Tokens already sent stay; the exception text is only logged server-side |
+
+```text
+event: status
+data: {"stage": "searching"}
+
+event: status
+data: {"stage": "answering"}
+
+event: token
+data: {"text": "The bike chain is"}
+
+event: token
+data: {"text": " cleaned every 300 km."}
+
+event: done
+data: {"answer": "The bike chain is cleaned every 300 km.", "sources": [{"file_path": "bike.md", "namespace": "raw", "page_number": null, "chunk_index": 0, "score": 0.71, "passages": 1}]}
+```
+
+**Refusals are never streamed in part.** The refusal is one exact sentence with no sources (#13), so the server holds the opening of every answer back while it could still be that sentence (compared after the same normalisation `/query` uses: case, quotes, curly apostrophe, trailing full stop). As soon as the text diverges, everything held is sent in one `token` and the rest streams normally; this costs a few tokens of delay, not the whole answer. Consequences:
+
+- A greeting, or a question where retrieval finds nothing, is a single `done` with no model call.
+- If the wiki tier's answer is the refusal it is discarded silently and the raw tier streams; the user never sees the wiki refusal.
+- If the final answer is the refusal it arrives once, in `done`, with `sources: []`, and no `token` events.
+
+Closing the connection (the UI's **Stop** button) cancels the request, which stops generation in Ollama.
+
+```bash
+curl -N -X POST http://localhost:8000/query/stream \
+  -H 'content-type: application/json' \
+  -d '{"question": "How often is the bike chain cleaned?", "mode": "fast"}'
+```
+
 ## Admin / System Endpoints (disabled by default)
 
 For testing and operations: inspect what the app holds, clear one kind of data, or reset everything. **Nothing in the UI calls these.** Interactive docs for every endpoint (grouped by tag, with an **Authorize** button for the admin token) are at `/docs`; the machine-readable schema is `/openapi.json`.
