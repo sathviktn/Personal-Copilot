@@ -173,6 +173,9 @@ class HealthResponse(BaseModel):
     ``last_background_error`` is the latest ingest/sync/watcher/wiki
     failure since startup. ``degraded`` is the single flag the UI uses:
     hybrid degraded, or a background error within the last 15 minutes.
+
+    ``llm_model`` / ``llm_num_ctx`` (#206) echo the configured chat model and
+    its context size, so the UI can show which hardware tier is in use.
     """
 
     status: str
@@ -180,6 +183,8 @@ class HealthResponse(BaseModel):
     ollama: bool
     ollama_version: str | None = None
     db: bool
+    llm_model: str = ""
+    llm_num_ctx: int = 0
     hybrid_search: Literal["ok", "degraded", "disabled"] = "ok"
     hybrid_search_error: str | None = None
     last_background_error: BackgroundErrorInfo | None = None
