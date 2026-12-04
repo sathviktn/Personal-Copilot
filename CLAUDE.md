@@ -95,6 +95,7 @@ personal-copilot/
 │   │   │   ├── watcher.py, google_drive.py, conversations.py,
 │   │   │   ├── gmail.py             ← OAuth, status, POST sync, DELETE disconnect & delete; owns the poll-loop tasks (#72, #73, #82)
 │   │   │   ├── reminders.py         ← GET list + PATCH confirm/edit/done/dismiss/snooze (#79)
+│   │   │   ├── knowledge.py         ← /knowledge/*: read-only summary, indexed files, paged passages; no token, user documents only (#183)
 │   │   │   └── admin.py             ← /admin/*: stats, config, files, chunks, clear, reset; 404 unless enabled, X-Admin-Token (#161)
 │   │   ├── core/
 │   │   │   ├── config.py            ← Pydantic Settings (loads .env)
@@ -124,6 +125,7 @@ personal-copilot/
 │   │   │   ├── reminder_planner.py  ← fact → one deduped reminder; Melbourne-time remind_at (#77)
 │   │   │   ├── gmail_pipeline.py    ← MessageProcessor: prefilter → extractor → save_fact + planner (#132)
 │   │   │   ├── reminder_scheduler.py ← SingletonTask loop; fire_due_reminders() = M7 notification hook (#78)
+│   │   │   ├── knowledge_index.py   ← read-only summary/files/passages SQL for /knowledge; namespace counts shared with admin_data (#183)
 │   │   │   └── admin_data.py        ← count/list/clear SQL behind the admin API; data only, never schema (#161)
 │   │   ├── connectors/
 │   │   │   ├── base.py              ← SourceConnector Protocols + factory
@@ -155,11 +157,14 @@ personal-copilot/
 │       │                               also reads it to hide Upcoming while Gmail is off, #159),
 │       │                               useArtifactPane (Artifacts pane collapsed while the chat has none; #159)
 │       │                               useSidebarCollapsed (wide-screen icon rail, persisted; drawer below lg always full; #186)
+│       │                               useKnowledge (Indexed files: summary, list, paged passages; no polling, the shell refreshes it; #183)
 │       ├── components/              ← ChatView, ChatMessage, Sidebar (collapsible rail + row menus, #186), ActionMenu, SourcesPanel, IngestPanel,
-│       │                               KnowledgeBaseControls (wiki + watcher; was Phase2Controls, #159), SettingsPage, GoogleDriveModal, ToastStack,
+│       │                               KnowledgeBaseControls (wiki + watcher + Indexed files entry; was Phase2Controls, #159, #183), SettingsPage, GoogleDriveModal, ToastStack,
 │       │                               UpcomingPanel (due / upcoming / needs your check / later; #80, #146),
-│       │                               GmailCard (Settings → Integrations; #82), …
+│       │                               GmailCard (Settings → Integrations; #82),
+│       │                               IndexedFilesPanel (read-only "what is indexed" view, opened from Knowledge base; #183), …
 │       ├── reminderDisplay.ts       ← pure helpers for UpcomingPanel (due-date format, Gmail link, edit diff)
+│       ├── knowledgeDisplay.ts      ← pure helpers for IndexedFilesPanel (summary line, passage label, indexed time)
 │       ├── *.test.ts(x)             ← Vitest + Testing Library, colocated with source
 │       └── api/client.ts            ← typed fetch wrapper
 ├── infra/docker/                    ← docker-compose.yml (+ docker-compose.dev.yml: Postgres on 127.0.0.1 for host dev); Dockerfiles live in backend/ and frontend/

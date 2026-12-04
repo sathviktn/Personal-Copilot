@@ -6,6 +6,9 @@ this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- **Indexed files view** (#183): the Knowledge base panel gains an **Indexed files** entry (also on the collapsed rail) with a one-line summary such as "8 files, 46 passages, wiki up to date". It opens a read-only view listing every indexed document (path, passages, last indexed, wiki page yes/no); clicking one shows its passages in reading order, 20 at a time with **Load more**. Clear empty, loading and error states; works at 800 px and 375 px in both themes. It refreshes when an upload, a source sync or removal, or a wiki compile finishes, and whenever it opens, so there is no new polling. Backed by `GET /knowledge/summary`, `/knowledge/files` and `/knowledge/files/passages`: no token, user documents only, named by citation paths, never ids or embeddings. A test now keeps the Vite proxy and the e2e fake backend in step with every backend route prefix.
+
 ### Changed
 - **CI costs about 60% fewer Actions minutes for the same checks** (#213). The repository is private, so minutes are metered, and December's allowance was 90% used in days. Pushes now trigger workflows only on `main`, `develop` and `phase-*`; an issue branch is tested once through its pull request instead of twice. The Security workflow's three scans share one job (each job is billed as a whole minute), and a newer push to a pull request cancels the run it supersedes. Every change is still tested and scanned before and after it merges.
 

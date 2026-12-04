@@ -36,8 +36,8 @@ from app.models.gmail_sync_state import GmailSyncStateRecord
 from app.models.reminder import ReminderRecord
 from app.models.source import SourceRecord
 
-#: The chunk namespaces the app writes; always reported, even when empty.
-NAMESPACES: tuple[str, ...] = ("raw", "wiki")
+# Shared with the user-facing knowledge view (#183) so both count alike.
+from app.services.knowledge_index import count_per_namespace as _per_namespace
 
 SessionFactory = async_sessionmaker[AsyncSession]
 
@@ -46,18 +46,6 @@ async def _count(session: AsyncSession, model: Any) -> int:
     """Number of rows in ``model``'s table."""
     result = await session.execute(select(func.count()).select_from(model))
     return int(result.scalar_one())
-
-
-async def _per_namespace(session: AsyncSession, column: Any) -> dict[str, int]:
-    """``count(column)`` grouped by chunk namespace, zero-filled."""
-    rows = await session.execute(
-        select(ChunkRecord.namespace, func.count(column)).group_by(
-            ChunkRecord.namespace
-        )
-    )
-    counts = {namespace: 0 for namespace in NAMESPACES}
-    counts.update({namespace: int(total) for namespace, total in rows.all()})
-    return counts
 
 
 async def collect_stats(

@@ -307,6 +307,74 @@ DELETE /sources/{id}         -> 204 (chunks cascade)
   existing global watcher (`/watcher/*`) still covers the older
   single-folder `/ingest` flow.
 
+## Indexed Files Endpoints
+
+Read-only view of what the knowledge base holds (#183), behind the
+Knowledge base panel's **Indexed files** view. No token: these routes only
+show text that `/query` could already cite, and only for the user's own
+documents (`raw` chunks). Documents are named by the path a citation uses;
+generated `wiki/...` pages appear only as `has_wiki_page` and answer 404 if
+asked for directly. No body carries an id, source id or embedding.
+
+```http
+GET /knowledge/summary                                        -> counts + wiki state
+GET /knowledge/files                                          -> {"files": [...]} by path
+GET /knowledge/files/passages?file_path=&offset=0&limit=20    -> one page of passages (404 if not indexed)
+```
+
+`GET /knowledge/summary`:
+
+```json
+{
+  "files": 2,
+  "passages": 3,
+  "wiki": {"state": "up_to_date", "pages": 1, "compiled_at": "2026-12-01T09:10:00Z"}
+}
+```
+
+- `wiki.state` is `not_compiled` (no wiki yet) | `stale` | `up_to_date`.
+  "Stale" is the `/wiki/status` rule: documents changed after the last
+  compile, or a deletion removed the corpus index (#52, #175).
+- `wiki.pages` excludes the corpus index; `compiled_at` is the last compile.
+
+`GET /knowledge/files`:
+
+```json
+{
+  "files": [
+    {"file_path": "notes/gym.md", "passages": 2, "indexed_at": "2026-12-01T09:00:00Z", "has_wiki_page": true},
+    {"file_path": "reports/q3.pdf", "passages": 1, "indexed_at": "2026-12-01T09:00:00Z", "has_wiki_page": false}
+  ]
+}
+```
+
+- `indexed_at` is the newest passage's time: when the file was last
+  (re-)indexed. A path indexed by two sources is listed once. Not paged:
+  one row per document.
+
+`GET /knowledge/files/passages?file_path=notes/gym.md&limit=2`:
+
+```json
+{
+  "file_path": "notes/gym.md",
+  "total": 2,
+  "offset": 0,
+  "limit": 2,
+  "passages": [
+    {"page_number": 1, "chunk_index": 0, "text": "Current squat working weight is 92.5 kg for five sets of five."},
+    {"page_number": 1, "chunk_index": 1, "text": "Deload every sixth week."}
+  ]
+}
+```
+
+- Reading order: page, then passage. `offset` ≥ 0; `limit` 1–100 (default
+  20); out-of-range values are `422`. An `offset` past the end returns an
+  empty `passages` list with the real `total`.
+- `file_path` is a query parameter because paths contain slashes. A path
+  that is not an indexed document (including any `wiki/...` page) is
+  `404 {"detail": "File is not indexed"}`.
+- A file deleted from a source folder disappears after the next sync (#175).
+
 ## Conversation Endpoints
 
 Chats persist in PostgreSQL so a page refresh restores history. Plain

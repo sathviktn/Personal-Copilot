@@ -31,6 +31,8 @@ export default defineConfig({
       "/query": backendTarget,
       "/conversations": backendTarget,
       "/sources": backendTarget,
+      // Read-only "Indexed files" view (#183).
+      "/knowledge": backendTarget,
       "/reminders": backendTarget,
     },
   },

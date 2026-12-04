@@ -730,3 +730,86 @@ export const remindersApi = {
       body: JSON.stringify(req),
     }),
 };
+
+// ---------------------------------------------------------------------------
+// Indexed files (#183)
+//
+// Mirrors the "Indexed files (#183)" block in `backend/app/models/schemas.py`
+// and the Indexed files section of `docs/api.md`. Read-only; no body here
+// carries an id, source id or embedding. An object (like `remindersApi`) so
+// hook tests can `vi.spyOn` it.
+// ---------------------------------------------------------------------------
+
+/** Wiki state as the summary reports it; follows the `/wiki/status` stale rule. */
+export type KnowledgeWikiState = "not_compiled" | "stale" | "up_to_date";
+
+/** Response of `GET /knowledge/summary`: one line of "what is indexed". */
+export interface KnowledgeSummary {
+  /** Distinct indexed documents (the user's files, not wiki pages). */
+  files: number;
+  /** Passages (chunks) across those documents. */
+  passages: number;
+  wiki: {
+    state: KnowledgeWikiState;
+    /** Compiled pages, excluding the corpus index. */
+    pages: number;
+    /** ISO-8601 time of the last compile; null if never compiled. */
+    compiled_at: string | null;
+  };
+}
+
+/** One indexed document in `GET /knowledge/files`. */
+export interface KnowledgeFile {
+  /** Path as citations show it, e.g. `notes/a.md`. */
+  file_path: string;
+  passages: number;
+  /** ISO-8601 time the file was last (re-)indexed. */
+  indexed_at: string;
+  /** Whether a compiled wiki page exists for this document. */
+  has_wiki_page: boolean;
+}
+
+/** Response of `GET /knowledge/files`, ordered by path. */
+export interface KnowledgeFilesResponse {
+  files: KnowledgeFile[];
+}
+
+/** One passage of a document, as the retriever sees it. */
+export interface KnowledgePassage {
+  /** 1-based page (PDF) or slide (PPTX); always 1 for text formats. */
+  page_number: number;
+  chunk_index: number;
+  text: string;
+}
+
+/** Response of `GET /knowledge/files/passages`: one page, in reading order. */
+export interface KnowledgePassagesResponse {
+  file_path: string;
+  /** Every passage of the file; more exist while `offset + passages.length < total`. */
+  total: number;
+  offset: number;
+  limit: number;
+  passages: KnowledgePassage[];
+}
+
+/** Typed helpers for the read-only Indexed files endpoints. */
+export const knowledgeApi = {
+  /** File and passage counts plus the wiki's state. */
+  summary: () => request<KnowledgeSummary>("/knowledge/summary"),
+
+  /** Every indexed document with its passage count and wiki flag. */
+  listFiles: () => request<KnowledgeFilesResponse>("/knowledge/files"),
+
+  /**
+   * One page of a document's passages. The path travels as a query
+   * parameter (it contains slashes); 404 `ApiError` if it is not indexed.
+   */
+  passages: (filePath: string, offset: number, limit: number) => {
+    const params = new URLSearchParams({
+      file_path: filePath,
+      offset: String(offset),
+      limit: String(limit),
+    });
+    return request<KnowledgePassagesResponse>(`/knowledge/files/passages?${params}`);
+  },
+};
