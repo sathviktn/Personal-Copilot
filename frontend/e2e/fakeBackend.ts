@@ -28,6 +28,7 @@ const BACKEND_PREFIXES = [
   "/conversations",
   "/sources",
   "/reminders",
+  "/gmail",
 ];
 
 /** Canned answer + citation the fake returns for every `/query`. */
@@ -107,6 +108,10 @@ export async function installFakeBackend(
         // The shell polls reminders for the sidebar badge (#80); none here.
         case "GET /reminders":
           return json(route, { reminders: [] });
+        // Default config: Gmail off, so every /gmail route 404s and the
+        // shell hides Upcoming (#159).
+        case "GET /gmail/status":
+          return json(route, { detail: "Not Found" }, 404);
         case "GET /google-drive/status":
           return json(route, { connected: false, token_path: "" });
         case "GET /conversations":
