@@ -9,9 +9,14 @@
  * switched chats meanwhile (covered by `App.test.tsx`).
  *
  * Chats persist in Postgres so they survive a refresh: on mount, existing
- * conversations load from `GET /conversations` (the first one hydrates its
- * full history immediately; the rest hydrate lazily on first selection). A
- * chat's backend row is only created on its *first* message — via
+ * conversations load from `GET /conversations` as summaries. One invariant
+ * loads history (#188): whenever the *active* chat is a saved chat whose
+ * history is not loaded, an effect fetches it, so first load, selecting a
+ * chat and deleting the active chat all hydrate the chat that is now on
+ * screen, and nothing else is fetched. Fetches are deduplicated per chat,
+ * and `sendMessage` waits for the history before appending, so a question
+ * sent early never replaces it and the late history never wipes the
+ * question. A chat's backend row is only created on its *first* message — via
  * `POST /conversations` — so clicking "New chat" never litters the backend
  * with empty rows. Persistence is best-effort: a failed mirror write is
  * logged and swallowed rather than blocking the local chat experience.
@@ -29,7 +34,7 @@
  * artifacts are a UI memory of what was ingested from that chat, not a hard
  * retrieval boundary.
  */
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
 import { api } from "../api/client";
 import type {
@@ -43,6 +48,8 @@ import { StreamUnavailableError, isAbortError } from "../api/queryStream";
 import type { QueryStreamHandlers, StreamStage } from "../api/queryStream";
 import {
   applyConversationUpdate,
+  conversationMessageCount,
+  needsHydration,
   upsertAssistantMessage,
 } from "../conversationState";
 import type { Conversation, Message } from "../conversationState";
@@ -104,17 +111,16 @@ function createConversation(index: number): Conversation {
  *
  * An un-hydrated backend chat's `messages` array is always `[]` regardless
  * of its real history, so `messages.length` alone can't answer this for a
- * chat that hasn't hydrated yet. `messageCount` (known instantly from the
- * `GET /conversations` summary, no hydration round-trip needed) is the
- * source of truth in that case instead.
+ * chat that hasn't hydrated yet. `conversationMessageCount` falls back to
+ * the `GET /conversations` summary's `messageCount` in that case — the
+ * same rule the sidebar uses to show the count.
  */
 function isEmptyConversation(conversation: Conversation | undefined): boolean {
   if (!conversation) return false;
-  const hasMessages =
-    conversation.hydrated === false
-      ? (conversation.messageCount ?? 0) > 0
-      : conversation.messages.length > 0;
-  return !hasMessages && conversation.artifacts.length === 0;
+  return (
+    conversationMessageCount(conversation) === 0 &&
+    conversation.artifacts.length === 0
+  );
 }
 
 /** Build compact retrieval hints for vague follow-up questions. */
@@ -160,7 +166,10 @@ export interface UseChatResult {
   stopGeneration: () => void;
   /** Attach to the transcript container; auto-scrolls on new messages. */
   scrollRef: RefObject<HTMLDivElement | null>;
-  /** Switch the active conversation. */
+  /**
+   * Switch the active conversation. Its history loads if it has not yet;
+   * selecting a chat whose load failed retries it.
+   */
   selectConversation: (id: string) => void;
   /**
    * Start a new chat. If the active chat is still the untouched placeholder
@@ -170,10 +179,14 @@ export interface UseChatResult {
   /**
    * Delete a conversation locally and (when persisted) on the backend.
    * Deleting the last chat leaves a fresh empty placeholder; deleting the
-   * active chat activates the next remaining one.
+   * active chat activates the next remaining one, whose history then loads.
    */
   deleteConversation: (id: string) => Promise<void>;
-  /** Submit the composer input as a question to `/query`. */
+  /**
+   * Submit the composer input as a question to `/query`. In a saved chat
+   * whose history is still loading, waits for it first; sends nothing (and
+   * keeps the input) if it cannot load.
+   */
   sendMessage: () => Promise<void>;
   /** Record an ingest result as an artifact on the active conversation. */
   addArtifact: (status: IngestStatus) => void;
@@ -193,6 +206,9 @@ export function useChat(): UseChatResult {
   const [streamStatus, setStreamStatus] = useState<StreamStage | null>(null);
   // Controller of the in-flight answer; Stop aborts it.
   const abortRef = useRef<AbortController | null>(null);
+  // History fetches in flight, by chat id: a chat is fetched at most once
+  // at a time however many routes ask for it (effect, select, send).
+  const hydrationsRef = useRef(new Map<string, Promise<Message[] | null>>());
   const scrollRef = useRef<HTMLDivElement>(null);
 
   const activeConversation =
@@ -212,9 +228,65 @@ export function useChat(): UseChatResult {
   // Leaving the page mid-answer closes the stream (and so stops generation).
   useEffect(() => () => abortRef.current?.abort(), []);
 
+  /**
+   * Load one saved chat's full history into state, deduplicated per chat.
+   *
+   * Resolves to the loaded messages, or `null` if the fetch failed. A failure
+   * leaves the chat un-hydrated with `loadFailed` set, so the transcript says
+   * so and the next select retries. A chat that is already hydrated is never
+   * overwritten: local turns added since must survive.
+   */
+  const ensureHydrated = useCallback(
+    (id: string, backendId: string): Promise<Message[] | null> => {
+      const pending = hydrationsRef.current.get(id);
+      if (pending) return pending;
+      const patch = (fields: (c: Conversation) => Partial<Conversation>) =>
+        setConversations((prev) =>
+          prev.map((c) => (c.id === id && !c.hydrated ? { ...c, ...fields(c) } : c)),
+        );
+      const run = (async () => {
+        // A retry clears the failure so the transcript shows "Loading".
+        patch(() => ({ loadFailed: false }));
+        try {
+          const detail = await api.getConversation(backendId);
+          const messages = detail.messages.map(messageFromBackend);
+          patch(() => ({
+            title: detail.title,
+            messages,
+            hydrated: true,
+            messageCount: messages.length,
+          }));
+          return messages;
+        } catch (err) {
+          console.error("Failed to load conversation history", err);
+          patch(() => ({ loadFailed: true }));
+          return null;
+        } finally {
+          hydrationsRef.current.delete(id);
+        }
+      })();
+      hydrationsRef.current.set(id, run);
+      return run;
+    },
+    [],
+  );
+
+  // The invariant behind #188: the chat on screen always has its history.
+  // Runs whenever the active chat (or its state) changes, so every route
+  // that activates a saved chat — first load, select, delete of the active
+  // chat — loads it. A failed load stops here until the user selects again.
+  useEffect(() => {
+    if (
+      activeConversation?.backendId &&
+      needsHydration(activeConversation) &&
+      !activeConversation.loadFailed
+    ) {
+      void ensureHydrated(activeConversation.id, activeConversation.backendId);
+    }
+  }, [activeConversation, ensureHydrated]);
+
   // Load persisted conversations on mount. Each starts un-hydrated (summary
-  // only); the first (active) one hydrates immediately since it's on screen,
-  // the rest hydrate lazily when selected.
+  // only); the hydration effect above then loads the first (active) one.
   useEffect(() => {
     let cancelled = false;
     (async () => {
@@ -231,9 +303,7 @@ export function useChat(): UseChatResult {
           messageCount: row.message_count,
         }));
         setConversations(loaded);
-        const firstId = loaded[0]?.id;
-        setActiveId(firstId ?? "");
-        if (firstId) await hydrateConversation(firstId);
+        setActiveId(loaded[0]?.id ?? "");
       } catch (err) {
         // Loading history is best-effort: a failed fetch just leaves the
         // fresh local placeholder chat in place.
@@ -243,30 +313,8 @@ export function useChat(): UseChatResult {
     return () => {
       cancelled = true;
     };
-    // Runs once on mount only; hydrateConversation is stable across renders.
+    // Runs once on mount only.
   }, []);
-
-  /** Fetch and merge one conversation's full history, once per chat. */
-  async function hydrateConversation(id: string) {
-    try {
-      const detail = await api.getConversation(id);
-      setConversations((prev) =>
-        prev.map((conversation) =>
-          conversation.id === id
-            ? {
-                ...conversation,
-                title: detail.title,
-                messages: detail.messages.map(messageFromBackend),
-                hydrated: true,
-                messageCount: detail.messages.length,
-              }
-            : conversation,
-        ),
-      );
-    } catch (err) {
-      console.error("Failed to load conversation history", err);
-    }
-  }
 
   function updateActiveConversation(
     update: (conversation: Conversation) => Conversation,
@@ -279,9 +327,12 @@ export function useChat(): UseChatResult {
 
   function selectConversation(id: string) {
     setActiveId(id);
+    // The hydration effect covers a newly active chat; calling here as well
+    // is what retries a failed load when the user re-selects the same chat
+    // (the effect does not re-run for it). Deduplication makes it free.
     const target = conversations.find((conversation) => conversation.id === id);
-    if (target?.backendId && !target.hydrated) {
-      void hydrateConversation(id);
+    if (target?.backendId && needsHydration(target)) {
+      void ensureHydrated(id, target.backendId);
     }
   }
 
@@ -309,16 +360,21 @@ export function useChat(): UseChatResult {
         console.error("Failed to delete persisted conversation", err);
       }
     }
+    // Never leave the UI with zero chats — replace the last one with a
+    // fresh local placeholder (persisted lazily on its first message). Built
+    // outside the updater so the updater stays pure: StrictMode runs it
+    // twice, which would otherwise mint two placeholders with different ids.
+    const placeholder = createConversation(1);
+    const nextActiveId =
+      conversations.find((conversation) => conversation.id !== id)?.id ??
+      placeholder.id;
     setConversations((prev) => {
       const remaining = prev.filter((conversation) => conversation.id !== id);
-      // Never leave the UI with zero chats — replace the last one with a
-      // fresh local placeholder (persisted lazily on its first message).
-      const next = remaining.length > 0 ? remaining : [createConversation(1)];
-      if (id === activeId) {
-        setActiveId(next[0]!.id);
-      }
-      return next;
+      return remaining.length > 0 ? remaining : [placeholder];
     });
+    // The chat taking over may be an un-hydrated saved chat; the hydration
+    // effect loads it once it is active (#188).
+    if (id === activeId) setActiveId(nextActiveId);
   }
 
   async function sendMessage() {
@@ -327,6 +383,18 @@ export function useChat(): UseChatResult {
     const chatId = activeId;
     const question = input.trim();
     if (!question || loading || !activeConversation) return;
+
+    // A saved chat activated a moment ago may still be loading its history.
+    // Wait for it: appending first would retitle the chat as if this were
+    // its first message, give retrieval no context, and the late history
+    // would then replace the new turn (#188). If it cannot load, keep the
+    // question in the composer and send nothing; the transcript says why.
+    let history = activeConversation.messages;
+    if (activeConversation.backendId && needsHydration(activeConversation)) {
+      const loaded = await ensureHydrated(chatId, activeConversation.backendId);
+      if (!loaded) return;
+      history = loaded;
+    }
 
     // A chat's backend row is created lazily on its first message so
     // "New chat" clicks never litter the backend with empty conversations.
@@ -370,7 +438,7 @@ export function useChat(): UseChatResult {
     await streamAnswer(chatId, backendId, {
       question,
       mode,
-      ...queryHints(activeConversation),
+      ...queryHints({ ...activeConversation, messages: history }),
     });
   }
 

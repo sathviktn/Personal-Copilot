@@ -22,6 +22,10 @@ import {
 } from "lucide-react";
 import type { QueryMode } from "../api/client";
 import type { StreamStage } from "../api/queryStream";
+import {
+  conversationMessageCount,
+  needsHydration,
+} from "../conversationState";
 import type { Conversation } from "../conversationState";
 import { isDarkTheme } from "../theme";
 import { ChatMessage } from "./ChatMessage";
@@ -58,6 +62,29 @@ function WaitingStatus({ dark, stage }: { dark: boolean; stage: StreamStage }) {
     >
       <Loader2 size={14} className="animate-spin" aria-hidden="true" />
       <span>{WAITING_LABELS[stage]}</span>
+    </div>
+  );
+}
+
+/**
+ * Shown instead of the empty state while a saved chat's history is loading,
+ * or after loading it failed (#188), so a chat with messages never looks
+ * empty. Loading is a polite `status`; failure is an `alert`. Selecting the
+ * chat again retries the load.
+ */
+function HistoryNotice({ dark, failed }: { dark: boolean; failed: boolean }) {
+  const tone = dark ? "text-neutral-400" : "text-neutral-500";
+  if (failed) {
+    return (
+      <div role="alert" className={`flex h-full items-center justify-center text-center text-sm ${tone}`}>
+        Couldn't load this chat's messages. Select the chat again to retry.
+      </div>
+    );
+  }
+  return (
+    <div role="status" className={`flex h-full items-center justify-center gap-2 text-sm ${tone}`}>
+      <Loader2 size={14} className="animate-spin" aria-hidden="true" />
+      <span>Loading messages…</span>
     </div>
   );
 }
@@ -150,7 +177,11 @@ export function ChatView({
         ref={scrollRef}
         className="flex-1 space-y-4 overflow-y-auto px-3 py-6 sm:px-6"
       >
-        {!conversation || conversation.messages.length === 0 ? (
+        {conversation &&
+        needsHydration(conversation) &&
+        conversationMessageCount(conversation) > 0 ? (
+          <HistoryNotice dark={dark} failed={conversation.loadFailed === true} />
+        ) : !conversation || conversation.messages.length === 0 ? (
           <div className={dark ? "flex h-full flex-col items-center justify-center gap-4 text-neutral-500" : "flex h-full flex-col items-center justify-center gap-4 text-neutral-400"}>
             <MessageSquareText size={36} />
             <p className="text-sm">Ask anything about your documents</p>

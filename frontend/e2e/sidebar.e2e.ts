@@ -10,6 +10,8 @@
  *   the list's `overflow-y-auto` does not clip it (it is a fixed portal).
  * - Below `lg` the drawer ignores a stored "collapsed" choice, offers no
  *   collapse toggle, and shows the menu button without hover (touch).
+ * - Deleting the active chat shows the saved messages of the chat that
+ *   takes over, and unopened rows show the server's count (#188).
  */
 import { expect, test } from "@playwright/test";
 
@@ -117,4 +119,40 @@ test("the small-screen drawer is always full and shows row menus without hover",
     .locator("html")
     .evaluate((el) => el.scrollWidth - el.clientWidth);
   expect(overflow).toBe(0);
+});
+
+test("deleting the active chat shows the next chat's saved messages (#188)", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const log = await installFakeBackend(page, ANSWER, {
+    conversations: [
+      { id: "conv-a", title: "Chat A", messages: [{ role: "user", content: "Question in A" }] },
+      {
+        id: "conv-b",
+        title: "Chat B",
+        messages: [
+          { role: "user", content: "Question in B" },
+          { role: "assistant", content: "Answer in B" },
+          { role: "user", content: "Follow-up in B" },
+          { role: "assistant", content: "Second answer in B" },
+        ],
+      },
+    ],
+  });
+  await page.goto("/");
+
+  // Chat A is active and loaded; Chat B is unopened but shows its real count.
+  await expect(page.getByText("Question in A")).toBeVisible();
+  const rowB = page.getByRole("button", { name: /^Chat B/ });
+  await expect(rowB).toContainText("4 messages");
+
+  await page.getByRole("button", { name: "More options for Chat A", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Delete" }).click();
+
+  // Chat B takes over with its history on screen, not the empty state.
+  await expect(page.getByRole("heading", { name: "Chat B" })).toBeVisible();
+  await expect(page.getByText("Second answer in B")).toBeVisible();
+  await expect(page.getByText("Ask anything about your documents")).toHaveCount(0);
+  await expect(rowB).toContainText("4 messages");
+  expect(log.deleted).toEqual(["conv-a"]);
+  expect(log.unexpected).toEqual([]);
 });

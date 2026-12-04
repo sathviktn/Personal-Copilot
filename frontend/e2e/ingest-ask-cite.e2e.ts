@@ -41,7 +41,7 @@ test("ingest → ask → cited answer", async ({ page }) => {
   // race the poll — the file name alone shows up as soon as upload starts).
   await expect.poll(() => log.uploadedFiles).toEqual([DOC_NAME]);
   await expect(page.getByText("1 added · 0 skipped")).toBeVisible();
-  await expect(page.getByText(/0 messages · 1 uploads/)).toBeVisible();
+  await expect(page.getByText(/0 messages · 1 upload\b/)).toBeVisible();
 
   // 2. Ask: type into the composer and press Enter.
   const composer = page.getByPlaceholder(/Ask a question/);

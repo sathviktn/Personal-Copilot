@@ -46,6 +46,7 @@ import {
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import type { HealthResponse } from "../api/client";
+import { conversationMessageCount } from "../conversationState";
 import type { Conversation } from "../conversationState";
 import { isDarkTheme } from "../theme";
 import { ActionMenu } from "./ActionMenu";
@@ -328,6 +329,11 @@ interface ConversationRowProps {
   onSelect: () => void;
 }
 
+/** "1 message" / "4 messages": the count with a singular or plural noun. */
+function countLabel(count: number, noun: string): string {
+  return `${count} ${noun}${count === 1 ? "" : "s"}`;
+}
+
 /** One chat: a select button and its "More options" menu, side by side. */
 function ConversationRow({
   conversation,
@@ -362,7 +368,8 @@ function ConversationRow({
       <button type="button" onClick={onSelect} className="min-w-0 flex-1 text-left">
         <div className="truncate">{conversation.title}</div>
         <div className={`text-[11px] ${metaColour}`}>
-          {conversation.messages.length} messages · {conversation.artifacts.length} uploads
+          {countLabel(conversationMessageCount(conversation), "message")} ·{" "}
+          {countLabel(conversation.artifacts.length, "upload")}
         </div>
       </button>
       <ActionMenu
