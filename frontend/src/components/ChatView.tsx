@@ -14,19 +14,53 @@ import {
   FileUp,
   FolderOpen,
   Link2,
+  Loader2,
   MessageSquareText,
   SendHorizonal,
+  Square,
   UploadCloud,
 } from "lucide-react";
 import type { QueryMode } from "../api/client";
+import type { StreamStage } from "../api/queryStream";
 import type { Conversation } from "../conversationState";
 import { isDarkTheme } from "../theme";
 import { ChatMessage } from "./ChatMessage";
 import type { IngestPanelHandle } from "./IngestPanel";
 import type { ThemeMode } from "./SettingsPage";
 
-/** Assistant placeholder while waiting for `/query`. */
-const LOADING_PLACEHOLDER = "...";
+/**
+ * What the transcript announces before the first token (#160, #167).
+ * Retrieval runs first and the local model then writes the answer; the
+ * stream's `status` events say which, so the label names the step the user
+ * can picture instead of a bare "...". Once text streams in, the growing
+ * answer itself is the progress indicator and this row disappears.
+ */
+const WAITING_LABELS: Record<StreamStage, string> = {
+  searching: "Searching your documents…",
+  answering: "Writing the answer…",
+};
+
+/**
+ * Light, accessible waiting row shown in place of the assistant's answer.
+ *
+ * `role="status"` is an implicit polite live region, so screen readers
+ * announce the label once without interrupting. The spinner is decorative.
+ */
+function WaitingStatus({ dark, stage }: { dark: boolean; stage: StreamStage }) {
+  return (
+    <div
+      role="status"
+      className={
+        dark
+          ? "flex items-center gap-2 px-1 text-sm text-neutral-400"
+          : "flex items-center gap-2 px-1 text-sm text-neutral-500"
+      }
+    >
+      <Loader2 size={14} className="animate-spin" aria-hidden="true" />
+      <span>{WAITING_LABELS[stage]}</span>
+    </div>
+  );
+}
 
 /** Props for {@link ChatView}. */
 export interface ChatViewProps {
@@ -36,6 +70,11 @@ export interface ChatViewProps {
   theme: ThemeMode;
   /** Whether a `/query` request is in flight. */
   loading: boolean;
+  /**
+   * Stage to announce while loading, before the first token. `null` hides
+   * the row (text is streaming in); omitted means "searching".
+   */
+  waitingStatus?: StreamStage | null;
   /** Controlled composer text. */
   input: string;
   /** Controlled retrieval-depth selection. */
@@ -53,6 +92,8 @@ export interface ChatViewProps {
   onInputChange: (value: string) => void;
   onModeChange: (mode: QueryMode) => void;
   onSend: () => void;
+  /** Stop the in-flight answer (the Send button becomes Stop meanwhile). */
+  onStop: () => void;
   /** Toggle the composer ingest menu. */
   onToggleIngestMenu: () => void;
   onCloseIngestMenu: () => void;
@@ -67,6 +108,7 @@ export function ChatView({
   conversation,
   theme,
   loading,
+  waitingStatus = "searching",
   input,
   mode,
   scrollRef,
@@ -77,6 +119,7 @@ export function ChatView({
   onInputChange,
   onModeChange,
   onSend,
+  onStop,
   onToggleIngestMenu,
   onCloseIngestMenu,
   onCloseEmptyUploadMenu,
@@ -105,7 +148,7 @@ export function ChatView({
 
       <div
         ref={scrollRef}
-        className="flex-1 space-y-4 overflow-y-auto px-6 py-6"
+        className="flex-1 space-y-4 overflow-y-auto px-3 py-6 sm:px-6"
       >
         {!conversation || conversation.messages.length === 0 ? (
           <div className={dark ? "flex h-full flex-col items-center justify-center gap-4 text-neutral-500" : "flex h-full flex-col items-center justify-center gap-4 text-neutral-400"}>
@@ -173,21 +216,22 @@ export function ChatView({
               role={message.role}
               content={message.content}
               sources={message.sources}
+              streaming={message.streaming}
+              stopped={message.stopped}
+              error={message.error}
               theme={theme}
             />
           ))
         )}
-        {loading && (
-          <ChatMessage
-            role="assistant"
-            content={LOADING_PLACEHOLDER}
-            theme={theme}
-          />
+        {loading && waitingStatus !== null && (
+          <WaitingStatus dark={dark} stage={waitingStatus} />
         )}
       </div>
 
-      <div className={dark ? "border-t border-neutral-800 bg-neutral-900 px-6 py-4" : "border-t border-neutral-200 bg-white px-6 py-4"}>
-        <div className="relative flex items-end gap-2">
+      <div className={dark ? "border-t border-neutral-800 bg-neutral-900 px-3 py-3 sm:px-6 sm:py-4" : "border-t border-neutral-200 bg-white px-3 py-3 sm:px-6 sm:py-4"}>
+        {/* Phones (#159): the textarea takes its own full-width first line
+            (order-first + basis-full) and the controls wrap below it. */}
+        <div className="relative flex flex-wrap items-end gap-2 sm:flex-nowrap">
           <button
             type="button"
             onClick={onToggleIngestMenu}
@@ -251,12 +295,12 @@ export function ChatView({
             onChange={(e) => onInputChange(e.target.value)}
             onKeyDown={handleKey}
             rows={1}
-            placeholder="Ask a question. Enter sends, Shift+Enter adds a line."
+            placeholder="Ask a question. Shift+Enter for a new line."
             disabled={loading}
             className={
               dark
-                ? "max-h-40 min-h-[2.5rem] flex-1 resize-none rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100 focus:border-neutral-500 focus:outline-none disabled:bg-neutral-900"
-                : "max-h-40 min-h-[2.5rem] flex-1 resize-none rounded-lg border border-neutral-300 px-3 py-2 text-sm focus:border-neutral-500 focus:outline-none disabled:bg-neutral-50"
+                ? "order-first max-h-40 min-h-[2.5rem] min-w-0 flex-1 basis-full resize-none rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100 focus:border-neutral-500 focus:outline-none disabled:bg-neutral-900 sm:order-none sm:basis-auto"
+                : "order-first max-h-40 min-h-[2.5rem] min-w-0 flex-1 basis-full resize-none rounded-lg border border-neutral-300 px-3 py-2 text-sm focus:border-neutral-500 focus:outline-none disabled:bg-neutral-50 sm:order-none sm:basis-auto"
             }
           />
           <select
@@ -274,15 +318,27 @@ export function ChatView({
             <option value="medium">Medium</option>
             <option value="high">High</option>
           </select>
-          <button
-            type="button"
-            onClick={onSend}
-            disabled={loading || input.trim().length === 0}
-            className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-neutral-900 px-4 text-sm text-white hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            <SendHorizonal size={16} />
-            Send
-          </button>
+          {loading ? (
+            // Stop keeps whatever text has arrived (#167).
+            <button
+              type="button"
+              onClick={onStop}
+              className="ml-auto inline-flex h-10 items-center gap-1.5 rounded-lg bg-neutral-900 px-4 text-sm text-white hover:bg-neutral-800 sm:ml-0"
+            >
+              <Square size={14} aria-hidden="true" />
+              Stop
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={onSend}
+              disabled={input.trim().length === 0}
+              className="ml-auto inline-flex h-10 items-center gap-1.5 rounded-lg bg-neutral-900 px-4 text-sm text-white hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-50 sm:ml-0"
+            >
+              <SendHorizonal size={16} />
+              Send
+            </button>
+          )}
         </div>
       </div>
     </>

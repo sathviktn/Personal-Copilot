@@ -1,7 +1,7 @@
 /**
  * Tests for the left-rail `Sidebar`.
  *
- * The sidebar is presentational, but it mounts `Phase2Controls`, which polls
+ * The sidebar is presentational, but it mounts `KnowledgeBaseControls`, which polls
  * the wiki/watcher status endpoints — those are stubbed so no network is
  * touched. Assertions go through accessible names and visible text (not
  * Tailwind classes) so cosmetic restyles, and the m4-backend health /
@@ -57,6 +57,7 @@ function renderSidebar(overrides: Partial<SidebarProps> = {}) {
     onToggleSources: vi.fn(),
     onToggleUpcoming: vi.fn(),
     attentionCount: 0,
+    upcomingEnabled: true,
     ...overrides,
   };
   render(<Sidebar {...props} />);
@@ -126,6 +127,14 @@ describe("Sidebar", () => {
     await userEvent.click(screen.getByRole("button", { name: "Upcoming" }));
 
     expect(props.onToggleUpcoming).toHaveBeenCalledTimes(1);
+  });
+
+  it("hides Upcoming entirely while Gmail reminders are off (#159)", () => {
+    renderSidebar({ upcomingEnabled: false, attentionCount: 2 });
+
+    expect(screen.queryByRole("button", { name: /Upcoming/ })).not.toBeInTheDocument();
+    // The rest of the navigation is unaffected.
+    expect(screen.getByRole("button", { name: /^Sources$/ })).toBeVisible();
   });
 
   it("badges Upcoming with the number of reminders needing attention", () => {

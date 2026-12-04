@@ -2,8 +2,8 @@
  * Full-pane settings page.
  *
  * Rendered in the centre pane when the user clicks the gear icon in the
- * sidebar. Exposes ingestion tuning (chunk size and overlap), the theme,
- * and an Integrations section holding the Gmail card (#82). Future
+ * sidebar. Sections: Appearance (theme), Ingestion (chunk size and overlap)
+ * and Integrations, holding the Gmail card (#82). Future
  * settings (LLM model, embedding model) can be added as additional
  * sections without changing the page shell.
  *
@@ -16,10 +16,21 @@
  * (App.tsx) owns the in-memory state; this component calls ``onSave``
  * with the updated values and the parent flushes them to localStorage
  * and propagates them to IngestPanel.
+ *
+ * Chunk settings (#160) are in **characters** and are optional overrides:
+ * a blank field is stored as `null` and never sent, so the backend's own
+ * `CHUNK_SIZE` / `CHUNK_OVERLAP` apply. Those defaults are read from
+ * `GET /ingest/defaults` (shown as the placeholder), never duplicated here.
+ * A typed value equal to the server default is also stored as `null`, so it
+ * keeps following the server if `CHUNK_SIZE` changes. The overrides apply
+ * only to files added in a chat (`POST /ingest/upload`); folders added under
+ * Sources and the watcher always use the server defaults, and the copy says so.
  */
-import { useState } from "react";
+import { useId, useState } from "react";
 import { ArrowLeft, Moon, Settings, Sun } from "lucide-react";
 import type { GmailToast } from "../hooks/useGmail";
+import { useIngestDefaults } from "../hooks/useIngestDefaults";
+import type { ChunkDefaults } from "../hooks/useIngestDefaults";
 import { GmailCard } from "./GmailCard";
 
 /** Supported UI theme modes. */
@@ -27,10 +38,13 @@ export type ThemeMode = "light" | "dark";
 
 /** The subset of app settings that this page exposes. */
 export interface AppSettings {
-  /** Token budget per chunk — sent to the backend with every ingest. */
-  chunkSize: number;
-  /** Token overlap between adjacent chunks. */
-  chunkOverlap: number;
+  /**
+   * Characters per chunk for chat uploads, or `null` to use the server
+   * default (`CHUNK_SIZE`). `null` is never sent with an upload.
+   */
+  chunkSize: number | null;
+  /** Characters shared by adjacent chunks, or `null` for `CHUNK_OVERLAP`. */
+  chunkOverlap: number | null;
   /** Persisted app chrome theme. */
   theme: ThemeMode;
 }
@@ -54,33 +68,42 @@ function NumberField({
   label,
   hint,
   value,
+  placeholder,
   onChange,
   dark = false,
 }: {
   label: string;
   hint: string;
   value: string;
+  /** Shown while the field is blank, i.e. while the server default applies. */
+  placeholder: string;
   onChange: (v: string) => void;
   dark?: boolean;
 }) {
+  const inputId = useId();
+  const hintId = useId();
+
   function handleChange(e: React.ChangeEvent<HTMLInputElement>) {
     onChange(e.target.value);
   }
 
   return (
     <div className="space-y-1">
-      <label className={dark ? "block text-sm font-medium text-neutral-100" : "block text-sm font-medium text-neutral-800"}>
+      <label htmlFor={inputId} className={dark ? "block text-sm font-medium text-neutral-100" : "block text-sm font-medium text-neutral-800"}>
         {label}
       </label>
-      <p className={dark ? "text-xs text-neutral-400" : "text-xs text-neutral-500"}>{hint}</p>
+      <p id={hintId} className={dark ? "text-xs text-neutral-400" : "text-xs text-neutral-500"}>{hint}</p>
       <input
+        id={inputId}
         type="number"
         value={value}
+        placeholder={placeholder}
+        aria-describedby={hintId}
         onChange={handleChange}
         className={
           dark
-            ? "w-32 rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100 focus:border-neutral-500 focus:outline-none"
-            : "w-32 rounded-lg border border-neutral-300 px-3 py-2 text-sm focus:border-neutral-500 focus:outline-none"
+            ? "w-40 rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100 placeholder:text-neutral-500 focus:border-neutral-500 focus:outline-none"
+            : "w-40 rounded-lg border border-neutral-300 px-3 py-2 text-sm placeholder:text-neutral-400 focus:border-neutral-500 focus:outline-none"
         }
       />
     </div>
@@ -141,69 +164,93 @@ function ThemeField({
   );
 }
 
-/** Clamp a string-backed numeric setting into the allowed backend range. */
-function parseBoundedNumber(raw: string, fallback: number, min: number, max: number) {
+/** Chunk-size bounds the form accepts (characters). */
+const CHUNK_SIZE_MIN = 100;
+const CHUNK_SIZE_MAX = 4000;
+/** Upper bound for overlap, and the gap it must keep below the chunk size. */
+const CHUNK_OVERLAP_MAX = 1000;
+const CHUNK_OVERLAP_GAP = 10;
+
+/**
+ * Turn one string-backed chunk field into a stored override.
+ *
+ * Blank or unparseable → `null` (server default). Otherwise clamp into
+ * `[min, max]`; a result equal to the server default is also `null`, so an
+ * unchanged value is never sent and keeps tracking `CHUNK_SIZE`.
+ */
+function toOverride(raw: string, min: number, max: number, serverDefault: number | undefined) {
   const parsed = parseInt(raw, 10);
-  const value = Number.isNaN(parsed) ? fallback : parsed;
-  return Math.max(min, Math.min(max, value));
+  if (raw.trim() === "" || Number.isNaN(parsed)) return null;
+  const value = Math.max(min, Math.min(max, parsed));
+  return value === serverDefault ? null : value;
+}
+
+/** Normalise the whole chunk draft into the overrides `onSave` receives. */
+function normalizeChunkDraft(
+  draft: { chunkSize: string; chunkOverlap: string },
+  defaults: ChunkDefaults | null,
+) {
+  const chunkSize = toOverride(draft.chunkSize, CHUNK_SIZE_MIN, CHUNK_SIZE_MAX, defaults?.chunkSize);
+  // Overlap must stay below the size that will actually be used. While the
+  // defaults are unknown we only apply the absolute cap; the backend still
+  // rejects overlap >= size with a 400.
+  const effectiveSize = chunkSize ?? defaults?.chunkSize;
+  const overlapMax =
+    effectiveSize === undefined
+      ? CHUNK_OVERLAP_MAX
+      : Math.min(CHUNK_OVERLAP_MAX, effectiveSize - CHUNK_OVERLAP_GAP);
+  const chunkOverlap = toOverride(draft.chunkOverlap, 0, overlapMax, defaults?.chunkOverlap);
+  return { chunkSize, chunkOverlap };
+}
+
+/** Form text for a stored override: blank means "server default". */
+function fieldText(value: number | null): string {
+  return value === null ? "" : String(value);
+}
+
+/** Placeholder for a blank chunk field. */
+function defaultPlaceholder(value: number | undefined): string {
+  return value === undefined ? "Server default" : `${value} (default)`;
+}
+
+/** Shared heading style for the page's section titles. */
+function sectionHeadingClass(dark: boolean): string {
+  return dark
+    ? "text-sm font-semibold uppercase tracking-wide text-neutral-400"
+    : "text-sm font-semibold uppercase tracking-wide text-neutral-500";
 }
 
 /** Settings page shell with section layout and Save / Back controls. */
 export function SettingsPage({ settings, onSave, onClose, onToast }: SettingsPageProps) {
   const dark = settings.theme === "dark";
+  const defaults = useIngestDefaults();
+  const appearanceHeadingId = useId();
+  const ingestionHeadingId = useId();
   const [draft, setDraft] = useState({
-    chunkSize: String(settings.chunkSize),
-    chunkOverlap: String(settings.chunkOverlap),
+    chunkSize: fieldText(settings.chunkSize),
+    chunkOverlap: fieldText(settings.chunkOverlap),
     theme: settings.theme,
   });
   const [saved, setSaved] = useState(false);
 
   function handleSave() {
-    const chunkSizeVal = parseBoundedNumber(
-      draft.chunkSize,
-      settings.chunkSize,
-      100,
-      4000,
-    );
-    const chunkOverlapVal = parseBoundedNumber(
-      draft.chunkOverlap,
-      settings.chunkOverlap,
-      0,
-      Math.min(1000, chunkSizeVal - 10),
-    );
-    const next = {
-      chunkSize: chunkSizeVal,
-      chunkOverlap: chunkOverlapVal,
-      theme: draft.theme,
-    };
+    const next: AppSettings = { ...normalizeChunkDraft(draft, defaults), theme: draft.theme };
     onSave(next);
     setDraft({
-      chunkSize: String(next.chunkSize),
-      chunkOverlap: String(next.chunkOverlap),
+      chunkSize: fieldText(next.chunkSize),
+      chunkOverlap: fieldText(next.chunkOverlap),
       theme: next.theme,
     });
     setSaved(true);
     setTimeout(() => setSaved(false), 2000);
   }
 
-  const normalizedDraft = {
-    chunkSize: parseBoundedNumber(draft.chunkSize, settings.chunkSize, 100, 4000),
-    chunkOverlap: parseBoundedNumber(
-      draft.chunkOverlap,
-      settings.chunkOverlap,
-      0,
-      Math.min(
-        1000,
-        parseBoundedNumber(draft.chunkSize, settings.chunkSize, 100, 4000) - 10,
-      ),
-    ),
-  };
+  // Dirty = the form differs from what is stored; normalisation (clamping,
+  // "equal to default → blank") happens on Save.
   const dirty =
-    normalizedDraft.chunkSize !== settings.chunkSize ||
-    normalizedDraft.chunkOverlap !== settings.chunkOverlap ||
     draft.theme !== settings.theme ||
-    draft.chunkSize !== String(settings.chunkSize) ||
-    draft.chunkOverlap !== String(settings.chunkOverlap);
+    draft.chunkSize !== fieldText(settings.chunkSize) ||
+    draft.chunkOverlap !== fieldText(settings.chunkOverlap);
 
   return (
     <div className={dark ? "flex h-full flex-col bg-neutral-950" : "flex h-full flex-col bg-white"}>
@@ -231,35 +278,48 @@ export function SettingsPage({ settings, onSave, onClose, onToast }: SettingsPag
       <div className="flex-1 overflow-y-auto px-6 py-8">
         <div className="mx-auto max-w-lg space-y-10">
 
-          {/* Ingestion section */}
-          <section className="space-y-6">
-            <div>
-              <h2 className={dark ? "text-sm font-semibold uppercase tracking-wide text-neutral-400" : "text-sm font-semibold uppercase tracking-wide text-neutral-500"}>
-                Ingestion
-              </h2>
-              <p className={dark ? "mt-1 text-xs text-neutral-500" : "mt-1 text-xs text-neutral-400"}>
-                Changes apply on the next folder ingest — existing chunks in the
-                database are not affected until you re-ingest.
-              </p>
-            </div>
-
-            <div className={dark ? "rounded-xl border border-neutral-800 bg-neutral-900 p-5 space-y-6" : "rounded-xl border border-neutral-200 bg-neutral-50 p-5 space-y-6"}>
+          {/* Appearance section: local display preference (#160). */}
+          <section aria-labelledby={appearanceHeadingId} className="space-y-6">
+            <h2 id={appearanceHeadingId} className={sectionHeadingClass(dark)}>
+              Appearance
+            </h2>
+            <div className={dark ? "rounded-xl border border-neutral-800 bg-neutral-900 p-5" : "rounded-xl border border-neutral-200 bg-neutral-50 p-5"}>
               <ThemeField
                 value={draft.theme}
                 dark={dark}
                 onChange={(value) => setDraft((d) => ({ ...d, theme: value }))}
               />
+            </div>
+          </section>
+
+          {/* Ingestion section: optional chunk overrides for chat uploads (#160). */}
+          <section aria-labelledby={ingestionHeadingId} className="space-y-6">
+            <div>
+              <h2 id={ingestionHeadingId} className={sectionHeadingClass(dark)}>
+                Ingestion
+              </h2>
+              <p className={dark ? "mt-1 text-xs text-neutral-500" : "mt-1 text-xs text-neutral-400"}>
+                These apply to files you add in a chat. Folders added under Sources
+                and the folder watcher always use the server defaults. Leave a field
+                blank to use the server default; existing chunks change only when
+                the files are added again.
+              </p>
+            </div>
+
+            <div className={dark ? "rounded-xl border border-neutral-800 bg-neutral-900 p-5 space-y-6" : "rounded-xl border border-neutral-200 bg-neutral-50 p-5 space-y-6"}>
               <NumberField
-                label="Chunk size"
-                hint="Token budget per chunk. Larger chunks preserve more context per retrieval hit but cost more LLM tokens. Recommended: 600–1200."
+                label="Chunk size (characters)"
+                hint="Characters per chunk. Smaller chunks give sharper citations; larger ones carry more context into each answer. Recommended: 300–800."
                 value={draft.chunkSize}
+                placeholder={defaultPlaceholder(defaults?.chunkSize)}
                 dark={dark}
                 onChange={(v) => setDraft((d) => ({ ...d, chunkSize: v }))}
               />
               <NumberField
-                label="Chunk overlap"
-                hint="Tokens shared between adjacent chunks. Prevents sentences from being split at a boundary with no context. Recommended: 10–20% of chunk size."
+                label="Chunk overlap (characters)"
+                hint="Characters repeated between neighbouring chunks, so a sentence cut at a boundary keeps its context. Recommended: 10–15% of the chunk size."
                 value={draft.chunkOverlap}
+                placeholder={defaultPlaceholder(defaults?.chunkOverlap)}
                 dark={dark}
                 onChange={(v) => setDraft((d) => ({ ...d, chunkOverlap: v }))}
               />
@@ -269,7 +329,7 @@ export function SettingsPage({ settings, onSave, onClose, onToast }: SettingsPag
           {/* Integrations section (#82): acts immediately, not via Save. */}
           <section className="space-y-6">
             <div>
-              <h2 className={dark ? "text-sm font-semibold uppercase tracking-wide text-neutral-400" : "text-sm font-semibold uppercase tracking-wide text-neutral-500"}>
+              <h2 className={sectionHeadingClass(dark)}>
                 Integrations
               </h2>
               <p className={dark ? "mt-1 text-xs text-neutral-500" : "mt-1 text-xs text-neutral-400"}>

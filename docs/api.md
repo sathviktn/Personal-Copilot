@@ -73,6 +73,50 @@ curl -X POST http://localhost:8000/ingest \
   -d '{"source": {"type": "local", "folder_path": "./workspace"}}'
 ```
 
+## `POST /ingest/upload`
+
+Multipart upload used by the chat's "Add files" / "Add folder" pickers. Form fields: `files` (repeated), `relative_paths` (repeated, paired with `files`), `folder_label`, and optional `chunk_size` / `chunk_overlap` in **characters**. Omit the chunk fields to use the server defaults (`CHUNK_SIZE` / `CHUNK_OVERLAP`); the UI sends them only when the user set an override in Settings (#160). `chunk_overlap >= chunk_size` returns `400`. Unsafe paths, unsupported formats and files over `MAX_UPLOAD_FILE_MB` are not errors: they appear as `failed` rows in the job's `files`. Returns `{"status": "started"}`; `409` while another ingest runs.
+
+## `GET /ingest/defaults`
+
+The server's chunking defaults, in characters. The Settings page reads them so its defaults can never drift from the backend (#160). Folders added under Sources, the watcher and `POST /ingest` always use these values.
+
+```json
+{"chunk_size": 400, "chunk_overlap": 50}
+```
+
+## `GET /ingest/status`
+
+Snapshot of the current (or last) `POST /ingest` / `POST /ingest/upload` job; the UI polls it once a second.
+
+```json
+{
+  "state": "partial",
+  "progress": 100,
+  "folder_label": "Selected files",
+  "documents": 2,
+  "documents_done": 3,
+  "chunks": 4,
+  "failed": 1,
+  "files": [
+    {"file_path": "a.md", "status": "ingested", "chunks": 2, "error": null},
+    {"file_path": "b.md", "status": "ingested", "chunks": 2, "error": null},
+    {"file_path": "photo.png", "status": "failed", "chunks": 0, "error": "Unsupported file type"}
+  ],
+  "error": null
+}
+```
+
+`state` is one of:
+
+| State | Meaning |
+|---|---|
+| `idle` | No job has run since the server started. |
+| `running` | A job is in progress; `progress` is 0–100. |
+| `done` | Finished; every file was added. |
+| `partial` | Finished; at least one file was added and at least one skipped or failed. Not an error: `documents` is the number added, `failed` the number skipped (#160). |
+| `error` | Finished with nothing added (`error` is e.g. `"None of the 3 file(s) could be added"`), or the job itself failed. |
+
 ## Google Drive Endpoints (experimental — disabled by default)
 
 Google Drive support is real (OAuth + readonly connector) but ships disabled: all Drive routes return `404` until `GOOGLE_DRIVE_ENABLED=true` and you supply your own Google OAuth app credentials. Configure these env vars first:
@@ -201,7 +245,7 @@ Returns the wiki compiler lifecycle state, plus whether the wiki is behind the r
 }
 ```
 
-`raw_updated_at` / `wiki_updated_at` are the newest `indexed_at` of `raw` / `wiki` chunks, read from Postgres, so they survive restarts (unlike `last_compiled_at`, which is in-memory). `stale` is `true` when raw documents exist and either changed after the last compile or no wiki was ever built; `null` if the database could not be read. With auto-compile off (the default), the sidebar shows a hint under **Compile wiki** while `stale` is true. Known gap: deleting a raw file alone does not mark the wiki stale.
+`raw_updated_at` / `wiki_updated_at` are the newest `indexed_at` of `raw` / `wiki` chunks, read from Postgres, so they survive restarts (unlike `last_compiled_at`, which is in-memory). `stale` is `true` when raw documents exist and either changed after the last compile or no wiki was ever built; `null` if the database could not be read. It is also `true` when wiki pages exist without the corpus index: removing a document (source sync, watcher, disconnect) deletes its wiki page and the index that lists it (#175), so the wiki stays stale until the next compile. With auto-compile off (the default), the sidebar shows a hint under **Compile wiki** while `stale` is true.
 
 ## Watcher Endpoints
 
@@ -365,16 +409,103 @@ Retrieved chunks are treated as **untrusted data** (#27): each is wrapped in a `
       "namespace": "raw",
       "page_number": 1,
       "chunk_index": 0,
-      "score": 0.82
+      "score": 0.82,
+      "passages": 2
     }
   ]
 }
 ```
 
+`sources` lists cited **files**, not chunks (#157); the model still reads every retrieved chunk. The rule (`app/services/citations.py`):
+
+1. Each chunk cites its file. A wiki chunk cites the raw document its page was compiled from (`wiki/<path>` → `<path>`), with `namespace: "wiki"` and `page_number`/`chunk_index` set to `null` (they would index the generated page, not your file).
+2. One entry per file: the best passage's `score` and location, and `passages` = how many retrieved chunks came from it.
+3. Kept in retrieval order (hybrid RRF rank, current-chat uploads first); not re-sorted by `score`.
+4. The wiki corpus index (`wiki/index.md`, no single origin) is cited only when no original document is.
+5. After the top file, a file is dropped when its score is below `RETRIEVAL_MIN_SCORE` (0.5) or more than `CITATION_SCORE_MARGIN` (0.15) under the best score among cited files. The first file is always kept; a refusal has no sources.
+
 | Field | Type | Default | Constraints |
 |---|---|---|---|
 | `question` | string | required | |
 | `top_k` | int | `5` | `1 <= top_k <= 50` |
+
+## `POST /query/stream`
+
+The same question, answered token by token as **Server-Sent Events** (#167). The body is the `POST /query` body; routing, prompt, mode settings, `reasoning=False`, the shared `LLM_NUM_CTX` and the citation rule are the same code path, so the final answer equals what `POST /query` returns. `POST /query` is unchanged and remains the API for scripts, tests and the eval. The chat UI uses the stream and falls back to `POST /query` only if the stream cannot start.
+
+Response: `200`, `Content-Type: text/event-stream`, `Cache-Control: no-cache`, `X-Accel-Buffering: no` (tells nginx-style proxies not to buffer). An invalid body is a `422` like `/query`. Each event is one `event:` line and one JSON `data:` line:
+
+| Event | Data | When |
+|---|---|---|
+| `status` | `{"stage": "searching" \| "answering"}` | Before the first token: `searching` once, `answering` before each model call (it can repeat; treat it as idempotent) |
+| `token` | `{"text": "..."}` | A text delta to append |
+| `done` | `{"answer": "...", "sources": [...]}` | Last event on success. Exactly the `POST /query` response; `answer` is authoritative (replace the streamed text with it) and `sources` arrive only here |
+| `error` | `{"message": "..."}` | Last event on failure (e.g. Ollama stopped). Tokens already sent stay; the exception text is only logged server-side |
+
+```text
+event: status
+data: {"stage": "searching"}
+
+event: status
+data: {"stage": "answering"}
+
+event: token
+data: {"text": "The bike chain is"}
+
+event: token
+data: {"text": " cleaned every 300 km."}
+
+event: done
+data: {"answer": "The bike chain is cleaned every 300 km.", "sources": [{"file_path": "bike.md", "namespace": "raw", "page_number": null, "chunk_index": 0, "score": 0.71, "passages": 1}]}
+```
+
+**Refusals are never streamed in part.** The refusal is one exact sentence with no sources (#13), so the server holds the opening of every answer back while it could still be that sentence (compared after the same normalisation `/query` uses: case, quotes, curly apostrophe, trailing full stop). As soon as the text diverges, everything held is sent in one `token` and the rest streams normally; this costs a few tokens of delay, not the whole answer. Consequences:
+
+- A greeting, or a question where retrieval finds nothing, is a single `done` with no model call.
+- If the wiki tier's answer is the refusal it is discarded silently and the raw tier streams; the user never sees the wiki refusal.
+- If the final answer is the refusal it arrives once, in `done`, with `sources: []`, and no `token` events.
+
+Closing the connection (the UI's **Stop** button) cancels the request, which stops generation in Ollama.
+
+```bash
+curl -N -X POST http://localhost:8000/query/stream \
+  -H 'content-type: application/json' \
+  -d '{"question": "How often is the bike chain cleaned?", "mode": "fast"}'
+```
+
+## Admin / System Endpoints (disabled by default)
+
+For testing and operations: inspect what the app holds, clear one kind of data, or reset everything. **Nothing in the UI calls these.** Interactive docs for every endpoint (grouped by tag, with an **Authorize** button for the admin token) are at `/docs`; the machine-readable schema is `/openapi.json`.
+
+**Access, in this order:**
+
+| Condition | Answer |
+|---|---|
+| `ADMIN_API_ENABLED=false` (default), or `ADMIN_API_TOKEN` shorter than 24 characters | `404` on every `/admin/*` route |
+| Enabled, `X-Admin-Token` header missing or wrong | `401 {"detail": "Invalid admin token"}` |
+| Enabled, header equals `ADMIN_API_TOKEN` | the route runs |
+
+| Method | Path | Does | Returns |
+|---|---|---|---|
+| `GET` | `/admin/stats` | Count everything | `conversations`, `messages`, `sources`, `chunks` and `files` per namespace (`raw`, `wiki`), `email_facts`, `reminders`, `jobs` (`ingest`, `wiki`, `watcher` states) |
+| `GET` | `/admin/config` | Effective settings | every setting as the server sees it; secrets, tokens and the DSN password shown as `***` |
+| `GET` | `/admin/files?namespace=raw\|wiki` | Indexed files | `files[]` of `{file_path, namespace, chunks}` |
+| `GET` | `/admin/chunks?file_path=&namespace=&limit=` | Read indexed text | `chunks[]` in reading order (`limit` 1–500, default 50); never the embedding. Use `namespace=wiki` with a `wiki/...` path to read a compiled page |
+| `DELETE` | `/admin/conversations` | Clear all chat history | `{conversations, messages}` removed |
+| `DELETE` | `/admin/index?namespace=raw\|wiki\|all` | Clear the index (`namespace` required) | `{chunks, sources}` removed; `all` also forgets the sources |
+| `DELETE` | `/admin/reminders` | Clear bill facts, reminders and the Gmail sync cursor | `{email_facts, reminders}` removed; the Gmail token file is kept |
+| `POST` | `/admin/reset` | Everything above in one transaction | counts for all six; `409` while an ingest, wiki compile or source sync is running |
+
+A reset deletes data, not schema: no restart is needed and the next request works. OAuth token files are never touched (use `DELETE /gmail` to disconnect Gmail).
+
+```bash
+# Enable (backend environment), then restart the backend:
+#   ADMIN_API_ENABLED=true
+#   ADMIN_API_TOKEN=<24+ characters, e.g. the output of: openssl rand -hex 24>
+curl -H "X-Admin-Token: $ADMIN_API_TOKEN" http://localhost:8000/admin/stats
+curl -X POST -H "X-Admin-Token: $ADMIN_API_TOKEN" http://localhost:8000/admin/reset
+curl -X DELETE -H "X-Admin-Token: $ADMIN_API_TOKEN" "http://localhost:8000/admin/index?namespace=wiki"
+```
 
 ## Related
 - [Architecture](architecture.md)

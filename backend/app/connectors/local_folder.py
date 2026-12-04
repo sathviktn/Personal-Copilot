@@ -22,6 +22,15 @@ from langchain_core.documents import Document
 SUPPORTED_SUFFIXES = frozenset({".md", ".txt", ".pdf", ".docx", ".pptx"})
 
 
+def raise_walk_error(error: OSError) -> None:
+    """``os.walk`` error hook that fails the walk instead of skipping a folder.
+
+    Shared with the watcher: anything that treats "not found by the walk"
+    as "deleted" must not mistake an unreadable folder for an empty one.
+    """
+    raise error
+
+
 class TextLoader:
     """Markdown / plain-text loader: the whole file as one UTF-8 Document.
 
@@ -162,9 +171,17 @@ class LocalFolderConnector:
         for file_path in self._iter_files():
             yield from self.load_file(file_path)
 
-    def iter_supported_files(self) -> Iterable[Path]:
-        """Yield files that have a loader, preserving the connector walk order."""
-        for file_path in self._iter_files():
+    def iter_supported_files(self, strict: bool = False) -> Iterable[Path]:
+        """Yield files that have a loader, preserving the connector walk order.
+
+        Args:
+            strict: Raise ``OSError`` when any folder in the tree cannot be
+                listed, instead of silently skipping it. A source sync uses
+                this before forgetting files that are "no longer on disk"
+                (#175): an unreadable or unmounted folder must not look
+                like an empty one, or the sync would delete everything.
+        """
+        for file_path in self._iter_files(strict=strict):
             if self._loader_for(file_path) is not None:
                 yield file_path
 
@@ -193,14 +210,18 @@ class LocalFolderConnector:
             doc.metadata["source"] = relative
         return documents
 
-    def _iter_files(self) -> Iterable[Path]:
+    def _iter_files(self, strict: bool = False) -> Iterable[Path]:
         """Walk ``self.root_path`` and yield files, skipping dot-folders.
 
         ``os.walk`` lets us prune hidden directories in-place before
         traversal descends into them. That matters for large vaults where
         tool folders like ``.git`` or ``.obsidian`` can dwarf user docs.
+        ``os.walk`` swallows listing errors by default; ``strict`` re-raises
+        them (see :meth:`iter_supported_files`).
         """
-        for root, dirs, files in os.walk(self.root_path):
+        for root, dirs, files in os.walk(
+            self.root_path, onerror=raise_walk_error if strict else None
+        ):
             # Mutating ``dirs`` controls os.walk's recursion; filtering a
             # yielded path after the fact would still pay the I/O cost.
             dirs[:] = [dirname for dirname in dirs if not dirname.startswith(".")]

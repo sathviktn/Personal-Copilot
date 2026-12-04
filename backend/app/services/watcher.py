@@ -10,6 +10,10 @@ across polls and are handed to ``on_batch`` as ONE list once the folder
 has been quiet for ``debounce_seconds``. A bulk copy/move of 50 files is
 therefore one batch job, not 50 sleeping tasks and 50 re-ingests. The
 clock is injectable so tests can drive time without sleeping.
+
+A folder that cannot be listed (unmounted, renamed, unreadable) is an
+error, never "every file was deleted" (#175): the scan raises, ``poll_once``
+marks the watcher failed, and no batch is dispatched.
 """
 
 import asyncio
@@ -21,7 +25,10 @@ from pathlib import Path
 
 # Shared with the connector and the upload endpoint — one definition
 # of "ingestable file" across the whole app.
-from app.connectors.local_folder import SUPPORTED_SUFFIXES  # noqa: E402
+from app.connectors.local_folder import (  # noqa: E402
+    SUPPORTED_SUFFIXES,
+    raise_walk_error,
+)
 
 
 @dataclass
@@ -65,10 +72,16 @@ class WatcherService:
         self._last_change_at: float | None = None
 
     def start(self) -> WatcherStatus:
-        """Mark the watcher running and snapshot the current files."""
+        """Mark the watcher running and snapshot the current files.
+
+        A folder that cannot be listed leaves the watcher in ``error``.
+        """
         self._status.state = "running"
         self._status.error = None
-        self.snapshot()
+        try:
+            self.snapshot()
+        except OSError as exc:
+            self.mark_error(str(exc))
         return self.status()
 
     def stop(self) -> WatcherStatus:
@@ -139,21 +152,19 @@ class WatcherService:
         return mtimes
 
     def _supported_files(self) -> list[Path]:
-        """Return supported files under the watched folder in stable order."""
-        if not self.folder_path.exists():
-            return []
+        """Return supported files under the watched folder in stable order.
+
+        Raises:
+            OSError: The folder, or a folder inside it, cannot be listed.
+                Returning ``[]`` here would report every file as deleted.
+        """
         results: list[Path] = []
-        try:
-            for root, dirs, files in os.walk(self.folder_path):
-                dirs[:] = [
-                    directory for directory in dirs if not directory.startswith(".")
-                ]
-                for file_name in files:
-                    if file_name.startswith("."):
-                        continue
-                    path = Path(root) / file_name
-                    if path.suffix.lower() in SUPPORTED_SUFFIXES:
-                        results.append(path)
-        except OSError:
-            return []
+        for root, dirs, files in os.walk(self.folder_path, onerror=raise_walk_error):
+            dirs[:] = [directory for directory in dirs if not directory.startswith(".")]
+            for file_name in files:
+                if file_name.startswith("."):
+                    continue
+                path = Path(root) / file_name
+                if path.suffix.lower() in SUPPORTED_SUFFIXES:
+                    results.append(path)
         return sorted(results)

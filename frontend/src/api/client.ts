@@ -19,6 +19,9 @@
  * change here.
  */
 
+import { streamQuery } from "./queryStream";
+import type { QueryStreamHandlers } from "./queryStream";
+
 /**
  * Base URL for backend requests.
  *
@@ -188,12 +191,23 @@ export interface QueryRequest {
  * emitting them.
  */
 export interface QuerySource {
+  /**
+   * The user's document. One source per file since #157; a wiki-routed
+   * answer names the original file the wiki page was compiled from.
+   */
   file_path: string;
+  /** Retrieval namespace of the file's best passage. */
   namespace?: "raw" | "wiki" | string;
+  /** Location of the best passage; null when it came from a wiki page. */
   page_number?: number | null;
   chunk_index?: number | null;
-  /** Cosine similarity in [-1, 1]; 1 = identical. */
+  /** Cosine similarity of the best passage in [-1, 1]; 1 = identical. */
   score?: number | null;
+  /**
+   * How many retrieved passages came from this file (#157). Absent on
+   * sources saved before #157, which were one per chunk.
+   */
+  passages?: number;
 }
 
 /** Response body of `POST /query`. */
@@ -204,8 +218,27 @@ export interface QueryResponse {
   sources: QuerySource[];
 }
 
-/** Ingest job lifecycle states. Mirrors `_ingest_status["state"]`. */
-export type IngestState = "idle" | "running" | "done" | "error";
+/**
+ * Ingest job lifecycle states. Mirrors `_ingest_status["state"]`.
+ *
+ * Terminal states (#160): `done` (every file added), `partial` (some added,
+ * some skipped — not an error; `documents` and `failed` carry the counts),
+ * and `error` (nothing was added, or the job itself failed).
+ */
+export type IngestState = "idle" | "running" | "done" | "partial" | "error";
+
+/** Ingest states after which polling stops and results are final. */
+export const TERMINAL_INGEST_STATES: readonly IngestState[] = ["done", "partial", "error"];
+
+/**
+ * Response body of `GET /ingest/defaults` (#160): the server's chunking
+ * defaults, in characters. The Settings page shows these instead of keeping
+ * its own copy, so the two can't drift.
+ */
+export interface IngestDefaults {
+  chunk_size: number;
+  chunk_overlap: number;
+}
 
 /**
  * Response body of `GET /ingest/status`.
@@ -224,8 +257,13 @@ export interface IngestStatus {
   documents: number;
   /** Files whose chunks have been embedded so far. */
   documents_done: number;
-  /** Total chunks written (only meaningful once state === "done"). */
+  /** Total chunks written (only meaningful once the job is terminal). */
   chunks: number;
+  /**
+   * Files skipped or failed in the finished job (#160). Optional so an
+   * older backend that omits it still type-checks; treat missing as 0.
+   */
+  failed?: number;
   /** Per-file artifact rows for the active ingest job. */
   files: IngestFileResult[];
   /** Short error message; null on success. */
@@ -500,15 +538,33 @@ export const api = {
   gmailDisconnect: () =>
     request<GmailDisconnectResponse>("/gmail", { method: "DELETE" }),
 
-  /** Ask a grounded question over the indexed corpus. */
-  query: (req: QueryRequest) =>
+  /**
+   * Ask a grounded question over the indexed corpus; whole answer as JSON.
+   * The chat uses it only as the fallback when the stream cannot start.
+   */
+  query: (req: QueryRequest, signal?: AbortSignal) =>
     request<QueryResponse>("/query", {
       method: "POST",
       body: JSON.stringify(req),
+      signal,
     }),
+
+  /**
+   * Ask a grounded question and receive the answer token by token (#167).
+   * Resolves with the same `QueryResponse` as `query`; see `queryStream.ts`
+   * for the event protocol and the error types.
+   */
+  queryStream: (
+    req: QueryRequest,
+    handlers: QueryStreamHandlers,
+    signal?: AbortSignal,
+  ) => streamQuery(`${BASE_URL}/query/stream`, req, handlers, signal),
 
   /** Poll for ingest progress. Frontend hits this once per second. */
   ingestStatus: () => request<IngestStatus>("/ingest/status"),
+
+  /** Server chunking defaults (characters); the Settings page's source of truth. */
+  ingestDefaults: () => request<IngestDefaults>("/ingest/defaults"),
 
   /** Start a manual LLM Wiki compile in the background. */
   compileWiki: () =>

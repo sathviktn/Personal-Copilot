@@ -182,6 +182,22 @@ still apply; these are the threats specific to it.
 | Revoked grant → reauth, bounded retries, token never in errors (#143) | `tests/test_gmail_sync.py::test_401_then_invalid_grant_becomes_reauth_required`, `::test_only_one_forced_refresh_per_sync_across_different_calls`; `tests/test_gmail_connector.py::test_401_raises_unauthorized_without_refreshing_or_retrying`; `tests/test_gmail_auth.py::test_force_refresh_invalid_grant_marks_reauth_required` |
 | User decisions survive re-extraction (#145) | `tests/test_user_ownership.py` (e.g. `::test_edited_amount_and_due_date_survive_reprocessing`, `::test_duplicate_notice_does_not_reopen_a_confirmed_reminder`) |
 
+## 8. Admin / system API (#161)
+
+`/admin/*` can delete every conversation, the whole index and all reminders in one request, so it is the most dangerous surface in the app. Controls:
+
+| Threat | Control | Test |
+|---|---|---|
+| A default install exposes destructive routes | Off by default: `ADMIN_API_ENABLED=false` makes every admin route answer `404` | `test_admin_routes_do_not_exist_by_default` |
+| Enabled with a guessable token | A token shorter than 24 characters keeps the routes at `404`; a startup warning says why | `test_short_token_keeps_admin_api_hidden` |
+| A web page in the user's browser calls `localhost` (cross-origin request or DNS rebinding, open as #98 / #99) | Every admin route requires the `X-Admin-Token` header. A page cannot know the value, and a cross-origin request with a custom header is preflighted and refused by the CORS allow-list | `test_enabled_admin_routes_require_the_right_header`, `test_wrong_token_changes_nothing` |
+| Token guessed by timing | Compared with `hmac.compare_digest`; missing and wrong tokens get the same body | same |
+| Token leaks through the API or logs | Never logged; `GET /admin/config` masks it, the OAuth client secret and the DSN password | `test_config_redacts_credentials` |
+| Reset during a write leaves half-written data | `POST /admin/reset` answers `409` while an ingest, wiki compile or source sync runs; the clear is one transaction | `test_reset_refuses_while_a_job_is_running` |
+| The UI comes to depend on it | A test fails if anything under `frontend/src` references `/admin` | `test_frontend_never_calls_the_admin_api` |
+
+Residual risk: with the admin API enabled, anyone who can read the backend's environment (the token) can wipe the install. Leave it off outside testing; it is a single-user local app and there is no per-user authorisation.
+
 ## Related
 - [AUDIT.md](AUDIT.md) — takeover audit that seeded M3
 - [api.md](api.md) — endpoint reference

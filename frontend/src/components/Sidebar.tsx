@@ -3,8 +3,14 @@
  *
  * Purely presentational: app title, theme toggle, dependency `HealthDot`,
  * new-chat / Google Drive actions, the conversation list, the Upcoming /
- * Sources / Settings view switch, and the Phase 2 wiki/watcher controls. All state lives in the
- * shell's hooks; this component only raises callbacks.
+ * Sources / Settings view switch, and the Knowledge base (wiki + folder
+ * watcher) controls. All state lives in the shell's hooks; this component
+ * only raises callbacks.
+ *
+ * Upcoming is only listed when Gmail reminders are enabled on the backend
+ * (`upcomingEnabled`, #159): with the default `GMAIL_ENABLED=false` it could
+ * only ever say "Connect Gmail in Settings", which distracts from document
+ * chat. Layout (static column vs. small-screen drawer) belongs to the shell.
  */
 import {
   CalendarClock,
@@ -21,7 +27,7 @@ import type { HealthResponse } from "../api/client";
 import type { Conversation } from "../conversationState";
 import { isDarkTheme } from "../theme";
 import { HealthDot } from "./HealthDot";
-import { Phase2Controls } from "./Phase2Controls";
+import { KnowledgeBaseControls } from "./KnowledgeBaseControls";
 import type { ThemeMode } from "./SettingsPage";
 
 /** Props for {@link Sidebar}. */
@@ -49,9 +55,14 @@ export interface SidebarProps {
   onToggleUpcoming: () => void;
   /** Reminders waiting on the user (due + needs review); badge hidden at 0. */
   attentionCount: number;
+  /**
+   * Whether the backend has Gmail reminders enabled (`GET /gmail/status`
+   * answered, connected or not). False hides the Upcoming item entirely.
+   */
+  upcomingEnabled: boolean;
 }
 
-/** Left rail: branding, health, chat list, settings, Phase 2 controls. */
+/** Left rail: branding, health, chat list, navigation, Knowledge base controls. */
 export function Sidebar({
   theme,
   health,
@@ -68,11 +79,12 @@ export function Sidebar({
   onToggleSources,
   onToggleUpcoming,
   attentionCount,
+  upcomingEnabled,
 }: SidebarProps) {
   const dark = isDarkTheme(theme);
 
   return (
-    <aside className={dark ? "flex w-72 shrink-0 flex-col border-r border-neutral-800 bg-neutral-900" : "flex w-72 shrink-0 flex-col border-r border-neutral-200 bg-white"}>
+    <aside className={dark ? "flex h-full w-72 shrink-0 flex-col border-r border-neutral-800 bg-neutral-900" : "flex h-full w-72 shrink-0 flex-col border-r border-neutral-200 bg-white"}>
       <div className={dark ? "border-b border-neutral-800 px-4 py-3" : "border-b border-neutral-200 px-4 py-3"}>
         <div className="mb-3 flex items-center justify-between">
           <div className="flex items-center gap-2">
@@ -176,34 +188,36 @@ export function Sidebar({
       </nav>
 
       <div className={dark ? "border-t border-neutral-800 p-3" : "border-t border-neutral-200 p-3"}>
-        <button
-          type="button"
-          onClick={onToggleUpcoming}
-          // The count goes in the accessible name too, so it isn't a
-          // sighted-only signal.
-          aria-label={
-            attentionCount > 0
-              ? `Upcoming, ${attentionCount} need attention`
-              : "Upcoming"
-          }
-          className={
-            view === "upcoming"
-              ? dark
-                ? "mb-1 flex w-full items-center gap-2 rounded-md bg-neutral-800 px-3 py-2 text-sm font-medium text-neutral-100"
-                : "mb-1 flex w-full items-center gap-2 rounded-md bg-neutral-100 px-3 py-2 text-sm font-medium text-neutral-900"
-              : dark
-                ? "mb-1 flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm text-neutral-400 hover:bg-neutral-800 hover:text-neutral-100"
-                : "mb-1 flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm text-neutral-600 hover:bg-neutral-100 hover:text-neutral-900"
-          }
-        >
-          <CalendarClock size={16} />
-          Upcoming
-          {attentionCount > 0 && (
-            <span className="ml-auto rounded-full bg-emerald-600 px-2 py-0.5 text-[11px] font-medium text-white">
-              {attentionCount}
-            </span>
-          )}
-        </button>
+        {upcomingEnabled && (
+          <button
+            type="button"
+            onClick={onToggleUpcoming}
+            // The count goes in the accessible name too, so it isn't a
+            // sighted-only signal.
+            aria-label={
+              attentionCount > 0
+                ? `Upcoming, ${attentionCount} need attention`
+                : "Upcoming"
+            }
+            className={
+              view === "upcoming"
+                ? dark
+                  ? "mb-1 flex w-full items-center gap-2 rounded-md bg-neutral-800 px-3 py-2 text-sm font-medium text-neutral-100"
+                  : "mb-1 flex w-full items-center gap-2 rounded-md bg-neutral-100 px-3 py-2 text-sm font-medium text-neutral-900"
+                : dark
+                  ? "mb-1 flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm text-neutral-400 hover:bg-neutral-800 hover:text-neutral-100"
+                  : "mb-1 flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm text-neutral-600 hover:bg-neutral-100 hover:text-neutral-900"
+            }
+          >
+            <CalendarClock size={16} />
+            Upcoming
+            {attentionCount > 0 && (
+              <span className="ml-auto rounded-full bg-emerald-600 px-2 py-0.5 text-[11px] font-medium text-white">
+                {attentionCount}
+              </span>
+            )}
+          </button>
+        )}
         <button
           type="button"
           onClick={onToggleSources}
@@ -238,7 +252,7 @@ export function Sidebar({
         </button>
       </div>
       <div className={dark ? "border-t border-neutral-800 p-3" : "border-t border-neutral-200 p-3"}>
-        <Phase2Controls theme={theme} />
+        <KnowledgeBaseControls theme={theme} />
       </div>
     </aside>
   );

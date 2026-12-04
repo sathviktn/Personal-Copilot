@@ -10,19 +10,34 @@ Watcher-detected changes arrive as one settled batch per bulk edit (see
 :class:`WatcherService`); each file is re-ingested or deleted, then ONE
 debounced wiki auto-compile is requested via :mod:`app.api.wiki` (opt-in through
 ``WIKI_AUTO_COMPILE_ENABLED``).
+
+Sources (#175): when the watched folder is a connected source's folder,
+changes are written under that source's ``source_id`` (so its rows are
+replaced in place, never duplicated), and the poll loop starts by
+reconciling each such source against the folder once, which forgets files
+deleted while the watcher was stopped. Rows without a source (one-off
+``/ingest`` folders, uploads) cannot be attributed to a folder, so start-up
+reconciliation leaves them alone; deletions seen while running still
+remove them.
 """
 
 import asyncio
 import logging
 from pathlib import Path
+from uuid import UUID
 
 from fastapi import APIRouter, HTTPException
+from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
 
 from app.api import wiki
 from app.core.config import settings
+from app.core.database import AsyncSessionLocal
 from app.core.jobs import SingletonTask
 from app.models.schemas import WatcherStatusResponse
+from app.models.source import SourceRecord
 from app.services.ingestion import IngestService
+from app.services.reconcile import present_relative_paths, reconcile_source_row
 from app.services.watcher import WatcherService
 
 logger = logging.getLogger(__name__)
@@ -68,8 +83,61 @@ def _require_watchable_folder(folder_path: Path) -> Path:
     return resolved_folder
 
 
+async def _owning_source_ids(folder_path: Path) -> list[UUID]:
+    """Return the local sources whose folder is ``folder_path`` (resolved).
+
+    A database error is logged and treated as "no owner": the batch then
+    falls back to un-owned rows instead of being dropped.
+    """
+    try:
+        async with AsyncSessionLocal() as session:
+            rows = (
+                await session.execute(
+                    select(SourceRecord.id, SourceRecord.folder_path).where(
+                        SourceRecord.type == "local"
+                    )
+                )
+            ).all()
+    except (SQLAlchemyError, OSError):
+        logger.warning("could not look up sources for %s", folder_path, exc_info=True)
+        return []
+    target = folder_path.resolve()
+    return [sid for sid, path in rows if path and Path(path).resolve() == target]
+
+
+async def _reconcile_watched_folder(folder_path: Path) -> list[str]:
+    """Forget files deleted from each source watching ``folder_path``.
+
+    Runs once when the poll loop starts. A folder that cannot be listed is
+    logged and skipped: deleting nothing is the safe answer (#175).
+
+    Returns:
+        Every removed source-relative path (for logging and tests).
+    """
+    removed: list[str] = []
+    for source_id in await _owning_source_ids(folder_path):
+        try:
+            present = await asyncio.to_thread(present_relative_paths, folder_path)
+            async with AsyncSessionLocal() as session:
+                async with session.begin():
+                    row = await session.get(SourceRecord, source_id)
+                    if row is not None:
+                        removed += await reconcile_source_row(session, row, present)
+        except (OSError, SQLAlchemyError):
+            logger.warning(
+                "watcher start: not reconciling %s", folder_path, exc_info=True
+            )
+    if removed:
+        logger.info("watcher start: forgot %d removed file(s)", len(removed))
+        wiki._schedule_wiki_compile()
+    return removed
+
+
 async def _sync_one_path(
-    ingest_service: IngestService, path: Path, folder_path: Path
+    ingest_service: IngestService,
+    path: Path,
+    folder_path: Path,
+    source_id: UUID | None = None,
 ) -> bool:
     """Re-index or delete one changed file; return False (logged) on failure."""
     try:
@@ -78,11 +146,13 @@ async def _sync_one_path(
             await ingest_service.ingest_local_path(
                 folder_path=folder_path,
                 file_path=path,
+                source_id=source_id,
             )
         else:
             await ingest_service.delete_local_path(
                 folder_path=folder_path,
                 file_path=path,
+                source_id=source_id,
             )
     except Exception:
         logger.exception("watcher failed to process path %s", path)
@@ -99,11 +169,13 @@ async def _watcher_ingest(paths: list[Path], folder_path: Path) -> None:
     at least one file actually changed the index (#36).
     """
     ingest_service = IngestService()
+    # Each owning source keeps its own copy; no owner = un-owned rows.
+    owners: list[UUID | None] = [*await _owning_source_ids(folder_path)] or [None]
     succeeded = False
     for path in paths:
-        succeeded = await _sync_one_path(ingest_service, path, folder_path) or (
-            succeeded
-        )
+        for owner in owners:
+            synced = await _sync_one_path(ingest_service, path, folder_path, owner)
+            succeeded = synced or succeeded
     if succeeded:
         wiki._schedule_wiki_compile()
 
@@ -127,9 +199,11 @@ def _ensure_watcher_for_folder(folder_path: str | Path) -> None:
 
 
 async def _watcher_loop() -> None:
-    """Poll the configured watcher until it is stopped or cancelled."""
+    """Reconcile once, then poll the watcher until it is stopped or cancelled."""
     if _watcher is None:
         return
+    if _watcher_folder_path is not None:
+        await _reconcile_watched_folder(_watcher_folder_path)
     while _watcher.status().state == "running":
         try:
             await _watcher.poll_once()

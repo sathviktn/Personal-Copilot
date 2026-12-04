@@ -94,7 +94,8 @@ personal-copilot/
 │   │   │   ├── health.py, query.py, ingest.py, wiki.py, sources.py,
 │   │   │   ├── watcher.py, google_drive.py, conversations.py,
 │   │   │   ├── gmail.py             ← OAuth, status, POST sync, DELETE disconnect & delete; owns the poll-loop tasks (#72, #73, #82)
-│   │   │   └── reminders.py         ← GET list + PATCH confirm/edit/done/dismiss/snooze (#79)
+│   │   │   ├── reminders.py         ← GET list + PATCH confirm/edit/done/dismiss/snooze (#79)
+│   │   │   └── admin.py             ← /admin/*: stats, config, files, chunks, clear, reset; 404 unless enabled, X-Admin-Token (#161)
 │   │   ├── core/
 │   │   │   ├── config.py            ← Pydantic Settings (loads .env)
 │   │   │   ├── database.py          ← async SQLAlchemy + pgvector bootstrap
@@ -104,9 +105,13 @@ personal-copilot/
 │   │   │   └── reset_db.py          ← `make reset-db` helper (drop all + re-migrate)
 │   │   ├── migrations/              ← Alembic env + versions 0001_baseline … 0003_user_ownership_stamps (inside app/ so Docker ships it; ADR-008)
 │   │   ├── services/
-│   │   │   ├── ingestion.py         ← chunk → embed → transactional store
+│   │   │   ├── ingestion.py         ← chunk → embed → transactional store (rows scoped by source_id)
+│   │   │   ├── reconcile.py         ← forget files gone from a source folder + orphan wiki pages; strict listing (#175)
+│   │   │   ├── wiki_paths.py        ← wiki/<raw path> page paths ↔ originals (shared, cycle-free)
 │   │   │   ├── retrieval.py         ← namespace-aware pgvector cosine search
-│   │   │   ├── rag_service.py       ← wiki-first routing + refusal contract
+│   │   │   ├── citations.py         ← chunks → one citation per file, weak files dropped, wiki → original path (#157)
+│   │   │   ├── rag_service.py       ← wiki-first routing + refusal contract; query() and stream() share one tier walk
+│   │   │   ├── answer_stream.py     ← SSE event type + RefusalGate: a refusal is never streamed in part (#167)
 │   │   │   ├── wiki_compiler.py     ← LLM Wiki compile/store
 │   │   │   ├── watcher.py           ← polling watcher (mtime snapshots)
 │   │   │   ├── google_drive_auth.py ← OAuth URL/exchange/refresh (disabled by default)
@@ -118,7 +123,8 @@ personal-copilot/
 │   │   │   ├── fact_validators.py   ← pure validators → stored high/low confidence (#76)
 │   │   │   ├── reminder_planner.py  ← fact → one deduped reminder; Melbourne-time remind_at (#77)
 │   │   │   ├── gmail_pipeline.py    ← MessageProcessor: prefilter → extractor → save_fact + planner (#132)
-│   │   │   └── reminder_scheduler.py ← SingletonTask loop; fire_due_reminders() = M7 notification hook (#78)
+│   │   │   ├── reminder_scheduler.py ← SingletonTask loop; fire_due_reminders() = M7 notification hook (#78)
+│   │   │   └── admin_data.py        ← count/list/clear SQL behind the admin API; data only, never schema (#161)
 │   │   ├── connectors/
 │   │   │   ├── base.py              ← SourceConnector Protocols + factory
 │   │   │   ├── local_folder.py      ← .md/.txt/.pdf/.docx/.pptx loader
@@ -145,9 +151,11 @@ personal-copilot/
 │       ├── App.tsx                  ← thin shell
 │       ├── hooks/                   ← useChat, useSources, useGoogleDrive, useHealth, useSettings, useToasts,
 │       │                               useReminders (60 s poll + pure groupReminders; #80),
-│       │                               useGmail (status poll + connect / sync / disconnect; #82)
+│       │                               useGmail (status poll + connect / sync / disconnect; #82; the shell
+│       │                               also reads it to hide Upcoming while Gmail is off, #159),
+│       │                               useArtifactPane (Artifacts pane collapsed while the chat has none; #159)
 │       ├── components/              ← ChatView, ChatMessage, Sidebar, SourcesPanel, IngestPanel,
-│       │                               Phase2Controls, SettingsPage, GoogleDriveModal, ToastStack,
+│       │                               KnowledgeBaseControls (wiki + watcher; was Phase2Controls, #159), SettingsPage, GoogleDriveModal, ToastStack,
 │       │                               UpcomingPanel (due / upcoming / needs your check / later; #80, #146),
 │       │                               GmailCard (Settings → Integrations; #82), …
 │       ├── reminderDisplay.ts       ← pure helpers for UpcomingPanel (due-date format, Gmail link, edit diff)
@@ -176,6 +184,7 @@ All loaded from `.env` via Pydantic Settings in `backend/app/core/config.py`.
 # LLM (all local — there is no OpenAI key anywhere in this project)
 LLM_MODEL=qwen3:14b
 LLM_PROVIDER=ollama
+LLM_NUM_CTX=8192            # one context size for every qwen3 call; a per-call size reloads the model (#158)
 
 # Database
 DATABASE_URL=postgresql://copilot:copilot@localhost:5432/copilot
@@ -193,6 +202,7 @@ WIKI_AUTO_COMPILE_ENABLED=false  # off by default: auto-recompile would queue ch
 
 # Retrieval
 RETRIEVAL_MIN_SCORE=0.5
+CITATION_SCORE_MARGIN=0.15   # citations only (#157): drop files scoring > margin under the best cited file
 HYBRID_SEARCH_ENABLED=true   # pgvector + Postgres full-text, RRF-fused
 RRF_K=60
 HYDE_ENABLED=false           # hypothetical-answer embedding; costs one LLM call
@@ -232,6 +242,12 @@ REMINDER_TIMEZONE=Australia/Melbourne
 # Reminder scheduler (#78): tick cadence for scheduled→due / snoozed→due.
 # First tick runs immediately at startup (catch-up); loop runs only when GMAIL_ENABLED=true.
 REMINDER_SCHEDULER_INTERVAL_SECONDS=60
+
+# System/admin API (#161): /admin/* inspect, clear and reset routes for testing.
+# Off by default (every admin route 404s). Needs a token of 24+ characters, sent
+# as the X-Admin-Token header; a shorter token keeps the routes hidden.
+ADMIN_API_ENABLED=false
+ADMIN_API_TOKEN=
 
 # App (config.py default also allows :5173/:5174 and the compose frontend on :3000)
 CORS_ORIGINS=["http://localhost:5175","http://127.0.0.1:5175"]
@@ -422,8 +438,10 @@ issue branch ──PR──▶ phase-N ──PR──▶ develop ──PR──�
 
 - **Branches:** `main` = released code only (tags `vX.Y.Z`, latest `v0.6.0`). `develop` = integration
   of finished phases. `phase-N` = the current phase. `phase-1` is a frozen snapshot.
-- **Current phase branch: `phase-3`** (milestone M5: proactive assistant; cut from `develop` at v0.6.0).
-  `phase-2` (milestones M2–M4: upgrades, security, Phase 2 polish) is finished and merged.
+- **Current phase branch: `phase-4`** (milestone M5.5: core polish, v0.7; cut from `develop` after M5).
+  `phase-3` (M5: proactive assistant) and `phase-2` (M2–M4) are finished and merged into `develop`.
+- **Dependabot** version updates target `develop`, never a phase branch (#173); after merging one,
+  merge `develop` down into the current phase branch (back-merge rule below).
 - **One issue per branch**, cut from the current phase branch, named `<issue-number>-short-name`
   (e.g. `29-alembic-migrations`). PR it back into that phase branch.
 - **Commits** follow Conventional Commits and reference the issue (e.g. `feat: add alembic baseline migration (#29)`).
@@ -514,7 +532,7 @@ Remaining (v1 polish, evidence-gated):
 - [x] frontend/src/components/SourceCard.tsx (basename + path + `% match` badge; button when `onClick` present)
 - [x] frontend/src/components/ChatMessage.tsx (user vs assistant bubble; `react-markdown` for assistant; SourceCard grid below)
 - [x] frontend/src/components/IngestPanel.tsx (folder-path input + source-type chips + submit; spinner + success/error states)
-- [x] frontend/src/components/Phase2Controls.tsx (wiki compile + watcher controls + status polling)
+- [x] frontend/src/components/Phase2Controls.tsx (wiki compile + watcher controls + status polling; renamed KnowledgeBaseControls.tsx in #159)
 - [x] frontend/src/App.tsx (two-pane shell; health polling; chat list + input; loading placeholder; auto-scroll; inline error messages)
 - [x] frontend/index.html (title = "Personal Copilot")
 - [x] docker-compose.yml final (single-command startup; ARM64-aware; host Ollama)

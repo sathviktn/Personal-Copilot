@@ -4,7 +4,8 @@
  * Drives the real React app in Chromium through the same controls a user
  * clicks (composer ingest menu → file chooser → composer → Enter). The
  * backend is the in-browser fake from `fakeBackend.ts`, so this checks UI
- * wiring and the request contract, not retrieval quality.
+ * wiring and the request contract, not retrieval quality. The answer comes
+ * from the streaming endpoint (#167) as SSE events.
  */
 import { expect, test } from "@playwright/test";
 
@@ -39,7 +40,7 @@ test("ingest → ask → cited answer", async ({ page }) => {
   // reports "done" and the chat records the artifact (asking earlier would
   // race the poll — the file name alone shows up as soon as upload starts).
   await expect.poll(() => log.uploadedFiles).toEqual([DOC_NAME]);
-  await expect(page.getByText("1 added · 0 failed")).toBeVisible();
+  await expect(page.getByText("1 added · 0 skipped")).toBeVisible();
   await expect(page.getByText(/0 messages · 1 uploads/)).toBeVisible();
 
   // 2. Ask: type into the composer and press Enter.
@@ -50,6 +51,14 @@ test("ingest → ask → cited answer", async ({ page }) => {
   // 3. Cited answer: answer text plus a citation card with its match score.
   await expect(page.getByText(ANSWER)).toBeVisible();
   await expect(page.getByText("92% match")).toBeVisible();
+
+  // Streamed, not the JSON fallback; Send is back once the stream is done.
+  expect(log.queryPaths).toEqual(["/query/stream"]);
+  await expect(page.getByRole("button", { name: "Send" })).toBeVisible();
+  // The final answer is persisted exactly once, as the full text.
+  await expect
+    .poll(() => log.persisted.filter((m) => m.role === "assistant"))
+    .toEqual([expect.objectContaining({ role: "assistant", content: ANSWER })]);
 
   // The question was scoped to the file ingested into this chat.
   expect(log.queries).toHaveLength(1);
