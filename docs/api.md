@@ -394,13 +394,14 @@ CRUD — no LLM-managed memory (see docs/research.md, MemGPT entry).
 POST   /conversations                      {"title": "optional"}  -> 201 summary
 GET    /conversations                      -> {"conversations": [...]} newest-activity first
 GET    /conversations/{id}                 -> full message history
-POST   /conversations/{id}/messages        {"role", "content", "sources?"} -> 201 message
-DELETE /conversations/{id}                 -> 204 (messages cascade)
+POST   /conversations/{id}/messages        {"role", "content", "sources?", "trace_id?"} -> 201 message
+DELETE /conversations/{id}                 -> 204 (messages and linked answer traces cascade)
 ```
 
 - `role` is `"user"` or `"assistant"` only; other roles are rejected with 422.
 - The first user message auto-titles an untitled chat (truncated to 60 chars).
 - `sources` stores the citation payload of assistant turns for redisplay.
+- `trace_id` (assistant turns only): the `trace_id` the answer came back with. It links that answer trace (#184) to the new message and this conversation, so deleting the chat deletes the trace. An unknown or already-linked id is ignored; the message is saved either way.
 
 ## Reminders Endpoints
 
@@ -490,9 +491,12 @@ Retrieved chunks are treated as **untrusted data** (#27): each is wrapped in a `
       "score": 0.82,
       "passages": 2
     }
-  ]
+  ],
+  "trace_id": "6f1c2d3e-8a4b-4c5d-9e6f-0a1b2c3d4e5f"
 }
 ```
+
+`trace_id` names this answer's trace (#184; read it with `GET /admin/traces/{id}`), or is `null` when tracing is off (`TRACE_RETENTION_DAYS=0`). Send it back with the saved assistant message to link the two.
 
 `sources` lists cited **files**, not chunks (#157); the model still reads every retrieved chunk. The rule (`app/services/citations.py`):
 
@@ -517,7 +521,7 @@ Response: `200`, `Content-Type: text/event-stream`, `Cache-Control: no-cache`, `
 |---|---|---|
 | `status` | `{"stage": "searching" \| "answering"}` | Before the first token: `searching` once, `answering` before each model call (it can repeat; treat it as idempotent) |
 | `token` | `{"text": "..."}` | A text delta to append |
-| `done` | `{"answer": "...", "sources": [...]}` | Last event on success. Exactly the `POST /query` response; `answer` is authoritative (replace the streamed text with it) and `sources` arrive only here |
+| `done` | `{"answer": "...", "sources": [...], "trace_id": "..." \| null}` | Last event on success. Exactly the `POST /query` response; `answer` is authoritative (replace the streamed text with it) and `sources` arrive only here |
 | `error` | `{"message": "..."}` | Last event on failure (e.g. Ollama stopped). Tokens already sent stay; the exception text is only logged server-side |
 
 ```text
@@ -534,7 +538,7 @@ event: token
 data: {"text": " cleaned every 300 km."}
 
 event: done
-data: {"answer": "The bike chain is cleaned every 300 km.", "sources": [{"file_path": "bike.md", "namespace": "raw", "page_number": null, "chunk_index": 0, "score": 0.71, "passages": 1}]}
+data: {"answer": "The bike chain is cleaned every 300 km.", "sources": [{"file_path": "bike.md", "namespace": "raw", "page_number": null, "chunk_index": 0, "score": 0.71, "passages": 1}], "trace_id": "6f1c2d3e-8a4b-4c5d-9e6f-0a1b2c3d4e5f"}
 ```
 
 **Refusals are never streamed in part.** The refusal is one exact sentence with no sources (#13), so the server holds the opening of every answer back while it could still be that sentence (compared after the same normalisation `/query` uses: case, quotes, curly apostrophe, trailing full stop). As soon as the text diverges, everything held is sent in one `token` and the rest streams normally; this costs a few tokens of delay, not the whole answer. Consequences:
@@ -543,7 +547,7 @@ data: {"answer": "The bike chain is cleaned every 300 km.", "sources": [{"file_p
 - If the wiki tier's answer is the refusal it is discarded silently and the raw tier streams; the user never sees the wiki refusal.
 - If the final answer is the refusal it arrives once, in `done`, with `sources: []`, and no `token` events.
 
-Closing the connection (the UI's **Stop** button) cancels the request, which stops generation in Ollama.
+Closing the connection (the UI's **Stop** button) cancels the request, which stops generation in Ollama. The answer's trace is then recorded with `outcome: "stopped"`.
 
 ```bash
 curl -N -X POST http://localhost:8000/query/stream \
@@ -565,14 +569,16 @@ For testing and operations: inspect what the app holds, clear one kind of data, 
 
 | Method | Path | Does | Returns |
 |---|---|---|---|
-| `GET` | `/admin/stats` | Count everything | `conversations`, `messages`, `sources`, `chunks` and `files` per namespace (`raw`, `wiki`), `email_facts`, `reminders`, `jobs` (`ingest`, `wiki`, `watcher` states) |
+| `GET` | `/admin/stats` | Count everything | `conversations`, `messages`, `sources`, `chunks` and `files` per namespace (`raw`, `wiki`), `email_facts`, `reminders`, `traces`, `jobs` (`ingest`, `wiki`, `watcher` states) |
 | `GET` | `/admin/config` | Effective settings | every setting as the server sees it; secrets, tokens and the DSN password shown as `***` |
 | `GET` | `/admin/files?namespace=raw\|wiki` | Indexed files | `files[]` of `{file_path, namespace, chunks}` |
 | `GET` | `/admin/chunks?file_path=&namespace=&limit=` | Read indexed text | `chunks[]` in reading order (`limit` 1–500, default 50); never the embedding. Use `namespace=wiki` with a `wiki/...` path to read a compiled page |
-| `DELETE` | `/admin/conversations` | Clear all chat history | `{conversations, messages}` removed |
+| `GET` | `/admin/traces?limit=&conversation_id=` | Recent answer traces, newest first | `traces[]` of summaries: `id`, `created_at`, `question`, `mode`, `streamed`, `outcome`, `answer_tier`, `refused`, `wiki_refused`, `total_ms`, `first_token_ms`, `passages` and `cited` counts, `conversation_id`, `message_id` (`limit` 1–500, default 50) |
+| `GET` | `/admin/traces/{id}` | One full answer trace | see [Answer traces](#answer-traces) below; `404` if unknown |
+| `DELETE` | `/admin/conversations` | Clear all chat history | `{conversations, messages, traces}` removed; every answer trace goes, linked to a chat or not |
 | `DELETE` | `/admin/index?namespace=raw\|wiki\|all` | Clear the index (`namespace` required) | `{chunks, sources}` removed; `all` also forgets the sources |
 | `DELETE` | `/admin/reminders` | Clear bill facts, reminders and the Gmail sync cursor | `{email_facts, reminders}` removed; the Gmail token file is kept |
-| `POST` | `/admin/reset` | Everything above in one transaction | counts for all six; `409` while an ingest, wiki compile or source sync is running |
+| `POST` | `/admin/reset` | Everything above in one transaction | counts for all seven (`traces` included); `409` while an ingest, wiki compile or source sync is running |
 
 A reset deletes data, not schema: no restart is needed and the next request works. OAuth token files are never touched (use `DELETE /gmail` to disconnect Gmail).
 
@@ -584,6 +590,47 @@ curl -H "X-Admin-Token: $ADMIN_API_TOKEN" http://localhost:8000/admin/stats
 curl -X POST -H "X-Admin-Token: $ADMIN_API_TOKEN" http://localhost:8000/admin/reset
 curl -X DELETE -H "X-Admin-Token: $ADMIN_API_TOKEN" "http://localhost:8000/admin/index?namespace=wiki"
 ```
+
+### Answer traces
+
+Every question asked through `POST /query` or `POST /query/stream` records one trace (#184): why the answer came out the way it did. Both endpoints record it in the same code path, so they cannot drift. A trace is written in the background after the answer; a failed write is logged and dropped and never affects the answer.
+
+```json
+{
+  "id": "6f1c2d3e-8a4b-4c5d-9e6f-0a1b2c3d4e5f",
+  "created_at": "2026-12-04T09:00:00Z",
+  "question": "How often is the bike chain cleaned?",
+  "mode": "fast",
+  "top_k": 5,
+  "streamed": true,
+  "outcome": "answered",
+  "answer_tier": "raw",
+  "refused": false,
+  "wiki_refused": true,
+  "error": null,
+  "tiers": [
+    {"tier": "wiki", "passages": 1, "result": "refused"},
+    {"tier": "raw", "passages": 2, "result": "answered"}
+  ],
+  "passages": [
+    {"tier": "wiki", "namespace": "wiki", "file_path": "wiki/bike.md", "page_number": 1, "chunk_index": 0, "score": 0.64, "rank": 1, "cited": false},
+    {"tier": "raw", "namespace": "raw", "file_path": "bike.md", "page_number": 1, "chunk_index": 0, "score": 0.71, "rank": 1, "cited": true},
+    {"tier": "raw", "namespace": "raw", "file_path": "garage.md", "page_number": 2, "chunk_index": 3, "score": 0.52, "rank": 2, "cited": false}
+  ],
+  "timings": {"hyde_ms": null, "embed_ms": 41.0, "retrieve_ms": 12.5, "generate_ms": 2210.3, "first_token_ms": 1460.2, "total_ms": 2265.1},
+  "config": {"hybrid_search": true, "hyde": false, "llm_model": "qwen3:14b", "embed_model": "nomic-embed-text", "retrieval_min_score": 0.5},
+  "conversation_id": "1d2e3f40-5a6b-4c7d-8e9f-a0b1c2d3e4f5",
+  "message_id": "7a8b9c0d-1e2f-4a3b-8c4d-5e6f7a8b9c0d"
+}
+```
+
+- `outcome`: `answered`, `refused` (every tier empty or refused), `greeting` (canned small-talk reply, nothing retrieved), `error` (`error` holds the exception type, never its message) or `stopped` (the client closed the stream before `done`).
+- `tiers`: each routing tier retrieved, in order (`artifact` = this chat's uploads, `wiki`, `raw`), with `result` `empty`, `refused`, `answered` or `unfinished` (failed or stopped mid-answer). A refusal, a wiki answer and a raw fallback are told apart by `outcome`, `answer_tier` and `wiki_refused` alone.
+- `passages`: **references, never text**: namespace, path, page, chunk index, cosine `score`, `rank` (1-based position in the tier's context: the RRF-fused rank with hybrid search on) and `cited` (its file is among the answer's citations). Read the text with `GET /admin/chunks` while the file is still indexed; once it is deleted from its source, the reference stops resolving.
+- `timings` (milliseconds): `hyde_ms` (`null` unless HyDE ran), `embed_ms`, `retrieve_ms` (search only, embedding excluded) and `generate_ms` (every model call, refused tiers included) add up to `total_ms` apart from a little bookkeeping time. `first_token_ms` is when the first visible token of a streamed answer went out (`null` for `POST /query`).
+- `conversation_id` / `message_id`: set once the answer is saved with its `trace_id` (see Conversation Endpoints); `null` otherwise.
+
+Traces are kept for `TRACE_RETENTION_DAYS` (default 30) and pruned at startup and every `TRACE_PRUNE_INTERVAL_MINUTES` (default 60). `TRACE_RETENTION_DAYS=0` turns tracing off (responses carry `trace_id: null`) and the next prune deletes every stored trace.
 
 ## Related
 - [Architecture](architecture.md)

@@ -168,7 +168,11 @@ async def test_greeting_is_a_single_done_without_a_model_call() -> None:
     events = await _collect(service, "Hello!")
 
     assert [event.event for event in events] == ["done"]
-    assert events[0].data == {"answer": GREETING_RESPONSE, "sources": []}
+    assert events[0].data == {
+        "answer": GREETING_RESPONSE,
+        "sources": [],
+        "trace_id": None,
+    }
     assert service.retriever.calls == []
 
 
@@ -180,7 +184,7 @@ async def test_nothing_retrieved_is_the_refusal_without_a_model_call() -> None:
 
     assert _tokens(events) == []
     assert [e.event for e in events if e.event != "status"] == ["done"]
-    assert _done(events) == {"answer": REFUSAL, "sources": []}
+    assert _done(events) == {"answer": REFUSAL, "sources": [], "trace_id": None}
     assert service.answerer.calls == []
 
 
@@ -199,7 +203,7 @@ async def test_refusal_split_across_chunks_is_never_streamed() -> None:
     events = await _collect(service)
 
     assert _tokens(events) == []
-    assert _done(events) == {"answer": REFUSAL, "sources": []}
+    assert _done(events) == {"answer": REFUSAL, "sources": [], "trace_id": None}
 
 
 async def test_answer_that_starts_like_the_refusal_is_released_whole() -> None:
@@ -246,7 +250,7 @@ async def test_refusal_from_every_tier_is_emitted_once_without_sources() -> None
     events = await _collect(service)
 
     assert _tokens(events) == []
-    assert _done(events) == {"answer": REFUSAL, "sources": []}
+    assert _done(events) == {"answer": REFUSAL, "sources": [], "trace_id": None}
 
 
 async def test_model_error_mid_stream_propagates_after_partial_tokens() -> None:

@@ -134,3 +134,17 @@ async def reset_chunks_table() -> None:
     async with AsyncSessionLocal() as session:
         async with session.begin():
             await session.execute(delete(ChunkRecord))
+
+
+@pytest.fixture(autouse=True)
+def _answer_tracing_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Answer tracing (#184) is off unless a test turns it on.
+
+    Tracing is on by default in the app, and it writes each trace from a
+    background task. Most route tests drive ``/query`` through a short-lived
+    ``TestClient`` loop and do not want a stray write against the test
+    database; the trace tests set ``trace_retention_days`` themselves.
+    """
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "trace_retention_days", 0)

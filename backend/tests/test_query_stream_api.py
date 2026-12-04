@@ -130,7 +130,7 @@ def test_stream_refusal_is_one_done_without_tokens(
     events = _events(client.post("/query/stream", json={"question": "Age?"}).text)
 
     assert [name for name, _ in events if name != "status"] == ["done"]
-    assert events[-1][1] == {"answer": REFUSAL, "sources": []}
+    assert events[-1][1] == {"answer": REFUSAL, "sources": [], "trace_id": None}
 
 
 def test_model_failure_mid_stream_ends_with_an_error_event(

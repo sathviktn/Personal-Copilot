@@ -6,6 +6,10 @@ this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- **Answer traces: every answer records why it came out the way it did** (#184). One `answer_traces` row per question asked through `POST /query` or `POST /query/stream`, recorded in the code path both share so they cannot drift: question, mode, top-k, outcome (`answered`, `refused`, `greeting`, `error`, `stopped`), the tier that answered and whether the wiki tier refused first, each tier tried, every retrieved passage as a *reference* (namespace, path, page, chunk index, cosine score, fused rank, cited; never its text), the retrieval switches in force, and stage timings in milliseconds (HyDE when on, embed, retrieve, generate, first token for the stream, total) that add up to the total. Written in the background after the answer: a failed write is logged and dropped and never fails or delays an answer. Responses and the stream's `done` event carry `trace_id`; saving the assistant message with it links the trace to that message and conversation, so deleting the chat deletes the trace (`ON DELETE CASCADE`). Kept `TRACE_RETENTION_DAYS` (default 30, `0` turns tracing off and clears stored traces), pruned at startup and every `TRACE_PRUNE_INTERVAL_MINUTES` (default 60). Read through `GET /admin/traces?limit=&conversation_id=` and `GET /admin/traces/{id}` behind the existing admin gate; `DELETE /admin/conversations` and `POST /admin/reset` clear every trace and report a `traces` count, and `/admin/stats` counts them. New Alembic revision `0004_answer_traces`.
+- **Saved answers are linked to their traces** (#227): the chat sends the answer's `trace_id` (from the stream's `done` event or `POST /query`) when it saves the assistant message, so deleting a chat now deletes the traces of its answers. Nothing is sent when tracing is off or an answer was stopped before it finished. No visible UI change.
+
 ## [0.8.0] - 2026-12-04
 
 M6, onboarding: from a fresh clone to a first cited answer with one setup command, a guided first run, and a view of what is indexed. Still 0.x: 1.0.0 is reserved for the finished product.

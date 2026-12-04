@@ -27,6 +27,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import delete, func, select
 
 from app.core.config import settings
+from app.models.answer_trace import AnswerTraceRecord
 from app.models.chunk import ChunkRecord
 from app.models.conversation import ConversationRecord, MessageRecord
 from app.models.email_fact import EmailFactRecord
@@ -52,6 +53,8 @@ ADMIN_ROUTES: list[tuple[str, str]] = [
     ("DELETE", "/admin/index"),
     ("DELETE", "/admin/reminders"),
     ("POST", "/admin/reset"),
+    ("GET", "/admin/traces"),
+    ("GET", "/admin/traces/00000000-0000-4000-8000-000000000184"),
 ]
 
 
@@ -82,6 +85,7 @@ async def _wipe_everything() -> None:
 
     async with AsyncSessionLocal() as session, session.begin():
         for model in (
+            AnswerTraceRecord,
             ConversationRecord,
             ChunkRecord,
             SourceRecord,
@@ -117,8 +121,53 @@ def _chunk(file_path: str, namespace: str, index: int, text: str) -> ChunkRecord
     )
 
 
+def _trace(
+    conversation_id: Any,
+    message_id: Any,
+    created_at: datetime = datetime(2026, 12, 2, tzinfo=UTC),
+    question: str = "Where?",
+) -> AnswerTraceRecord:
+    """One answer trace; linked to a chat's answer or (both ``None``) not."""
+    return AnswerTraceRecord(
+        id=uuid4(),
+        created_at=created_at,
+        conversation_id=conversation_id,
+        message_id=message_id,
+        question=question,
+        mode="medium",
+        top_k=10,
+        streamed=True,
+        outcome="answered",
+        answer_tier="raw",
+        refused=False,
+        wiki_refused=True,
+        tiers=[{"tier": "raw", "passages": 1, "result": "answered"}],
+        passages=[
+            {
+                "tier": "raw",
+                "namespace": "raw",
+                "file_path": "notes/a.md",
+                "page_number": 1,
+                "chunk_index": 0,
+                "score": 0.7,
+                "rank": 1,
+                "cited": True,
+            }
+        ],
+        config={"hybrid_search": True},
+        embed_ms=10.0,
+        retrieve_ms=5.0,
+        generate_ms=100.0,
+        first_token_ms=40.0,
+        total_ms=115.0,
+    )
+
+
 async def seed_all() -> None:
-    """One of everything: 2 chats, 3 raw + 2 wiki chunks, a source, a bill."""
+    """One of everything: 2 chats, 3 raw + 2 wiki chunks, a source, a bill.
+
+    Plus two answer traces: one linked to the second chat's answer, one not.
+    """
     from app.core.database import AsyncSessionLocal
 
     async with AsyncSessionLocal() as session, session.begin():
@@ -129,6 +178,9 @@ async def seed_all() -> None:
                 MessageRecord(role="assistant", content="a"),
             ]
             session.add(chat)
+        await session.flush()
+        session.add(_trace(chat.id, chat.messages[1].id))
+        session.add(_trace(None, None))
         session.add(SourceRecord(type="local_folder", label="Notes", folder_path="/n"))
         session.add_all(
             [
@@ -249,6 +301,7 @@ async def test_stats_counts_everything(
     assert body["files"] == {"raw": 2, "wiki": 2}
     assert body["email_facts"] == 1
     assert body["reminders"] == 1
+    assert body["traces"] == 2
     assert set(body["jobs"]) == {"ingest", "wiki", "watcher"}
 
 
@@ -335,8 +388,9 @@ async def test_clear_conversations_only(
 
     body = client.delete("/admin/conversations", headers=admin_on).json()
 
-    assert body == {"conversations": 2, "messages": 4}
+    assert body == {"conversations": 2, "messages": 4, "traces": 2}
     assert await count(ConversationRecord) == 0
+    assert await count(AnswerTraceRecord) == 0
     assert await count(MessageRecord) == 0
     assert await count(ChunkRecord) == 5
     assert await count(ReminderRecord) == 1
@@ -395,6 +449,7 @@ async def test_clear_reminders_only(
     assert await count(ReminderRecord) == 0
     assert await count(ChunkRecord) == 5
     assert await count(ConversationRecord) == 2
+    assert await count(AnswerTraceRecord) == 2
 
 
 async def test_reset_clears_everything_and_reports_counts(
@@ -413,8 +468,15 @@ async def test_reset_clears_everything_and_reports_counts(
         "sources": 1,
         "email_facts": 1,
         "reminders": 1,
+        "traces": 2,
     }
-    for model in (ConversationRecord, ChunkRecord, SourceRecord, EmailFactRecord):
+    for model in (
+        ConversationRecord,
+        ChunkRecord,
+        SourceRecord,
+        EmailFactRecord,
+        AnswerTraceRecord,
+    ):
         assert await count(model) == 0
 
 
@@ -451,6 +513,110 @@ async def test_reset_refuses_while_a_job_is_running(
     assert response.status_code == 409
     assert "ingest" in response.json()["detail"]
     assert await count(ChunkRecord) == 5
+
+
+# ---------------------------------------------------------------------------
+# Answer traces (#184): read-only, newest first
+# ---------------------------------------------------------------------------
+
+
+async def _seed_traces() -> tuple[ConversationRecord, list[AnswerTraceRecord]]:
+    """Three traces: two in one chat (one older), one unlinked."""
+    from app.core.database import AsyncSessionLocal
+
+    async with AsyncSessionLocal() as session, session.begin():
+        chat = ConversationRecord(title="Traced chat")
+        chat.messages = [MessageRecord(role="assistant", content="a")]
+        session.add(chat)
+        await session.flush()
+        traces = [
+            _trace(chat.id, None, datetime(2026, 12, 1, tzinfo=UTC), "Oldest?"),
+            _trace(None, None, datetime(2026, 12, 2, tzinfo=UTC), "Unlinked?"),
+            _trace(
+                chat.id,
+                chat.messages[0].id,
+                datetime(2026, 12, 3, tzinfo=UTC),
+                "Newest?",
+            ),
+        ]
+        session.add_all(traces)
+    return chat, traces
+
+
+async def test_traces_are_listed_newest_first_as_summaries(
+    client: TestClient, admin_on: dict[str, str]
+) -> None:
+    await _seed_traces()
+
+    body = client.get("/admin/traces", headers=admin_on).json()
+
+    assert [t["question"] for t in body["traces"]] == [
+        "Newest?",
+        "Unlinked?",
+        "Oldest?",
+    ]
+    newest = body["traces"][0]
+    assert newest["outcome"] == "answered"
+    assert newest["answer_tier"] == "raw"
+    assert newest["total_ms"] == 115.0
+    assert (newest["passages"], newest["cited"]) == (1, 1)
+    assert "tiers" not in newest  # detail lives at /admin/traces/{id}
+
+
+async def test_traces_filter_by_conversation_and_limit(
+    client: TestClient, admin_on: dict[str, str]
+) -> None:
+    chat, _ = await _seed_traces()
+
+    in_chat = client.get(
+        "/admin/traces", params={"conversation_id": str(chat.id)}, headers=admin_on
+    ).json()["traces"]
+    limited = client.get("/admin/traces", params={"limit": 1}, headers=admin_on).json()[
+        "traces"
+    ]
+
+    assert [t["question"] for t in in_chat] == ["Newest?", "Oldest?"]
+    assert {t["conversation_id"] for t in in_chat} == {str(chat.id)}
+    assert [t["question"] for t in limited] == ["Newest?"]
+
+
+def test_trace_list_limit_is_bounded(
+    client: TestClient, admin_on: dict[str, str]
+) -> None:
+    for bad in (0, 501):
+        response = client.get("/admin/traces", params={"limit": bad}, headers=admin_on)
+        assert response.status_code == 422
+
+
+async def test_one_trace_returns_the_full_record(
+    client: TestClient, admin_on: dict[str, str]
+) -> None:
+    chat, traces = await _seed_traces()
+    newest = traces[2]
+
+    body = client.get(f"/admin/traces/{newest.id}", headers=admin_on).json()
+
+    assert body["id"] == str(newest.id)
+    assert body["conversation_id"] == str(chat.id)
+    assert body["message_id"] == str(chat.messages[0].id)
+    assert body["tiers"] == [{"tier": "raw", "passages": 1, "result": "answered"}]
+    assert body["passages"][0]["file_path"] == "notes/a.md"
+    assert body["timings"] == {
+        "hyde_ms": None,
+        "embed_ms": 10.0,
+        "retrieve_ms": 5.0,
+        "generate_ms": 100.0,
+        "first_token_ms": 40.0,
+        "total_ms": 115.0,
+    }
+    assert body["wiki_refused"] is True
+
+
+def test_unknown_trace_is_404(client: TestClient, admin_on: dict[str, str]) -> None:
+    response = client.get(f"/admin/traces/{uuid4()}", headers=admin_on)
+
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Trace not found"}
 
 
 # ---------------------------------------------------------------------------

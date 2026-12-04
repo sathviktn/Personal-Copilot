@@ -32,7 +32,7 @@ from app.api import (
 from app.api.ingest import _cleanup_orphan_upload_dirs
 from app.core.config import APP_VERSION, settings
 from app.core.database import engine, init_db
-from app.services import reminder_scheduler
+from app.services import reminder_scheduler, trace_store
 
 logger = logging.getLogger(__name__)
 
@@ -53,6 +53,10 @@ async def lifespan(app: FastAPI):
         logger.error("Database initialization failed on startup: %s", exc)
     app.state.http_client = httpx.AsyncClient(timeout=2)
     admin.warn_if_misconfigured()
+    # Answer traces (#184): prune past TRACE_RETENTION_DAYS now, then every
+    # TRACE_PRUNE_INTERVAL_MINUTES. Runs with tracing off too (0 days), which
+    # clears the traces stored before it was switched off.
+    trace_store.start_prune_loop()
     # Gmail poll loop (#73): only when the user opted in; every /gmail/*
     # route 404s otherwise, and no Google call is ever made.
     if settings.gmail_enabled:
@@ -65,6 +69,7 @@ async def lifespan(app: FastAPI):
     finally:
         reminder_scheduler.stop_scheduler_loop()
         await gmail.stop_sync_loop()
+        await trace_store.stop()  # also flushes pending trace writes
         await app.state.http_client.aclose()
         await engine.dispose()
 
