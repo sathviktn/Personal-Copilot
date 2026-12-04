@@ -458,10 +458,15 @@ class RagService:
             logger.exception("Answer trace not recorded; the answer is unaffected")
 
     def _response(
-        self, trace: TraceRecorder, answer: str, docs: list[Document]
+        self, trace: TraceRecorder, question: str, answer: str, docs: list[Document]
     ) -> QueryResponse:
-        """An answer from ``docs``, cited (#157) and noted on the trace."""
-        sources = citations_from_documents(docs)
+        """An answer from ``docs``, cited (#157, #234) and noted on the trace.
+
+        Both paths call this with the finished answer text, so ``query`` and
+        ``stream`` cite the same files, and the trace marks as cited exactly
+        the passages of the files the user sees.
+        """
+        sources = citations_from_documents(docs, answer=answer, question=question)
         trace.record_answer(sources)
         trace_id = trace.trace_id
         return QueryResponse(
@@ -518,8 +523,8 @@ class RagService:
             trace.tier_refused()
             return None
         # Every chunk was context; only the files that clear the citation
-        # rule are shown, one card each (#157).
-        return self._response(trace, answer, docs)
+        # rule are shown, one card each (#157), answer-bearing ones always (#234).
+        return self._response(trace, question, answer, docs)
 
     async def _artifact_docs(
         self, retrieval_query: str, top_k: int, artifact_files: list[str]
@@ -718,4 +723,4 @@ class RagService:
         if tail := gate.finish():
             trace.mark_first_token()
             yield token_event(tail)
-        yield done_event(self._response(trace, gate.text.strip(), docs))
+        yield done_event(self._response(trace, question, gate.text.strip(), docs))

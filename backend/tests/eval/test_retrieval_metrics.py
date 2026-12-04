@@ -138,3 +138,55 @@ async def test_retrieval_metrics_report(retrieval_corpus, capsys) -> None:
         Path(target).write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
 
     assert len(results) == len(MEASURED_CASES)
+
+
+# The "fast" answer mode's budget: the passages a real answer would cite from.
+ANSWER_CHUNKS = 5
+
+
+async def test_citation_report(retrieval_corpus, capsys) -> None:
+    """Citation recall and extra files per category, before and after #234.
+
+    For each case the fast mode's raw context is retrieved and turned into
+    citations twice: by the score-only rule of #157 (no answer given) and
+    by the answer-aware rule, given :func:`rm.reference_answer`. Both tables
+    are printed; nothing is asserted beyond every case being measured.
+    """
+    from app.services.citations import citations_from_documents
+    from app.services.retrieval import RetrievalService
+
+    retriever = RetrievalService()
+    rows: dict[str, list[dict]] = {"score only (#157)": [], "answer-aware (#234)": []}
+    for case in MEASURED_CASES:
+        docs = await retriever.retrieve(
+            case["question"], top_k=ANSWER_CHUNKS, namespace="raw"
+        )
+        answer = rm.reference_answer(case)
+        for label, sources in (
+            ("score only (#157)", citations_from_documents(docs)),
+            (
+                "answer-aware (#234)",
+                citations_from_documents(
+                    docs, answer=answer, question=case["question"]
+                ),
+            ),
+        ):
+            cited = [s.file_path for s in sources]
+            hits, extras = rm.citation_score(case["expected_sources"], cited)
+            rows[label].append(
+                {
+                    "category": case["category"],
+                    "expected": len(set(case["expected_sources"])),
+                    "hits": hits,
+                    "extras": extras,
+                    "id": case["id"],
+                }
+            )
+
+    with capsys.disabled():
+        for label, measured in rows.items():
+            print(f"\nCitations, {label}:")
+            print(rm.format_citation_table(rm.summarise_citations(measured)))
+            short = [r["id"] for r in measured if r["hits"] < r["expected"]]
+            print(f"missing a citation: {', '.join(short) or 'none'}")
+    assert all(len(measured) == len(MEASURED_CASES) for measured in rows.values())

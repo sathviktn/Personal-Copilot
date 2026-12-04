@@ -363,3 +363,31 @@ async def test_chat_upload_tier_is_traced_as_artifact() -> None:
     assert (trace.answer_tier, trace.tiers[0].tier) == ("artifact", "artifact")
     # Two searches (this chat's files, then global top-up), each embedded.
     assert (trace.timings.embed_ms, trace.timings.retrieve_ms) == (20, 10)
+
+
+@pytest.mark.parametrize("streamed", [False, True])
+async def test_answer_bearing_file_is_cited_and_traced_as_cited(
+    streamed: bool,
+) -> None:
+    """#234: a file the answer quotes is cited on both paths, and so traced.
+
+    ``notes/budget.md`` scores 0.30 under the best file, past the 0.15
+    margin, but holds the "400" the answer states; ``notes/gym.md`` does
+    not, and stays uncited.
+    """
+    budget = _doc("notes/budget.md", score=0.6)
+    budget.page_content = "| Trip fund | $400/month |"
+    docs = {"raw": [_doc("notes/trip.md"), budget, _doc("notes/gym.md", score=0.6)]}
+    answers = {"raw": "You save 400 a month, per your notes."}
+    sink = ListSink()
+
+    payload = await _ask(_service(FakeClock(), docs, answers, sink), streamed)
+
+    cited = [source["file_path"] for source in payload["sources"]]
+    assert cited == ["notes/trip.md", "notes/budget.md"]
+    marks = {p.file_path: p.cited for p in sink.traces[0].passages}
+    assert marks == {
+        "notes/trip.md": True,
+        "notes/budget.md": True,
+        "notes/gym.md": False,
+    }

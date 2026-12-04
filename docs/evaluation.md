@@ -196,6 +196,49 @@ chunk@1 is 50 %, because `fast` mode sends five chunks and the right answer
 chunk is always among them (chunk@5 is 100 %). Retrieval is not the bottleneck
 on this corpus; the answer model's handling of paraphrase is.
 
+### Citations per category (#234)
+
+The citation failure above (`trip-savings-and-departure`) is the app's, not
+the model's, so it is measured without the model. The retrieval tier's
+`test_citation_report` retrieves each case's `fast`-mode context (five raw
+chunks, real embeddings) and builds the citations twice from a fixed
+reference answer that states the case's facts (`reference_answer`): once by
+the score-only rule of #157 and once by the answer-aware rule of #234.
+**all-cited** counts answers citing every expected file, **recall** expected
+files cited, **extra-files** cited files the case does not expect (so lower
+is more precise). Seconds, embeddings only:
+
+    uv run pytest -m eval tests/eval/test_retrieval_metrics.py -s -k citation
+
+2026-12-04, before and after #234:
+
+| Category | n | All-cited before → after | Recall before → after | Extra files before → after |
+|---|---:|---:|---:|---:|
+| `single_fact` | 8 | 8/8 → 8/8 | 8/8 → 8/8 | 9 → 9 |
+| `multi_doc` | 6 | **5/6 → 6/6** | **11/12 → 12/12** | 6 → 6 |
+| `table_number` | 6 | 6/6 → 6/6 | 6/6 → 6/6 | 7 → 7 |
+| `paraphrase` | 6 | 6/6 → 6/6 | 6/6 → 6/6 | 10 → 10 |
+| `near_duplicate` | 6 | 6/6 → 6/6 | 6/6 → 6/6 | 11 → 11 |
+| `injection` | 1 | 1/1 → 1/1 | 1/1 → 1/1 | 0 → 0 |
+| overall | 33 | 32/33 → 33/33 | 38/39 → 39/39 | 43 → 43 |
+
+The one file gained is `finance/household-budget.md` on
+`trip-savings-and-departure`, anchored by `400`. A first version also let a
+month name anchor alone, and `near_duplicate` gained two extra files (meeting
+notes headed "August 2026" matched answers giving "26 August" and "12
+August"), so a month or weekday now anchors only with its number. The extra
+files that remain were all there before: files within the margin of the best
+one, which #157 keeps by design.
+
+The answer tier's numbers above are the 2026-12-04 baseline and are kept as
+they were. After #234 only the six `multi_doc` answer cases were re-run
+(2026-12-04, real `qwen3:14b`, 18 min 33 s): citations + keywords pass **6 of
+6** (baseline 5), and 5 of 6 pass overall (baseline 4).
+`trip-savings-and-departure` now cites both files and passes. The remaining
+failure is `jlpt-level-and-arrival-airport`, the judge false negative recorded
+above (0.5, "the context does not say where the flight lands"); its citation
+and keyword checks pass.
+
 ### Run time
 
 | Run | Cases (judged) | Judge | Wall clock |

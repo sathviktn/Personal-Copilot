@@ -105,6 +105,7 @@ personal-copilot/
 │   │   │   ├── jobs.py              ← shared background-task state pattern
 │   │   │   ├── health_state.py      ← degraded-state registry behind /health (#32)
 │   │   │   ├── path_policy.py       ← ingest folder allowlist (ALLOWED_INGEST_ROOTS, symlink-safe)
+│   │   │   ├── request_guards.py    ← pure-ASGI Host (400), Origin (403) and upload-size (413) guards; order set in main.py (#98, #99, #101)
 │   │   │   └── reset_db.py          ← `make reset-db` helper (drop all + re-migrate)
 │   │   ├── migrations/              ← Alembic env + versions 0001_baseline … 0005_chunk_context (inside app/ so Docker ships it; ADR-008)
 │   │   ├── services/
@@ -113,7 +114,7 @@ personal-copilot/
 │   │   │   ├── reconcile.py         ← forget files gone from a source folder + orphan wiki pages; strict listing (#175)
 │   │   │   ├── wiki_paths.py        ← wiki/<raw path> page paths ↔ originals (shared, cycle-free)
 │   │   │   ├── retrieval.py         ← namespace-aware pgvector cosine search
-│   │   │   ├── citations.py         ← chunks → one citation per file, weak files dropped, wiki → original path (#157)
+│   │   │   ├── citations.py         ← chunks → one citation per file, weak files dropped unless the answer used them, wiki → original path (#157, #234)
 │   │   │   ├── rag_service.py       ← wiki-first routing + refusal contract; query() and stream() share one tier walk (and one trace, #184)
 │   │   │   ├── answer_trace.py      ← in-memory TraceRecorder: exclusive stage timings, tiers, passage references, outcome (#184)
 │   │   │   ├── trace_store.py       ← background TraceWriter, link to saved message, retention prune loop (#184)
@@ -219,13 +220,16 @@ ALLOWED_INGEST_ROOTS=[]      # JSON list; empty = DOCS_FOLDER + $HOME. /ingest +
 CHUNK_SIZE=400
 CHUNK_OVERLAP=50
 MAX_UPLOAD_FILE_MB=10
+MAX_UPLOAD_FILES=1000          # files per POST /ingest/upload; more → 413 before staging (#101)
+MAX_UPLOAD_TOTAL_MB=200        # whole upload request body; more → 413 before it is read (#101)
 INGEST_CONCURRENCY=4
 WIKI_COMPILE_CONCURRENCY=2
 WIKI_AUTO_COMPILE_ENABLED=false  # off by default: auto-recompile would queue chat behind a local LLM job
 
 # Retrieval
 RETRIEVAL_MIN_SCORE=0.5
-CITATION_SCORE_MARGIN=0.15   # citations only (#157): drop files scoring > margin under the best cited file
+CITATION_SCORE_MARGIN=0.15   # citations only (#157): drop files scoring > margin under the best cited file,
+                             # unless a passage holds a fact the answer states (#234)
 HYBRID_SEARCH_ENABLED=true   # pgvector + Postgres full-text, RRF-fused
 RRF_K=60
 HYDE_ENABLED=false           # hypothetical-answer embedding; costs one LLM call
@@ -280,7 +284,8 @@ TRACE_RETENTION_DAYS=30
 TRACE_PRUNE_INTERVAL_MINUTES=60
 
 # App (config.py default also allows :5173/:5174 and the compose frontend on :3000)
-CORS_ORIGINS=["http://localhost:5175","http://127.0.0.1:5175"]
+CORS_ORIGINS=["http://localhost:5175","http://127.0.0.1:5175"]   # also gates writes: POST/PUT/PATCH/DELETE from any other Origin → 403 (#98)
+ALLOWED_HOSTS=["localhost","127.0.0.1","[::1]","backend"]       # Host names the API answers to, any port; others → 400 (DNS rebinding, #99)
 LOG_LEVEL=INFO
 ```
 

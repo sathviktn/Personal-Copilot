@@ -1,9 +1,19 @@
 # API Reference
-> Last Updated: 2026-12-03
+> Last Updated: 2026-12-04
 > Status: Active
 
 ## Overview
 The Personal Copilot backend exposes local-first RAG, LLM Wiki, watcher, sources, conversation, Gmail and reminder endpoints over JSON HTTP. There is no authentication (local single-user app; see [security.md](security.md)). All paths are relative to `http://localhost:8000` in local dev.
+
+### Request guards (every route)
+
+Three checks run before any route, so a refused request starts no job and writes nothing (#98, #99, #101):
+
+| Condition | Answer |
+|---|---|
+| `Host` is not in `ALLOWED_HOSTS` (default `localhost`, `127.0.0.1`, `[::1]`, `backend`; any port, case-insensitive) | `400` `{"detail": "Unknown Host header. ..."}` on every route, reads included (DNS rebinding) |
+| `POST`, `PUT`, `PATCH` or `DELETE` with an `Origin` header that is not exactly one of `CORS_ORIGINS` (`Origin: null` always counts as foreign) | `403` `{"detail": "Cross-origin request refused: ..."}`. No `Origin` header (curl, scripts, same-origin tools) is not checked; `GET` and `OPTIONS` are not checked (CORS keeps a foreign page from reading them) |
+| `POST /ingest/upload` body over `MAX_UPLOAD_TOTAL_MB` | `413`, see [`POST /ingest/upload`](#post-ingestupload) |
 
 ## `GET /health`
 
@@ -86,6 +96,8 @@ curl -X POST http://localhost:8000/ingest \
 ## `POST /ingest/upload`
 
 Multipart upload used by the chat's "Add files" / "Add folder" pickers. Form fields: `files` (repeated), `relative_paths` (repeated, paired with `files`), `folder_label`, and optional `chunk_size` / `chunk_overlap` in **characters**. Omit the chunk fields to use the server defaults (`CHUNK_SIZE` / `CHUNK_OVERLAP`); the UI sends them only when the user set an override in Settings (#160). `chunk_overlap >= chunk_size` returns `400`. Unsafe paths, unsupported formats and files over `MAX_UPLOAD_FILE_MB` are not errors: they appear as `failed` rows in the job's `files`. Returns `{"status": "started"}`; `409` while another ingest runs.
+
+Whole-request caps (#101): more than `MAX_UPLOAD_FILES` files (default 1000), or a request body over `MAX_UPLOAD_TOTAL_MB` (default 200; the whole multipart body, form overhead included), returns `413` with a sentence in `detail` that the UI shows as is. The size cap is checked on `Content-Length` before the body is read, and by counting bytes for a chunked body; the count cap before the temp folder is created. Either way nothing is staged and `/ingest/status` is not left `running`. For a bigger folder, add it as a source by path (`POST /sources`): nothing is uploaded.
 
 ## `GET /ingest/defaults`
 
@@ -510,6 +522,7 @@ Retrieved chunks are treated as **untrusted data** (#27): each is wrapped in a `
 3. Kept in retrieval order (hybrid RRF rank, current-chat uploads first); not re-sorted by `score`.
 4. The wiki corpus index (`wiki/index.md`, no single origin) is cited only when no original document is.
 5. After the top file, a file is dropped when its score is below `RETRIEVAL_MIN_SCORE` (0.5) or more than `CITATION_SCORE_MARGIN` (0.15) under the best score among cited files. The first file is always kept; a refusal has no sources.
+6. **Except a file the answer used** (#234): a file with a passage containing one of the answer's *anchors* is kept whatever its score. An anchor is a specific token of the answer that the question does not contain: a number of two or more characters (`400`, `15.1`, `N4`), a joined identifier (`restart-worker`), a capitalised word that does not start a sentence (`Narita`), or a month or weekday together with its number (`3 April`, `May 2027`). This is what lets a two-file answer cite its second file when that file scores well below the first. No model call is involved.
 
 | Field | Type | Default | Constraints |
 |---|---|---|---|
