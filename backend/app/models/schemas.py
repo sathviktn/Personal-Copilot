@@ -192,6 +192,9 @@ class HealthResponse(BaseModel):
     ``models`` (#207) lists the embedding and chat model with whether each
     is pulled; the first-run guide turns a missing one into its
     ``ollama pull`` command. Empty only for a caller that skips the probe.
+
+    ``llm_model`` / ``llm_num_ctx`` (#206) echo the configured chat model and
+    its context size, so the UI can show which hardware tier is in use.
     """
 
     status: str
@@ -199,6 +202,8 @@ class HealthResponse(BaseModel):
     ollama: bool
     ollama_version: str | None = None
     db: bool
+    llm_model: str = ""
+    llm_num_ctx: int = 0
     hybrid_search: Literal["ok", "degraded", "disabled"] = "ok"
     hybrid_search_error: str | None = None
     last_background_error: BackgroundErrorInfo | None = None

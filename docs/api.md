@@ -16,6 +16,8 @@ Liveness + dependency probe. Always returns `200`; the body's bool fields say wh
   "ollama": true,
   "ollama_version": "0.23.2",
   "db": true,
+  "llm_model": "qwen3:14b",
+  "llm_num_ctx": 8192,
   "hybrid_search": "ok",
   "hybrid_search_error": null,
   "last_background_error": {
@@ -34,6 +36,8 @@ Liveness + dependency probe. Always returns `200`; the body's bool fields say wh
 `ollama_version` comes from Ollama's `/api/version` and is `null` when Ollama is unreachable. The minimum supported Ollama is **0.23**.
 
 `models` (#207) says whether the configured `EMBEDDING_MODEL` and `LLM_MODEL` are pulled, from Ollama's `/api/tags`. An untagged name counts as `:latest`. `present` is `null` when Ollama could not be asked (down, or an unexpected answer), so it never claims a model is missing when it simply could not check. The first-run guide shows a missing model as its `ollama pull <name>` fix.
+
+`llm_model` and `llm_num_ctx` echo the configured chat model and context size (`LLM_MODEL`, `LLM_NUM_CTX`), so a smaller hardware tier chosen by `make setup` is visible (#206). They are configuration, not a probe: a model that is not pulled still shows here.
 
 Degraded states (#32) — the API keeps working in these cases, so they used to be invisible:
 

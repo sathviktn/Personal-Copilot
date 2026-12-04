@@ -159,6 +159,9 @@ async def health(request: Request) -> HealthResponse:
         ollama_version=ollama_version,
         db=await _db_healthy(),
         models=models,
+        # The configured model, not a probe: the hardware tier in use (#206).
+        llm_model=settings.llm_model,
+        llm_num_ctx=settings.llm_num_ctx,
         **_degraded_fields(),
     )
 

@@ -46,7 +46,7 @@ Design: `docs/proactive-assistant.md`.
 | Testing | Pytest (+ pytest-asyncio, 90% coverage gate) + a small DeepEval golden set; Vitest + Testing Library on the frontend | TDD + lightweight LLM-as-judge eval |
 | Frontend | React 19 + TypeScript + Vite + Tailwind 4 | Production-grade; industry standard in AU |
 | Infra | Docker Compose (ARM64-aware, Ollama on host) | Single-command local stack; no K8s/Terraform (see ADR-007) |
-| CI/CD | GitHub Actions (`ci-backend.yml`, `ci-frontend.yml`, `security.yml`) | CI runs on every PR, and on pushes to `main`/`develop`/`phase-*`, when `backend/**` or `frontend/**` changes; security scans run on the same events without a path filter + weekly. Issue branches are tested once, via their PR (#213: the repo is private and Actions minutes are metered) |
+| CI/CD | GitHub Actions (`ci-backend.yml`, `ci-frontend.yml`, `security.yml`) | Test workflows run only where they gate a promotion: PRs into `develop`/`main` and pushes to those branches, when `backend/**` or `frontend/**` changes. Security scans run on every PR (any base) + pushes to `develop`/`main` + weekly. PRs into a phase branch are gated by the full local checks (#213, #215: the repo is private until 1.0.0 and Actions minutes are metered) |
 
 ***
 
@@ -73,17 +73,19 @@ personal-copilot/
 ├── AGENTS.md                        ← 5-line pointer to CLAUDE.md for Codex (ADR-007) — don't duplicate content there
 ├── README.md
 ├── CHANGELOG.md                     ← Keep a Changelog; version source of truth is backend/pyproject.toml (see docs/releasing.md)
-├── Makefile                         ← lint, test, reset-db, dev-be, dev-fe, dev-postgres, compose-up
+├── Makefile                         ← setup, setup-check, lint, test, reset-db, dev-be, dev-fe, dev-postgres, compose-up
 ├── .env                             ← Never commit (gitignored)
 ├── .env.example                     ← Commit this (no real values)
 ├── .github/workflows/
 │   ├── ci-backend.yml               ← ruff + mypy + pytest (pgvector service; Ollama tests skip)
 │   ├── ci-frontend.yml              ← lint + typecheck + vitest + build
-│   └── security.yml                 ← pip-audit (uv.lock) + npm audit (high) + gitleaks (full history), one job; every PR + long-lived-branch push + weekly
+│   └── security.yml                 ← pip-audit (uv.lock) + npm audit (high) + gitleaks (full history), one job; every PR + pushes to develop/main + weekly
 │                                       (pr-review.yml is a local-only experiment and is gitignored)
 ├── scripts/
 │   ├── dev-backend.sh               ← checks Ollama, starts Postgres, uv sync, ruff, pytest, then uvicorn
-│   └── dev-frontend.sh              ← npm install, lint, typecheck, build, then vite
+│   ├── dev-frontend.sh              ← npm install, lint, typecheck, build, then vite
+│   ├── setup_local.py               ← `make setup` / `make setup-check`: prerequisite checks, env file (never overwritten), uv sync, npm ci, model pulls; stdlib, python3.9+ (#205)
+│   └── model_tiers.json             ← hardware tiers (memory → LLM_MODEL + LLM_NUM_CTX); read by setup_local.py and the docs test (#206)
 ├── backend/
 │   ├── pyproject.toml               ← uv managed; ruff/mypy/pytest config lives here
 │   ├── alembic.ini                  ← Alembic CLI config (runtime builds its own; ADR-008)
@@ -398,10 +400,14 @@ phases are done** (`docs/releasing.md`). Never tag an intermediate milestone 1.0
 ## How to Run (Quick Reference)
 
 Prerequisites: Docker, `uv`, Node 26 LTS (`frontend/.nvmrc`: CI reads it; a test keeps the Dockerfile's `node:` major in sync), Ollama on the host with `nomic-embed-text` and
-`qwen3:14b` pulled. Ollama always runs on the host, never in Compose.
+`qwen3:14b` pulled (or the smaller tier `make setup` recommends; `scripts/model_tiers.json`). Ollama always runs on the host, never in Compose.
 
 ```bash
-# Install
+# First run on a new machine: checks prerequisites, recommends a model tier,
+# creates the env file if missing, installs deps, pulls models (#205, #206)
+make setup                     # or: make setup-check (report only, changes nothing)
+
+# Install (make setup does this)
 cd backend && uv sync          # never pip
 cd frontend && npm ci
 
@@ -460,6 +466,11 @@ issue branch ──PR──▶ phase-N ──PR──▶ develop ──PR──�
 - **Commits** follow Conventional Commits and reference the issue (e.g. `feat: add alembic baseline migration (#29)`).
 - **PRs** say `Closes #N`. GitHub only honours that on `main`; `.github/workflows/close-linked-issues.yml`
   closes the issue when the PR merges into any other branch.
+- **CI and the local gate (#215):** the repo is private until 1.0.0, so Actions minutes are metered. A PR into a
+  phase branch gets only the Security scan from CI. Before merging one, run the full local checks (backend:
+  `ruff check`, `ruff format --check`, `mypy`, the whole `pytest` suite; frontend: lint, typecheck, test, build)
+  and state the results in the PR body. Push once per PR, never work-in-progress. The full test workflows run on
+  promotion PRs (`phase-N` → `develop` → `main`); batch promotions to one per milestone.
 - **Merge methods:** issue PRs → phase branch: squash is fine. **Promotion PRs (`phase-N` → `develop`,
   `develop` → `main`): always "Create a merge commit", never squash.** Squashing rewrites history, so the
   next promotion would show duplicate diffs and conflicts.

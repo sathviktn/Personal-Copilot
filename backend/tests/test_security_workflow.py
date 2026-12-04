@@ -4,7 +4,7 @@ Dependency and secret scanning only help if they run on every change and
 fail the build. These tests parse ``.github/workflows/security.yml`` as YAML
 and pin the contract:
 
-* it runs on every pull request and on every push to a long-lived branch,
+* it runs on every pull request and on every push to ``develop`` or ``main``,
   with no ``paths:`` filter (a leaked secret or a vulnerable lockfile can
   arrive in any file), and on a weekly schedule (new CVEs are published
   against lockfiles that haven't changed). Issue branches are scanned through

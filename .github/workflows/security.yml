@@ -7,11 +7,13 @@
 name: Security
 
 on:
-  # Every pull request, and every push to a long-lived branch. An issue
-  # branch is scanned once, through its pull request: an unfiltered push
-  # trigger scanned each commit twice (#213).
+  # Every pull request, whatever its base branch, and every push to `develop`
+  # or `main`. Unlike the test workflows (#215) the scan stays on phase-branch
+  # pull requests: it is one short job, and a leaked secret must not wait for
+  # a promotion to be found. An unfiltered push trigger scanned each commit
+  # twice (#213).
   push:
-    branches: ["main", "develop", "phase-*"]
+    branches: ["main", "develop"]
   pull_request:
   schedule:
     - cron: "0 20 * * 0"  # Mondays 06:00/07:00 Melbourne

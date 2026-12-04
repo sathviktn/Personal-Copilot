@@ -88,12 +88,18 @@ def test_actions_without_major_tags_are_pinned_to_full_versions() -> None:
 # The repo is private, so every job is billed, rounded up to a whole minute.
 # These guards keep three cost multipliers from creeping back in.
 
-# Branches whose pushes are tested directly. Everything else is an issue
-# branch and is tested once, through its pull request.
-LONG_LIVED_BRANCHES = ["main", "develop", "phase-*"]
+# Branches that receive promotions. The test workflows run where they gate
+# one: pull requests into these branches, and pushes to them (#215). A pull
+# request into a phase branch is gated by the full local checks instead; the
+# repo stays private until 1.0.0, so every minute spent there is metered.
+PROMOTION_BRANCHES = ["main", "develop"]
 
-# Workflows that test or scan code (close-linked-issues only reacts to merges).
-CODE_WORKFLOWS = ("ci-backend.yml", "ci-frontend.yml", "security.yml", "compose.yml")
+# Workflows that run the test suites or build the images.
+TEST_WORKFLOWS = ("ci-backend.yml", "ci-frontend.yml", "compose.yml")
+
+# Every workflow that tests or scans code (close-linked-issues only reacts
+# to merges).
+CODE_WORKFLOWS = (*TEST_WORKFLOWS, "security.yml")
 
 
 def _workflow(name: str) -> dict:
@@ -109,16 +115,30 @@ def _triggers(name: str) -> dict:
     return triggers
 
 
-@pytest.mark.parametrize("name", CODE_WORKFLOWS)
-def test_push_runs_only_on_long_lived_branches(name: str) -> None:
-    """An issue-branch commit is tested once (pull request), not twice.
+@pytest.mark.parametrize("name", TEST_WORKFLOWS)
+def test_test_workflows_run_only_where_they_gate_a_promotion(name: str) -> None:
+    """Suites and image builds run for ``develop`` and ``main`` only.
 
-    With an unfiltered ``push`` trigger, every push to a branch that has an
-    open PR started two identical runs of each workflow.
+    An unfiltered ``push`` trigger ran every workflow twice per commit
+    (#213); running them on every phase-branch PR and merge still spent
+    about ten billed minutes per issue (#215).
     """
     triggers = _triggers(name)
-    assert "pull_request" in triggers, f"{name}: issue branches need the PR run"
-    assert (triggers["push"] or {}).get("branches") == LONG_LIVED_BRANCHES, name
+    for event in ("push", "pull_request"):
+        assert (triggers[event] or {}).get("branches") == PROMOTION_BRANCHES, (
+            f"{name}: {event} must be limited to {PROMOTION_BRANCHES}"
+        )
+
+
+def test_security_scans_every_pull_request() -> None:
+    """A leaked secret must not wait for a promotion to be found.
+
+    The scan is one short job, so it stays on every pull request whatever
+    its base branch; pushes are scanned on the promotion branches.
+    """
+    triggers = _triggers("security.yml")
+    assert "branches" not in (triggers["pull_request"] or {})
+    assert (triggers["push"] or {}).get("branches") == PROMOTION_BRANCHES
 
 
 @pytest.mark.parametrize("name", CODE_WORKFLOWS)

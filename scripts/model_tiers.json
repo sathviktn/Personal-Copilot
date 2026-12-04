@@ -1,0 +1,34 @@
+{
+  "_about": "Hardware tiers for `make setup` (#206). Single source of truth: scripts/setup_local.py picks a tier from this file, and backend/tests/test_setup_script.py checks that the docs table matches it. Download sizes are approximate (the Ollama library listing). Only the 24 GB tier has been measured; the smaller tiers are recommendations that still need a measurement run (warm answer time + the fast golden-set gate and refusal cases).",
+  "embedding_model": "nomic-embed-text",
+  "embedding_download_gb": 0.3,
+  "tiers": [
+    {
+      "name": "24 GB or more",
+      "min_memory_gb": 24,
+      "llm_model": "qwen3:14b",
+      "llm_num_ctx": 8192,
+      "download_gb": 9.3,
+      "status": "measured",
+      "evidence": "Reference machine: M5 MacBook, 24 GB, v0.7.0 (2026-12). Warm one-sentence answer 1.5-5 s (#155); golden sets run on this model."
+    },
+    {
+      "name": "16 GB",
+      "min_memory_gb": 16,
+      "llm_model": "qwen3:8b",
+      "llm_num_ctx": 8192,
+      "download_gb": 5.2,
+      "status": "recommended, not yet measured",
+      "evidence": ""
+    },
+    {
+      "name": "8 GB",
+      "min_memory_gb": 8,
+      "llm_model": "qwen3:4b",
+      "llm_num_ctx": 4096,
+      "download_gb": 2.5,
+      "status": "recommended, not yet measured",
+      "evidence": ""
+    }
+  ]
+}
