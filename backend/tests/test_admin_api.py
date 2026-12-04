@@ -18,7 +18,7 @@ credential to a secret scanner.
 """
 
 import re
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator
 from datetime import datetime, timezone
 from typing import Any
 from uuid import uuid4
@@ -620,6 +620,133 @@ def test_unknown_trace_is_404(client: TestClient, admin_on: dict[str, str]) -> N
 
     assert response.status_code == 404
     assert response.json() == {"detail": "Trace not found"}
+
+
+# ---------------------------------------------------------------------------
+# Clear routes refuse while a conflicting job is writing (#230)
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def job_running(monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[[str], None]]:
+    """Mark one background job as running; everything returns to idle after.
+
+    ``ingest`` and ``wiki`` use their status stores, ``source sync`` a live
+    per-source progress store, ``Gmail sync`` the manual-sync task.
+    """
+    from app.api import gmail, ingest, sources, wiki
+    from app.core.jobs import StatusStore
+
+    def start(job: str) -> None:
+        if job == "ingest":
+            ingest._ingest_status.update(state="running")
+        elif job == "wiki":
+            wiki._wiki_status.update(state="running")
+        elif job == "source sync":
+            sources._source_progress["src-230"] = StatusStore({"state": "running"})
+        elif job == "Gmail sync":
+            monkeypatch.setattr(gmail._manual_task, "is_running", lambda: True)
+        else:
+            raise AssertionError(f"unknown job {job}")
+
+    yield start
+    ingest._ingest_status.update(state="idle")
+    wiki._wiki_status.update(state="idle")
+    sources._source_progress.pop("src-230", None)
+
+
+@pytest.mark.parametrize("job", ["ingest", "wiki", "source sync"])
+@pytest.mark.parametrize("namespace", ["raw", "wiki", "all"])
+async def test_clear_index_refuses_while_the_index_is_written(
+    client: TestClient,
+    admin_on: dict[str, str],
+    job_running: Callable[[str], None],
+    namespace: str,
+    job: str,
+) -> None:
+    """Ingest, wiki compile and source sync all write chunks (sync also sources)."""
+    await seed_all()
+    job_running(job)
+
+    response = client.delete(
+        "/admin/index", params={"namespace": namespace}, headers=admin_on
+    )
+
+    assert response.status_code == 409
+    assert response.json() == {
+        "detail": f"Cannot clear the index while a job is running: {job}"
+    }
+    assert await count(ChunkRecord) == 5
+    assert await count(SourceRecord) == 1
+
+
+async def test_clear_reminders_refuses_while_gmail_syncs(
+    client: TestClient,
+    admin_on: dict[str, str],
+    job_running: Callable[[str], None],
+) -> None:
+    """A Gmail sync writes facts, reminders and its cursor."""
+    await seed_all()
+    job_running("Gmail sync")
+
+    response = client.delete("/admin/reminders", headers=admin_on)
+
+    assert response.status_code == 409
+    assert response.json() == {
+        "detail": "Cannot clear reminders while a job is running: Gmail sync"
+    }
+    assert await count(EmailFactRecord) == 1
+    assert await count(ReminderRecord) == 1
+
+
+async def test_reset_also_refuses_while_gmail_syncs(
+    client: TestClient,
+    admin_on: dict[str, str],
+    job_running: Callable[[str], None],
+) -> None:
+    """Reset clears the reminder tables too, so a Gmail sync conflicts."""
+    await seed_all()
+    job_running("Gmail sync")
+
+    response = client.post("/admin/reset", headers=admin_on)
+
+    assert response.status_code == 409
+    assert response.json() == {
+        "detail": "Cannot reset while a job is running: Gmail sync"
+    }
+    assert await count(ConversationRecord) == 2
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "job"),
+    [
+        # No background job writes chats, messages or traces.
+        ("DELETE", "/admin/conversations", "ingest"),
+        ("DELETE", "/admin/conversations", "wiki"),
+        ("DELETE", "/admin/conversations", "source sync"),
+        ("DELETE", "/admin/conversations", "Gmail sync"),
+        # Document jobs never touch bill facts or reminders.
+        ("DELETE", "/admin/reminders", "ingest"),
+        ("DELETE", "/admin/reminders", "wiki"),
+        ("DELETE", "/admin/reminders", "source sync"),
+        # A Gmail sync never writes chunks or sources.
+        ("DELETE", "/admin/index?namespace=all", "Gmail sync"),
+    ],
+)
+async def test_clear_runs_under_jobs_that_do_not_conflict(
+    client: TestClient,
+    admin_on: dict[str, str],
+    job_running: Callable[[str], None],
+    method: str,
+    path: str,
+    job: str,
+) -> None:
+    await seed_all()
+    job_running(job)
+
+    response = client.request(method, path, headers=admin_on)
+
+    assert response.status_code == 200
 
 
 # ---------------------------------------------------------------------------

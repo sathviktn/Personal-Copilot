@@ -577,10 +577,12 @@ For testing and operations: inspect what the app holds, clear one kind of data, 
 | `GET` | `/admin/traces/{id}` | One full answer trace | see [Answer traces](#answer-traces) below; `404` if unknown |
 | `GET` | `/admin/conversations?limit=&offset=` | Every chat, most recently active first (#185) | `conversations[]` of `{id, title, created_at, updated_at, message_count, last_message_at}` (`last_message_at` is `null` for an empty chat) and `total`, the count of all chats (`limit` 1–500, default 50; `offset` ≥ 0) |
 | `GET` | `/admin/conversations/{id}` | One chat, every turn (#185) | `{id, title, created_at, updated_at, messages[]}`; each message is `{id, role, content, sources, created_at, trace_id}`: `sources` are the citations stored with the turn (same shape as `/query`'s), `trace_id` the linked answer trace or `null`; `404 {"detail": "Conversation not found"}` if unknown |
-| `DELETE` | `/admin/conversations` | Clear all chat history | `{conversations, messages, traces}` removed; every answer trace goes, linked to a chat or not |
-| `DELETE` | `/admin/index?namespace=raw\|wiki\|all` | Clear the index (`namespace` required) | `{chunks, sources}` removed; `all` also forgets the sources |
-| `DELETE` | `/admin/reminders` | Clear bill facts, reminders and the Gmail sync cursor | `{email_facts, reminders}` removed; the Gmail token file is kept |
-| `POST` | `/admin/reset` | Everything above in one transaction | counts for all seven (`traces` included); `409` while an ingest, wiki compile or source sync is running |
+| `DELETE` | `/admin/conversations` | Clear all chat history | `{conversations, messages, traces}` removed; every answer trace goes, linked to a chat or not. Never refused for a running job: no job writes chats |
+| `DELETE` | `/admin/index?namespace=raw\|wiki\|all` | Clear the index (`namespace` required) | `{chunks, sources}` removed; `all` also forgets the sources. `409` while an ingest, wiki compile or source sync is running, for every namespace |
+| `DELETE` | `/admin/reminders` | Clear bill facts, reminders and the Gmail sync cursor | `{email_facts, reminders}` removed; the Gmail token file is kept. `409` while a Gmail sync is running |
+| `POST` | `/admin/reset` | Everything above in one transaction | counts for all seven (`traces` included); `409` while an ingest, wiki compile, source sync or Gmail sync is running |
+
+A refused call answers `409 {"detail": "Cannot <action> while a job is running: <jobs>"}` (for example `Cannot clear the index while a job is running: ingest`) and deletes nothing; the admin page shows that text as it comes (#230).
 
 A reset deletes data, not schema: no restart is needed and the next request works. OAuth token files are never touched (use `DELETE /gmail` to disconnect Gmail).
 

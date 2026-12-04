@@ -37,7 +37,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query, Security
 from fastapi.security import APIKeyHeader
 
-from app.api import ingest, sources, watcher, wiki
+from app.api import gmail, ingest, sources, watcher, wiki
 from app.core.config import settings
 from app.models.schemas import (
     AdminChunk,
@@ -133,13 +133,50 @@ def _job_states() -> dict[str, str]:
     }
 
 
+#: Jobs that write chunks (ingest, wiki compile) or chunks and sources
+#: (source sync): clearing the index under one would leave half-written rows.
+INDEX_WRITERS = ("ingest", "wiki", "source sync")
+#: The one job that writes bill facts, reminders and the sync cursor.
+REMINDER_WRITERS = ("Gmail sync",)
+#: Reset clears every table, so every writer conflicts with it.
+ALL_WRITERS = INDEX_WRITERS + REMINDER_WRITERS
+
+
+def _gmail_syncing() -> bool:
+    """Whether a Gmail sync (poll-loop run or manual) is writing right now.
+
+    Reads the existing service without creating one, so an install with
+    Gmail off never builds a sync service just to answer this.
+    """
+    service = gmail._sync_service
+    if service is not None and service.is_syncing:
+        return True
+    return gmail._manual_task.is_running()
+
+
 def _running_jobs() -> list[str]:
     """Names of jobs that are writing data right now."""
     states = _job_states()
     running = [name for name in ("ingest", "wiki") if states[name] == "running"]
     if any(store["state"] == "running" for store in sources._source_progress.values()):
         running.append("source sync")
+    if _gmail_syncing():
+        running.append("Gmail sync")
     return running
+
+
+def _refuse_while_writing(action: str, conflicts: tuple[str, ...]) -> None:
+    """Answer 409 if a job that writes what ``action`` deletes is running (#230).
+
+    One check for every destructive route, so they all word it alike:
+    ``Cannot <action> while a job is running: <jobs>``.
+    """
+    running = [job for job in _running_jobs() if job in conflicts]
+    if running:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Cannot {action} while a job is running: {', '.join(running)}",
+        )
 
 
 def _redact_dsn(dsn: str) -> str:
@@ -297,7 +334,8 @@ async def admin_clear_conversations() -> AdminClearConversationsResponse:
     """Delete every conversation, its messages and every answer trace.
 
     Documents stay indexed. Traces go too, linked or not, because each one
-    holds a question the user asked (#184).
+    holds a question the user asked (#184). Never refused for a running job
+    (#230): no background job writes chats, messages or traces.
     """
     removed = await admin_data.clear_conversations()
     logger.info("Admin: cleared conversations %s", removed)
@@ -316,8 +354,12 @@ async def admin_clear_index(
 
     ``wiki`` removes compiled pages (answers fall back to the documents);
     ``raw`` removes document chunks but keeps the source list so a re-sync
-    restores them; ``all`` removes both and forgets the sources.
+    restores them; ``all`` removes both and forgets the sources. Answers 409
+    while an ingest, wiki compile or source sync is running, whatever the
+    namespace (#230): ingest can start a wiki compile, and a compile reads
+    the documents it summarises.
     """
+    _refuse_while_writing("clear the index", INDEX_WRITERS)
     removed = await admin_data.clear_index(namespace)
     if namespace in ("wiki", "all"):
         wiki._wiki_status.reset()  # stop reporting pages that are gone
@@ -334,8 +376,10 @@ async def admin_clear_reminders() -> AdminClearRemindersResponse:
     """Delete every extracted bill fact and reminder, and the Gmail sync cursor.
 
     The Gmail connection itself (the token file) is untouched; the next sync
-    re-reads the lookback window and rebuilds the facts.
+    re-reads the lookback window and rebuilds the facts. Answers 409 while a
+    Gmail sync is running (#230): it would write facts and its cursor back.
     """
+    _refuse_while_writing("clear reminders", REMINDER_WRITERS)
     removed = await admin_data.clear_reminders()
     logger.info("Admin: cleared reminders %s", removed)
     return AdminClearRemindersResponse(**removed)
@@ -347,16 +391,11 @@ async def admin_reset() -> AdminResetResponse:
 
     All in one transaction, so it either clears everything or nothing. The
     schema and OAuth token files are kept, so the app works immediately
-    afterwards with no restart. Answers 409 while an ingest, wiki compile or
-    source sync is running, because deleting under a writer would leave
+    afterwards with no restart. Answers 409 while an ingest, wiki compile,
+    source sync or Gmail sync is running, because deleting under a writer would leave
     half-written data behind; the folder watcher is stopped first.
     """
-    running = _running_jobs()
-    if running:
-        raise HTTPException(
-            status_code=409,
-            detail=f"Cannot reset while a job is running: {', '.join(running)}",
-        )
+    _refuse_while_writing("reset", ALL_WRITERS)
     if watcher._watcher is not None:
         await watcher.watcher_stop()
     removed = await admin_data.clear_everything()
