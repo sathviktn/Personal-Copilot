@@ -76,3 +76,21 @@ def test_expected_manifests_exist() -> None:
         "infra/docker/docker-compose.yml",
     ):
         assert (REPO_ROOT / path).exists(), path
+
+
+def test_python_image_language_version_is_not_bumped() -> None:
+    """Dependabot must not move the backend image to a new Python (#198).
+
+    For the ``python`` image a "minor" bump is a new language version
+    (3.11 -> 3.15 was proposed as part of a "minor and patch" group). The
+    interpreter is pinned in ``backend/.python-version`` and CI never builds
+    the image, so such a PR goes green without proving anything. Moving to
+    a newer Python is a deliberate change across the pin, CI and Dockerfile.
+    """
+    docker = next(e for e in _updates() if e["package-ecosystem"] == "docker")
+    rules = [r for r in docker.get("ignore", []) if r["dependency-name"] == "python"]
+    assert len(rules) == 1, "docker entry needs exactly one ignore rule for python"
+    assert set(rules[0]["update-types"]) == {
+        "version-update:semver-major",
+        "version-update:semver-minor",
+    }
