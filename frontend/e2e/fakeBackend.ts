@@ -23,6 +23,12 @@
  * spec gives `messages`, #188), and `DELETE /conversations/{id}` removes
  * one and records its id in `log.deleted`.
  *
+ * The read-only Indexed files routes (#183) answer from a small in-memory
+ * index: files a spec seeds (`options.indexedFiles`) plus every file
+ * uploaded through `POST /ingest/upload` (3 passages each), so "upload,
+ * then see it listed" works without extra setup. Passages are generated
+ * text, paged by the `offset`/`limit` query exactly like the backend.
+ *
  * The fake records what the UI sent (uploaded file names, query bodies) so
  * specs can assert the request contract, and it fails loudly (HTTP 599 +
  * `unexpected`) on any backend call it doesn't know about.
@@ -74,10 +80,55 @@ export interface FakeConversation {
   messages?: { role: "user" | "assistant"; content: string }[];
 }
 
+/** A document the fake knowledge index holds (#183). */
+export interface FakeIndexedFile {
+  file_path: string;
+  /** How many passages `GET /knowledge/files/passages` serves for it. */
+  passages: number;
+  has_wiki_page?: boolean;
+}
+
 /** Optional state for {@link installFakeBackend}. */
 export interface FakeBackendOptions {
   /** Conversations `GET /conversations` returns, most recent first. */
   conversations?: FakeConversation[];
+  /** Documents already indexed before the page loads. */
+  indexedFiles?: FakeIndexedFile[];
+}
+
+/** `GET /knowledge/summary` for `files`: wiki up to date if any page exists. */
+function knowledgeSummary(files: FakeIndexedFile[]) {
+  const pages = files.filter((file) => file.has_wiki_page).length;
+  return {
+    files: files.length,
+    passages: files.reduce((sum, file) => sum + file.passages, 0),
+    wiki: {
+      state: pages > 0 ? "up_to_date" : "not_compiled",
+      pages,
+      compiled_at: pages > 0 ? NOW : null,
+    },
+  };
+}
+
+/** One `GET /knowledge/files/passages` page, or null for an unknown path. */
+function knowledgePassages(files: FakeIndexedFile[], url: URL) {
+  const filePath = url.searchParams.get("file_path") ?? "";
+  const file = files.find((candidate) => candidate.file_path === filePath);
+  if (!file) return null;
+  const offset = Number(url.searchParams.get("offset") ?? 0);
+  const limit = Number(url.searchParams.get("limit") ?? 20);
+  const count = Math.max(0, Math.min(limit, file.passages - offset));
+  return {
+    file_path: filePath,
+    total: file.passages,
+    offset,
+    limit,
+    passages: Array.from({ length: count }, (_, i) => ({
+      page_number: 1,
+      chunk_index: offset + i,
+      text: `Passage ${offset + i + 1} of ${filePath}.\nIndexed text, shown as stored.`,
+    })),
+  };
 }
 
 const NOW = "2026-12-03T00:00:00Z";
@@ -143,6 +194,12 @@ export async function installFakeBackend(
     unexpected: [],
   };
   let conversations = [...(options.conversations ?? [])];
+  const seededIndex = [...(options.indexedFiles ?? [])];
+  /** Seeded documents plus every uploaded file, by path. */
+  const indexedFiles = (): FakeIndexedFile[] => [
+    ...seededIndex,
+    ...log.uploadedFiles.map((file_path) => ({ file_path, passages: 3 })),
+  ];
   // Ingest lifecycle: idle → (upload) → running for one poll → done.
   let ingestPolls = 0;
   let messageSeq = 0;
@@ -152,7 +209,8 @@ export async function installFakeBackend(
     async (route) => {
       const request = route.request();
       const method = request.method();
-      const { pathname } = new URL(request.url());
+      const url = new URL(request.url());
+      const { pathname } = url;
       const key = `${method} ${pathname}`;
 
       switch (key) {
@@ -212,6 +270,25 @@ export async function installFakeBackend(
             failed: 0,
             error: null,
           });
+        }
+        case "GET /knowledge/summary":
+          return json(route, knowledgeSummary(indexedFiles()));
+        case "GET /knowledge/files":
+          return json(route, {
+            files: [...indexedFiles()]
+              .sort((a, b) => a.file_path.localeCompare(b.file_path))
+              .map(({ file_path, passages, has_wiki_page = false }) => ({
+                file_path,
+                passages,
+                indexed_at: NOW,
+                has_wiki_page,
+              })),
+          });
+        case "GET /knowledge/files/passages": {
+          const page = knowledgePassages(indexedFiles(), url);
+          return page
+            ? json(route, page)
+            : json(route, { detail: "File is not indexed" }, 404);
         }
         case "POST /query":
           log.queries.push(request.postDataJSON() as Record<string, unknown>);
