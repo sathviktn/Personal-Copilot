@@ -416,10 +416,13 @@ Cut deliberately (ADR-007): Terraform, Qdrant/BGE-M3 swap, ElevenLabs TTS
 Kubernetes is not a phase — at most a small optional portfolio demo later.
 Current: M8 answer quality on `phase-6`: answer traces (#184) and a larger golden set (#168) first, because they are
 the instruments; then contextual retrieval (#169) and cross-encoder reranking (#170), each behind a flag that
-flips on only on a measured gain; then the admin page (#185, human-merged). M6 onboarding shipped in v0.8.0 (#41).
-Later: M7 desktop notifications (#42, hooks into `fire_due_reminders`).
-Versioning: every milestone release is 0.x; **1.0.0 is reserved for the final product, once all
-phases are done** (`docs/releasing.md`). Never tag an intermediate milestone 1.0.0.
+flips on only on a measured gain; plus the admin page (#185). M6 onboarding shipped in v0.8.0 (#41).
+Road to 1.0.0 (owner decision, 2026-12-04: core product first): M8 answer quality, then the M3 security
+P1s (#98, #99), then M9 agentic retrieval and MCP (#171, #172), then one full end-to-end round. Paused until
+after 1.0: the Gmail/Google leftovers of M5 (#153, #142, #147, #131, #144, #84) and M7 desktop notifications
+(#42). They stay experimental and off by default; do not start them without the owner's word.
+Versioning: every milestone release is 0.x; **1.0.0 is reserved for the final product: the core product
+complete as listed above** (`docs/releasing.md`). Never tag an intermediate milestone 1.0.0.
 
 ***
 
