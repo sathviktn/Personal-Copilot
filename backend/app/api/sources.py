@@ -14,6 +14,16 @@ counts, last_synced_at); an in-memory ``_source_progress`` dict of
 in-progress percentage, exactly like the older ``_ingest_status``
 singleton generalized to many sources instead of one.
 
+Deleted files (#175): a successful sync ends by reconciling the source
+against the folder listing it just ingested from
+(:func:`~app.services.reconcile.reconcile_source_row`): chunks of files no
+longer on disk are deleted (local folders only: the Drive connector skips
+folders it cannot list, so its sync only recounts), together with their
+wiki pages, in the same transaction that stores the source's new counts,
+which are read back from the index rather than from this run's file list.
+A sync that cannot list the folder fails before that step and deletes
+nothing.
+
 Scope note (v1): sources sync on demand (create, or the manual "sync"
 endpoint) — there is no automatic per-source file watcher yet. The
 existing global watcher (``app/api/watcher.py``) still covers the older
@@ -25,12 +35,11 @@ import logging
 from uuid import UUID
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException
-from sqlalchemy import delete, select
+from sqlalchemy import select
 
 from app.api.ingest import require_allowed_source
 from app.core.database import AsyncSessionLocal
 from app.core.jobs import StatusStore
-from app.models.chunk import ChunkRecord
 from app.models.schemas import (
     GoogleDriveSourceConfig,
     LocalSourceConfig,
@@ -40,6 +49,7 @@ from app.models.schemas import (
 )
 from app.models.source import SourceRecord, _utcnow
 from app.services.ingestion import IngestService, ProgressCallback
+from app.services.reconcile import reconcile_source_row
 
 logger = logging.getLogger(__name__)
 
@@ -176,16 +186,23 @@ def _sync_error(result: dict) -> str | None:
 async def _record_sync_result(
     source_id: str, result: dict, sync_error: str | None
 ) -> None:
-    """Persist a finished sync's counts and status on the source row."""
+    """Forget files gone from the source, then persist status and counts.
+
+    One transaction: the deletes and the counts they produce land together,
+    so the dashboard never shows numbers the index does not hold (#175).
+    """
     async with AsyncSessionLocal() as session:
-        row = await session.get(SourceRecord, UUID(source_id))
-        if row is not None:
+        async with session.begin():
+            row = await session.get(SourceRecord, UUID(source_id))
+            if row is None:
+                return
+            # Only a strict local listing carries "present" (see ingestion).
+            removed = await reconcile_source_row(session, row, result.get("present"))
             row.status = "error" if sync_error else "done"
-            row.documents = result["documents"]
-            row.chunks = result["chunks"]
             row.error = sync_error
             row.last_synced_at = _utcnow()
-            await session.commit()
+    if removed:
+        logger.info("source %s: forgot %d removed file(s)", source_id, len(removed))
 
 
 async def _record_sync_failure(source_id: str, error: str) -> None:
@@ -255,14 +272,16 @@ async def sync_source(source_id: str, background: BackgroundTasks) -> SourceSumm
 
 @router.delete("/sources/{source_id}", status_code=204)
 async def delete_source(source_id: str) -> None:
-    """Disconnect a source: delete its chunks, then the source itself."""
+    """Disconnect a source: delete its chunks and wiki pages, then the source.
+
+    Reconciling against an empty folder listing is exactly "forget every
+    file of this source", wiki pages included (#103).
+    """
     async with AsyncSessionLocal() as session:
-        row = await session.get(SourceRecord, UUID(source_id))
-        if row is None:
-            raise HTTPException(status_code=404, detail="Source not found")
-        await session.execute(
-            delete(ChunkRecord).where(ChunkRecord.source_id == row.id)
-        )
-        await session.delete(row)
-        await session.commit()
+        async with session.begin():
+            row = await session.get(SourceRecord, UUID(source_id))
+            if row is None:
+                raise HTTPException(status_code=404, detail="Source not found")
+            await reconcile_source_row(session, row, present=())
+            await session.delete(row)
     _source_progress.pop(source_id, None)

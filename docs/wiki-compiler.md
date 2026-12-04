@@ -67,7 +67,7 @@ Raw chunks keep `namespace = "raw"`.
 
 ## Query Behaviour
 
-`POST /query` asks the wiki namespace first. If no wiki chunks exist, or if the wiki answer is the exact refusal sentence, the API falls back to raw RAG. This keeps answers grounded and prevents a stale or sparse wiki from hiding useful raw evidence. `GET /wiki/status` reports `stale: true` when raw chunks are newer than the last compile (#52), and the sidebar shows a recompile hint.
+`POST /query` asks the wiki namespace first. If no wiki chunks exist, or if the wiki answer is the exact refusal sentence, the API falls back to raw RAG. This keeps answers grounded and prevents a stale or sparse wiki from hiding useful raw evidence. `GET /wiki/status` reports `stale: true` when raw chunks are newer than the last compile (#52), and the sidebar shows a recompile hint. When a document is removed (source sync, watcher, disconnect) its page and the corpus index are deleted in the same transaction, so a deleted file is never answered from the wiki, and `stale` stays `true` until the next compile rebuilds the index (#175). Each compile also deletes pages whose original document is gone.
 
 ## Related
 - [Architecture](architecture.md)
