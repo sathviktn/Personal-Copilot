@@ -75,6 +75,20 @@ def test_folder_outside_every_root_is_rejected(roots: tuple[Path, Path]) -> None
         path_policy.require_allowed_ingest_path(str(outside))
 
 
+def test_rejection_names_the_allowed_roots(roots: tuple[Path, Path]) -> None:
+    """The 403 says which folders *do* work (#204).
+
+    Under Docker Compose a user types their host path, which does not exist in
+    the container; the message must point them at the mount (``/workspace``)
+    rather than only at a setting they cannot usefully change.
+    """
+    allowed, outside = roots
+    with pytest.raises(IngestPathNotAllowedError) as excinfo:
+        path_policy.require_allowed_ingest_path(str(outside))
+    assert str(allowed.resolve()) in str(excinfo.value)
+    assert "ALLOWED_INGEST_ROOTS" in str(excinfo.value)
+
+
 def test_dot_dot_traversal_cannot_escape(roots: tuple[Path, Path]) -> None:
     """``allowed/../outside`` normalizes to ``outside`` and is refused."""
     allowed, _ = roots
