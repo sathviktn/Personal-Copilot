@@ -7,7 +7,7 @@
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { ApiError, api, remindersApi } from "./client";
+import { ApiError, api, knowledgeApi, remindersApi } from "./client";
 import type { Reminder, ReminderListResponse } from "./client";
 
 const reminder: Reminder = {
@@ -112,5 +112,47 @@ describe("api.ingestDefaults", () => {
 
     await expect(api.ingestDefaults()).resolves.toEqual({ chunk_size: 400, chunk_overlap: 50 });
     expect(fetchMock.mock.calls[0][0]).toBe("/ingest/defaults");
+  });
+});
+
+describe("knowledgeApi (#183)", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("reads the summary and the file list", async () => {
+    // A fresh Response per call: a body can only be read once.
+    const fetchMock = vi.fn().mockImplementation(
+      async () =>
+        new Response(JSON.stringify({ files: [] }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await knowledgeApi.summary();
+    await knowledgeApi.listFiles();
+
+    expect(fetchMock.mock.calls.map((call) => call[0])).toEqual([
+      "/knowledge/summary",
+      "/knowledge/files",
+    ]);
+  });
+
+  it("sends the file path as an encoded query parameter with paging", async () => {
+    const fetchMock = stubFetch(200, {
+      file_path: "notes/a b&c.md",
+      total: 0,
+      offset: 20,
+      limit: 20,
+      passages: [],
+    });
+
+    await knowledgeApi.passages("notes/a b&c.md", 20, 20);
+
+    expect(fetchMock.mock.calls[0][0]).toBe(
+      "/knowledge/files/passages?file_path=notes%2Fa+b%26c.md&offset=20&limit=20",
+    );
   });
 });
