@@ -46,7 +46,7 @@ Design: `docs/proactive-assistant.md`.
 | Testing | Pytest (+ pytest-asyncio, 90% coverage gate) + a small DeepEval golden set; Vitest + Testing Library on the frontend | TDD + lightweight LLM-as-judge eval |
 | Frontend | React 19 + TypeScript + Vite + Tailwind 4 | Production-grade; industry standard in AU |
 | Infra | Docker Compose (ARM64-aware, Ollama on host) | Single-command local stack; no K8s/Terraform (see ADR-007) |
-| CI/CD | GitHub Actions (`ci-backend.yml`, `ci-frontend.yml`, `security.yml`) | CI runs on push/PR when `backend/**` or `frontend/**` changes; security scans run on every push/PR + weekly |
+| CI/CD | GitHub Actions (`ci-backend.yml`, `ci-frontend.yml`, `security.yml`) | Test workflows run only where they gate a promotion: PRs into `develop`/`main`, when `backend/**` or `frontend/**` changes. Security scans run on every PR (any base) + weekly. No workflow has a `push` trigger: the PR run already tests the merged tree. PRs into a phase branch are gated by the full local checks (#213, #215, #220: the repo is private until 1.0.0 and Actions minutes are metered) |
 
 ***
 
@@ -73,17 +73,19 @@ personal-copilot/
 ├── AGENTS.md                        ← 5-line pointer to CLAUDE.md for Codex (ADR-007) — don't duplicate content there
 ├── README.md
 ├── CHANGELOG.md                     ← Keep a Changelog; version source of truth is backend/pyproject.toml (see docs/releasing.md)
-├── Makefile                         ← lint, test, reset-db, dev-be, dev-fe, dev-postgres, compose-up
+├── Makefile                         ← setup, setup-check, lint, test, reset-db, dev-be, dev-fe, dev-postgres, compose-up
 ├── .env                             ← Never commit (gitignored)
 ├── .env.example                     ← Commit this (no real values)
 ├── .github/workflows/
 │   ├── ci-backend.yml               ← ruff + mypy + pytest (pgvector service; Ollama tests skip)
 │   ├── ci-frontend.yml              ← lint + typecheck + vitest + build
-│   └── security.yml                 ← pip-audit (uv.lock) + npm audit (high) + gitleaks (full history); every push/PR + weekly
+│   └── security.yml                 ← pip-audit (uv.lock) + npm audit (high) + gitleaks (full history), one job; every PR + weekly
 │                                       (pr-review.yml is a local-only experiment and is gitignored)
 ├── scripts/
 │   ├── dev-backend.sh               ← checks Ollama, starts Postgres, uv sync, ruff, pytest, then uvicorn
-│   └── dev-frontend.sh              ← npm install, lint, typecheck, build, then vite
+│   ├── dev-frontend.sh              ← npm install, lint, typecheck, build, then vite
+│   ├── setup_local.py               ← `make setup` / `make setup-check`: prerequisite checks, env file (never overwritten), uv sync, npm ci, model pulls; stdlib, python3.9+ (#205)
+│   └── model_tiers.json             ← hardware tiers (memory → LLM_MODEL + LLM_NUM_CTX); read by setup_local.py and the docs test (#206)
 ├── backend/
 │   ├── pyproject.toml               ← uv managed; ruff/mypy/pytest config lives here
 │   ├── alembic.ini                  ← Alembic CLI config (runtime builds its own; ADR-008)
@@ -95,6 +97,7 @@ personal-copilot/
 │   │   │   ├── watcher.py, google_drive.py, conversations.py,
 │   │   │   ├── gmail.py             ← OAuth, status, POST sync, DELETE disconnect & delete; owns the poll-loop tasks (#72, #73, #82)
 │   │   │   ├── reminders.py         ← GET list + PATCH confirm/edit/done/dismiss/snooze (#79)
+│   │   │   ├── knowledge.py         ← /knowledge/*: read-only summary, indexed files, paged passages; no token, user documents only (#183)
 │   │   │   └── admin.py             ← /admin/*: stats, config, files, chunks, clear, reset; 404 unless enabled, X-Admin-Token (#161)
 │   │   ├── core/
 │   │   │   ├── config.py            ← Pydantic Settings (loads .env)
@@ -124,6 +127,7 @@ personal-copilot/
 │   │   │   ├── reminder_planner.py  ← fact → one deduped reminder; Melbourne-time remind_at (#77)
 │   │   │   ├── gmail_pipeline.py    ← MessageProcessor: prefilter → extractor → save_fact + planner (#132)
 │   │   │   ├── reminder_scheduler.py ← SingletonTask loop; fire_due_reminders() = M7 notification hook (#78)
+│   │   │   ├── knowledge_index.py   ← read-only summary/files/passages SQL for /knowledge; namespace counts shared with admin_data (#183)
 │   │   │   └── admin_data.py        ← count/list/clear SQL behind the admin API; data only, never schema (#161)
 │   │   ├── connectors/
 │   │   │   ├── base.py              ← SourceConnector Protocols + factory
@@ -139,7 +143,7 @@ personal-copilot/
 │   │       ├── reminder.py          ← reminder state machine row; ON DELETE CASCADE from its fact (#71)
 │   │       ├── ownership.py         ← UserOwnedMixin: user_confirmed_at / user_edited_at stamps on email_facts + reminders (#145)
 │   │       └── schemas.py           ← Pydantic request/response models
-│   └── tests/                       ← 868 tests + 12 eval cases; require_db / require_ollama skip-gates;
+│   └── tests/                       ← 1,099 tests + 12 eval cases; require_db / require_ollama skip-gates;
 │                                       tests/eval/ = two golden sets, each with a fast gate (default, no Ollama)
 │                                       and a slow local-model tier (`-m eval`): RAG answers (DeepEval judge)
 │                                       and bill extraction (30 synthetic emails in fixtures/emails/)
@@ -155,11 +159,17 @@ personal-copilot/
 │       │                               also reads it to hide Upcoming while Gmail is off, #159),
 │       │                               useArtifactPane (Artifacts pane collapsed while the chat has none; #159)
 │       │                               useSidebarCollapsed (wide-screen icon rail, persisted; drawer below lg always full; #186)
+│       │                               useKnowledge (Indexed files: summary, list, paged passages; no polling, the shell refreshes it; #183)
+│       │                               useFirstRun (first-run guide visibility from the knowledge summary + chats; dismissal persisted like useSidebarCollapsed; #207)
 │       ├── components/              ← ChatView, ChatMessage, Sidebar (collapsible rail + row menus, #186), ActionMenu, SourcesPanel, IngestPanel,
-│       │                               KnowledgeBaseControls (wiki + watcher; was Phase2Controls, #159), SettingsPage, GoogleDriveModal, ToastStack,
+│       │                               KnowledgeBaseControls (wiki + watcher + Indexed files entry; was Phase2Controls, #159, #183), SettingsPage, GoogleDriveModal, ToastStack,
 │       │                               UpcomingPanel (due / upcoming / needs your check / later; #80, #146),
-│       │                               GmailCard (Settings → Integrations; #82), …
+│       │                               GmailCard (Settings → Integrations; #82),
+│       │                               IndexedFilesPanel (read-only "what is indexed" view, opened from Knowledge base; #183),
+│       │                               FirstRunGuide (readiness → add documents → first question, in the empty chat area; never a modal; #207), …
 │       ├── reminderDisplay.ts       ← pure helpers for UpcomingPanel (due-date format, Gmail link, edit diff)
+│       ├── knowledgeDisplay.ts      ← pure helpers for IndexedFilesPanel (summary line, passage label, indexed time)
+│       ├── firstRunDisplay.ts       ← pure helpers for FirstRunGuide (readiness rows + fix commands from /health, example prompts)
 │       ├── *.test.ts(x)             ← Vitest + Testing Library, colocated with source
 │       └── api/client.ts            ← typed fetch wrapper
 ├── infra/docker/                    ← docker-compose.yml (+ docker-compose.dev.yml: Postgres on 127.0.0.1 for host dev); Dockerfiles live in backend/ and frontend/
@@ -380,7 +390,8 @@ ADR-009 extends Phase 3 with a second, proactive track (one new external source:
 Cut deliberately (ADR-007): Terraform, Qdrant/BGE-M3 swap, ElevenLabs TTS
 (cloud TTS contradicts local-first; any future voice must be local-only).
 Kubernetes is not a phase — at most a small optional portfolio demo later.
-Next: M6 onboarding (#41), M7 desktop notifications (#42, hooks into `fire_due_reminders`).
+Shipped in v0.8.0: M6 onboarding (#41: Compose path #204, `make setup` #205, hardware tiers #206, first-run guide #207,
+indexed files view #183, README quickstart #208). Then M7 desktop notifications (#42, hooks into `fire_due_reminders`).
 Versioning: every milestone release is 0.x; **1.0.0 is reserved for the final product, once all
 phases are done** (`docs/releasing.md`). Never tag an intermediate milestone 1.0.0.
 
@@ -389,10 +400,14 @@ phases are done** (`docs/releasing.md`). Never tag an intermediate milestone 1.0
 ## How to Run (Quick Reference)
 
 Prerequisites: Docker, `uv`, Node 26 LTS (`frontend/.nvmrc`: CI reads it; a test keeps the Dockerfile's `node:` major in sync), Ollama on the host with `nomic-embed-text` and
-`qwen3:14b` pulled. Ollama always runs on the host, never in Compose.
+`qwen3:14b` pulled (or the smaller tier `make setup` recommends; `scripts/model_tiers.json`). Ollama always runs on the host, never in Compose.
 
 ```bash
-# Install
+# First run on a new machine: checks prerequisites, recommends a model tier,
+# creates the env file if missing, installs deps, pulls models (#205, #206)
+make setup                     # or: make setup-check (report only, changes nothing)
+
+# Install (make setup does this)
 cd backend && uv sync          # never pip
 cd frontend && npm ci
 
@@ -439,10 +454,11 @@ issue branch ──PR──▶ phase-N ──PR──▶ develop ──PR──�
  (one issue)        (current phase)   (integration)   (released)
 ```
 
-- **Branches:** `main` = released code only (tags `vX.Y.Z`, latest `v0.7.0`). `develop` = integration
+- **Branches:** `main` = released code only (tags `vX.Y.Z`, latest `v0.8.0`). `develop` = integration
   of finished phases. `phase-N` = the current phase. `phase-1` is a frozen snapshot.
-- **Current phase branch: `phase-4`** (milestone M5.5: core polish, shipped as v0.7.0; cut from `develop` after M5).
-  Cut the next phase branch from `develop` when the next milestone starts.
+- **Current phase branch: `phase-5`** (milestone M6: onboarding, epic #41; cut from `develop` after v0.7.0, shipped as v0.8.0;
+  the next milestone gets `phase-6`, cut from `develop`).
+  `phase-4` (M5.5: core polish, shipped as v0.7.0),
   `phase-3` (M5: proactive assistant) and `phase-2` (M2–M4) are finished and merged into `develop`.
 - **Dependabot** version updates target `develop`, never a phase branch (#173); after merging one,
   merge `develop` down into the current phase branch (back-merge rule below).
@@ -451,6 +467,13 @@ issue branch ──PR──▶ phase-N ──PR──▶ develop ──PR──�
 - **Commits** follow Conventional Commits and reference the issue (e.g. `feat: add alembic baseline migration (#29)`).
 - **PRs** say `Closes #N`. GitHub only honours that on `main`; `.github/workflows/close-linked-issues.yml`
   closes the issue when the PR merges into any other branch.
+- **CI and the local gate (#215):** the repo is private until 1.0.0, so Actions minutes are metered. A PR into a
+  phase branch gets only the Security scan from CI. Before merging one, run the full local checks (backend:
+  `ruff check`, `ruff format --check`, `mypy`, the whole `pytest` suite; frontend: lint, typecheck, test, build)
+  and state the results in the PR body. Push once per PR, never work-in-progress. The full test workflows run on
+  promotion PRs (`phase-N` → `develop` → `main`), once each: nothing re-runs after the merge (#220). Batch
+  promotions to one per milestone. A release is those two PRs plus a tag: the version bump is the last change on
+  the phase branch (`docs/releasing.md`).
 - **Merge methods:** issue PRs → phase branch: squash is fine. **Promotion PRs (`phase-N` → `develop`,
   `develop` → `main`): always "Create a merge commit", never squash.** Squashing rewrites history, so the
   next promotion would show duplicate diffs and conflicts.
@@ -465,6 +488,15 @@ issue branch ──PR──▶ phase-N ──PR──▶ develop ──PR──�
 ## Current Status
 
 **Phase 1 — Foundation: shipped.** Full RAG path works end-to-end (Ollama + pgvector + FastAPI + React); Docker Compose single-command start; CI green. Historical detail lives in CHANGELOG.md and git history — do not duplicate it here.
+
+**M6 — Onboarding: shipped (v0.8.0, 2026-12-04).** `make setup` checks and prepares a new machine and
+recommends a model tier (#205, #206); the Compose path works from a fresh clone with a non-root backend
+(#204, #100); a first-run guide leads from an empty app to the first cited answer (#207); an Indexed files
+view shows what is indexed (#183); README quickstart rewritten (#208). CI runs once per promotion and a
+release is two pull requests (#213, #215, #220). Verified end to end on the Compose stack on the 24 GB
+reference machine; smaller tiers and Linux hosts are not yet measured. 1,099 backend tests (95.7%
+coverage) and 386 frontend tests green at release. Gmail/Drive under Compose (#142,
+#147) remain open.
 
 **M5.5 — Core polish: shipped (v0.7.0, 2026-12-04).** Answers in seconds (hidden thinking off, #155) and
 streamed over SSE (#167); one citation per original file (#157); one context size for every mode (#158);

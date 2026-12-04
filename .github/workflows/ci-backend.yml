@@ -1,10 +1,25 @@
 name: Backend CI
 
 on:
-  push:
-    paths: ["backend/**", ".github/workflows/ci-backend.yml"]
+  # Runs only where it gates a promotion: pull requests into `develop` or
+  # `main`. A pull request into a phase branch is gated by the full local
+  # checks instead (CLAUDE.md "Git Workflow"): the repo is private until
+  # 1.0.0, so Actions minutes are metered (#213, #215).
+  #
+  # No `push` trigger (#220): the pull-request run tests the merge of head
+  # into base, which is the tree the merge then puts on the branch, so a push
+  # run only repeated it. `workflow_dispatch` starts a run by hand. Guarded by
+  # backend/tests/test_ci_workflows.py.
   pull_request:
+    branches: ["main", "develop"]
     paths: ["backend/**", ".github/workflows/ci-backend.yml"]
+  workflow_dispatch:
+
+# One run per workflow and ref. A newer push to a pull request cancels the run
+# for the commit it replaces; scheduled and manual runs always finish (#213).
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   test:

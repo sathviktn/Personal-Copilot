@@ -175,4 +175,55 @@ describe("KnowledgeBaseControls", () => {
       cleanup();
     }
   });
+
+  describe("Indexed files entry (#183)", () => {
+    it("shows the summary and opens the indexed files view", async () => {
+      vi.spyOn(api, "wikiStatus").mockResolvedValue(wikiStatus);
+      vi.spyOn(api, "watcherStatus").mockResolvedValue(watcherStatus);
+      const onOpenIndexedFiles = vi.fn();
+
+      render(
+        <KnowledgeBaseControls
+          indexedSummary="8 files, 46 passages, wiki up to date"
+          onOpenIndexedFiles={onOpenIndexedFiles}
+          indexedFilesActive
+        />,
+      );
+
+      const button = await screen.findByRole("button", { name: /Indexed files/ });
+      expect(button).toHaveTextContent("8 files, 46 passages, wiki up to date");
+      expect(button).toHaveAttribute("aria-current", "page");
+      await userEvent.click(button);
+      expect(onOpenIndexedFiles).toHaveBeenCalledTimes(1);
+    });
+
+    it("has no indexed files button unless the shell offers the view", async () => {
+      vi.spyOn(api, "wikiStatus").mockResolvedValue(wikiStatus);
+      vi.spyOn(api, "watcherStatus").mockResolvedValue(watcherStatus);
+
+      render(<KnowledgeBaseControls />);
+
+      expect(await screen.findByText("Knowledge base")).toBeVisible();
+      expect(screen.queryByRole("button", { name: /Indexed files/ })).not.toBeInTheDocument();
+    });
+
+    it("reports once when a compile it saw running finishes", async () => {
+      vi.spyOn(api, "wikiStatus")
+        .mockResolvedValueOnce({ ...wikiStatus, state: "running" })
+        .mockResolvedValue({ ...wikiStatus, state: "done", pages: 3 });
+      vi.spyOn(api, "watcherStatus").mockResolvedValue(watcherStatus);
+      const onWikiFinished = vi.fn();
+
+      render(<KnowledgeBaseControls onWikiFinished={onWikiFinished} />);
+      expect(await screen.findByText("running")).toBeVisible();
+      expect(onWikiFinished).not.toHaveBeenCalled();
+
+      await userEvent.click(screen.getByTitle("Refresh status"));
+      await waitFor(() => expect(onWikiFinished).toHaveBeenCalledTimes(1));
+
+      await userEvent.click(screen.getByTitle("Refresh status"));
+      await screen.findByText(/3 pages/);
+      expect(onWikiFinished).toHaveBeenCalledTimes(1);
+    });
+  });
 });

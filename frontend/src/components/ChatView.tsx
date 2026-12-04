@@ -8,8 +8,12 @@
  * stays in the shell because the Google Drive upload flow closes them from
  * outside this component. Folder/file pickers are opened through the shared
  * `IngestPanel` imperative handle mounted in the artifact rail.
+ *
+ * On a first run the shell passes `firstRunGuide` (#207), which takes the
+ * empty state's place inside the scrolling transcript area. The composer
+ * stays live underneath, so the guide never blocks the app.
  */
-import type { RefObject } from "react";
+import type { ReactNode, RefObject } from "react";
 import {
   FileUp,
   FolderOpen,
@@ -128,6 +132,11 @@ export interface ChatViewProps {
   /** Toggle the empty-state local upload menu (closing other popovers). */
   onOpenLocalUploadMenu: () => void;
   onOpenGoogleDrive: () => void;
+  /**
+   * First-run guide (#207) shown instead of the empty state while the chat
+   * has no messages; omitted once the first run is over or dismissed.
+   */
+  firstRunGuide?: ReactNode;
 }
 
 /** Chat transcript and composer for the active conversation. */
@@ -152,6 +161,7 @@ export function ChatView({
   onCloseEmptyUploadMenu,
   onOpenLocalUploadMenu,
   onOpenGoogleDrive,
+  firstRunGuide,
 }: ChatViewProps) {
   const dark = isDarkTheme(theme);
 
@@ -181,6 +191,8 @@ export function ChatView({
         needsHydration(conversation) &&
         conversationMessageCount(conversation) > 0 ? (
           <HistoryNotice dark={dark} failed={conversation.loadFailed === true} />
+        ) : (!conversation || conversation.messages.length === 0) && firstRunGuide ? (
+          firstRunGuide
         ) : !conversation || conversation.messages.length === 0 ? (
           <div className={dark ? "flex h-full flex-col items-center justify-center gap-4 text-neutral-500" : "flex h-full flex-col items-center justify-center gap-4 text-neutral-400"}>
             <MessageSquareText size={36} />

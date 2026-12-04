@@ -1,4 +1,9 @@
-# Weekly dependency updates for every manifest in the repo (#21).
+# Monthly dependency updates for every manifest in the repo (#21).
+#
+# Monthly, not weekly (#220): each update PR into `develop` runs the full
+# test workflows, and the repo's Actions minutes are metered until it goes
+# public at 1.0.0. New advisories are still reported every week by the
+# scheduled scan in .github/workflows/security.yml.
 #
 # Version-update PRs target `develop`, the permanent integration branch
 # (#173). They used to target the current phase branch, which had to be
@@ -17,8 +22,7 @@ updates:
     directory: /backend
     target-branch: develop
     schedule:
-      interval: weekly
-      day: monday
+      interval: monthly
       timezone: Australia/Melbourne
     groups:
       python-minor-and-patch:
@@ -31,8 +35,7 @@ updates:
     directory: /frontend
     target-branch: develop
     schedule:
-      interval: weekly
-      day: monday
+      interval: monthly
       timezone: Australia/Melbourne
     groups:
       npm-minor-and-patch:
@@ -45,8 +48,7 @@ updates:
     directory: /
     target-branch: develop
     schedule:
-      interval: weekly
-      day: monday
+      interval: monthly
       timezone: Australia/Melbourne
     groups:
       actions-minor-and-patch:
@@ -59,8 +61,7 @@ updates:
     directories: [/backend, /frontend]
     target-branch: develop
     schedule:
-      interval: weekly
-      day: monday
+      interval: monthly
       timezone: Australia/Melbourne
     groups:
       docker-minor-and-patch:
@@ -83,8 +84,7 @@ updates:
     directory: /infra/docker
     target-branch: develop
     schedule:
-      interval: weekly
-      day: monday
+      interval: monthly
       timezone: Australia/Melbourne
     groups:
       compose-minor-and-patch:

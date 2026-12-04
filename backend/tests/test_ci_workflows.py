@@ -82,3 +82,103 @@ def test_actions_without_major_tags_are_pinned_to_full_versions() -> None:
             assert re.fullmatch(r"[\w.-]+/[\w.-]+@v\d+\.\d+\.\d+", uses), (
                 f"{name}: {uses} must pin an exact version (no `vN` tag exists)"
             )
+
+
+# --- Actions minutes (#213) --------------------------------------------------
+# The repo is private, so every job is billed, rounded up to a whole minute.
+# These guards keep three cost multipliers from creeping back in.
+
+# Branches that receive promotions. The test workflows run where they gate
+# one: pull requests into these branches, and pushes to them (#215). A pull
+# request into a phase branch is gated by the full local checks instead; the
+# repo stays private until 1.0.0, so every minute spent there is metered.
+PROMOTION_BRANCHES = ["main", "develop"]
+
+# Workflows that run the test suites or build the images.
+TEST_WORKFLOWS = ("ci-backend.yml", "ci-frontend.yml", "compose.yml")
+
+# Every workflow that tests or scans code (close-linked-issues only reacts
+# to merges).
+CODE_WORKFLOWS = (*TEST_WORKFLOWS, "security.yml")
+
+
+def _workflow(name: str) -> dict:
+    """One workflow file, parsed."""
+    parsed: dict = yaml.safe_load((WORKFLOWS / name).read_text())
+    return parsed
+
+
+def _triggers(name: str) -> dict:
+    """The ``on:`` block (PyYAML reads the bare ``on`` key as boolean True)."""
+    workflow = _workflow(name)
+    triggers: dict = workflow.get("on", workflow.get(True))
+    return triggers
+
+
+@pytest.mark.parametrize("name", TEST_WORKFLOWS)
+def test_test_workflows_run_only_where_they_gate_a_promotion(name: str) -> None:
+    """Suites and image builds run on pull requests into ``develop``/``main``.
+
+    An unfiltered ``push`` trigger ran every workflow twice per commit
+    (#213); running them on every phase-branch PR and merge still spent
+    about ten billed minutes per issue (#215).
+    """
+    pull_request = _triggers(name)["pull_request"] or {}
+    assert pull_request.get("branches") == PROMOTION_BRANCHES, name
+
+
+@pytest.mark.parametrize("name", CODE_WORKFLOWS)
+def test_no_workflow_runs_again_on_push(name: str) -> None:
+    """The merge is not tested a second time (#220).
+
+    A pull-request run tests the merge of head into base, which is exactly
+    the tree the merge then puts on the branch. A ``push`` trigger repeated
+    that run and doubled the cost of every promotion. ``workflow_dispatch``
+    stays so a run can still be started by hand.
+    """
+    triggers = _triggers(name)
+    assert "push" not in triggers, f"{name}: push repeats the pull-request run"
+    assert "workflow_dispatch" in triggers, name
+
+
+def test_security_scans_every_pull_request() -> None:
+    """A leaked secret must not wait for a promotion to be found.
+
+    The scan is one short job, so it stays on every pull request whatever
+    its base branch.
+    """
+    assert "branches" not in (_triggers("security.yml")["pull_request"] or {})
+
+
+@pytest.mark.parametrize("name", CODE_WORKFLOWS)
+def test_superseded_pull_request_runs_are_cancelled(name: str) -> None:
+    """A second push to a PR cancels the run for the first.
+
+    Only pull-request runs are cancelled; a scheduled or manual run always
+    finishes.
+    """
+    concurrency = _workflow(name)["concurrency"]
+    assert "github.workflow" in concurrency["group"], name
+    assert "github.ref" in concurrency["group"], name
+    assert concurrency["cancel-in-progress"] == (
+        "${{ github.event_name == 'pull_request' }}"
+    ), name
+
+
+def test_security_scans_share_one_job() -> None:
+    """Three ~15 s scans in three jobs bill three minutes; one job bills one.
+
+    Each scan step still runs when an earlier one fails, so one finding
+    cannot hide another.
+    """
+    jobs = _workflow("security.yml")["jobs"]
+    assert len(jobs) == 1, f"security.yml has {len(jobs)} jobs; keep the scans in one"
+    (job,) = jobs.values()
+    scans = [
+        s
+        for s in job["steps"]
+        if s.get("name") in {"pip-audit", "npm audit", "gitleaks"}
+    ]
+    assert len(scans) == 3, [s.get("name") for s in job["steps"]]
+    for step in scans:
+        assert step.get("if") == "${{ !cancelled() }}", step["name"]

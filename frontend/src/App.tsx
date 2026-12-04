@@ -7,8 +7,9 @@
  *     the Upcoming/Sources/Settings view switch and the Knowledge base
  *     controls. Upcoming only appears when the backend has Gmail enabled.
  *   - Center (`ChatView` / `SettingsPage` / `SourcesPanel` /
- *     `UpcomingPanel`): transcript + composer, settings, the multi-source
- *     dashboard, or the bill-reminder panel (#80).
+ *     `UpcomingPanel` / `IndexedFilesPanel`): transcript + composer,
+ *     settings, the multi-source dashboard, the bill-reminder panel (#80),
+ *     or the read-only Indexed files view (#183).
  *   - Right rail (`ArtifactPanel`): ingest control and artifacts from
  *     folders selected in the active conversation; collapsed to a slim
  *     toggle while the chat has none (`useArtifactPane`).
@@ -23,7 +24,7 @@
  * The shell is deliberately thin: feature state lives in the hooks under
  * `src/hooks/` (`useChat`, `useHealth`, `useSettings`, `useGoogleDrive`,
  * `useSources`, `useReminders`, `useToasts`, `useArtifactPane`,
- * `useSidebarCollapsed`) and the panes are
+ * `useSidebarCollapsed`, `useKnowledge`) and the panes are
  * presentational components.
  * App only owns cross-cutting UI glue — the view switch, the two
  * upload-menu popovers (which both the chat pane and the Drive flow need
@@ -31,17 +32,32 @@
  *
  * Retrieval still searches the shared local pgvector corpus by default,
  * so a new conversation can answer from files ingested in previous
- * conversations. The per-conversation artifact list is a UI memory of
+ * conversations. The Indexed files view (`useKnowledge`) is not polled:
+ * the shell refreshes it when something changes the index (an upload
+ * finishes, a source sync finishes or a source is removed, a wiki compile
+ * finishes) and whenever the view is opened.
+ *
+ * The per-conversation artifact list is a UI memory of
  * what was ingested from that chat, not a hard retrieval boundary. The
  * Sources dashboard is a separate, durable, global concept — connecting a
  * folder there is independent of which chat (if any) is open.
+ *
+ * First run (#207): while `useFirstRun` says the app has nothing indexed
+ * and no chats, the chat pane shows `FirstRunGuide` in place of its empty
+ * state. The shell feeds it `/health`, the knowledge summary and the
+ * shared `IngestPanel`'s status (mirrored through the Artifacts pane), and
+ * its buttons reuse the existing pickers, the Sources view and the
+ * composer, so the guide adds no second upload or chat path.
  */
 import { useEffect, useRef, useState } from "react";
 import { FileText, Menu } from "lucide-react";
 import type { IngestStatus } from "./api/client";
+import { conversationMessageCount } from "./conversationState";
 import { ArtifactPanel } from "./components/ArtifactPanel";
 import { ChatView } from "./components/ChatView";
+import { FirstRunGuide } from "./components/FirstRunGuide";
 import { GoogleDriveModal } from "./components/GoogleDriveModal";
+import { IndexedFilesPanel } from "./components/IndexedFilesPanel";
 import type { IngestPanelHandle } from "./components/IngestPanel";
 import { SettingsPage } from "./components/SettingsPage";
 import { Sidebar } from "./components/Sidebar";
@@ -50,14 +66,17 @@ import { ToastStack } from "./components/ToastStack";
 import { UpcomingPanel } from "./components/UpcomingPanel";
 import { useArtifactPane } from "./hooks/useArtifactPane";
 import { useChat } from "./hooks/useChat";
+import { useFirstRun } from "./hooks/useFirstRun";
 import { useGmail } from "./hooks/useGmail";
 import { GOOGLE_DRIVE_ENABLED, useGoogleDrive } from "./hooks/useGoogleDrive";
 import { useHealth } from "./hooks/useHealth";
+import { useKnowledge } from "./hooks/useKnowledge";
 import { useReminders } from "./hooks/useReminders";
 import { useSettings } from "./hooks/useSettings";
 import { useSidebarCollapsed } from "./hooks/useSidebarCollapsed";
 import { useSources } from "./hooks/useSources";
 import { useToasts } from "./hooks/useToasts";
+import { knowledgeSummaryLine } from "./knowledgeDisplay";
 
 /**
  * Root component. Composes the feature hooks and panes; owns only the
@@ -65,7 +84,7 @@ import { useToasts } from "./hooks/useToasts";
  */
 function App() {
   const [view, setView] = useState<
-    "chat" | "settings" | "sources" | "upcoming"
+    "chat" | "settings" | "sources" | "upcoming" | "knowledge"
   >("chat");
   const [ingestMenuOpen, setIngestMenuOpen] = useState(false);
   const [emptyUploadMenuOpen, setEmptyUploadMenuOpen] = useState(false);
@@ -79,7 +98,9 @@ function App() {
   const { settings, dark, saveSettings, toggleTheme } = useSettings();
   const chat = useChat();
   const toasts = useToasts();
-  const sources = useSources(toasts.pushToast);
+  // Read-only "what is indexed" view (#183); `refresh` is stable.
+  const knowledge = useKnowledge();
+  const sources = useSources(toasts.pushToast, knowledge.refresh);
   // Polls from the shell (not from the panel) so the sidebar badge stays
   // current while the user is in chat.
   const reminders = useReminders(toasts.pushToast);
@@ -89,6 +110,14 @@ function App() {
   // which keeps the experimental feature out of sight until it's confirmed.
   const gmail = useGmail(toasts.pushToast);
   const upcomingEnabled = gmail.status !== null;
+  // Mirrored from the shared IngestPanel for the first-run guide (#207).
+  const [ingestStatus, setIngestStatus] = useState<IngestStatus | null>(null);
+  const firstRun = useFirstRun({
+    knowledgeLoading: knowledge.loading,
+    summary: knowledge.summary,
+    knowledgeError: knowledge.error,
+    hasChats: chat.conversations.some((c) => conversationMessageCount(c) > 0),
+  });
   const artifacts = chat.activeConversation?.artifacts ?? [];
   const artifactPane = useArtifactPane(chat.activeId, artifacts.length);
   const drive = useGoogleDrive(ingestPanelRef, () => {
@@ -98,6 +127,15 @@ function App() {
     setEmptyUploadMenuOpen(false);
     artifactPane.setOpen(true);
   });
+
+  // The index isn't polled: if it failed to load (backend or database down),
+  // re-read it once health says the database is back, so the first-run
+  // guide can see whether anything is indexed.
+  const dbUp = health?.db === true;
+  const { refresh: refreshKnowledge, error: knowledgeError } = knowledge;
+  useEffect(() => {
+    if (dbUp && knowledgeError) void refreshKnowledge();
+  }, [dbUp, knowledgeError, refreshKnowledge]);
 
   // Escape closes the drawer: its backdrop covers the menu button, so
   // keyboard users need a way out that isn't a pointer tap.
@@ -138,6 +176,13 @@ function App() {
     setEmptyUploadMenuOpen(false);
     setIngestMenuOpen(false);
     chat.addArtifact(status);
+    void knowledge.refresh();
+  }
+
+  /** Toggle the Indexed files view; opening it re-reads the index. */
+  function toggleIndexedFiles() {
+    if (view !== "knowledge") void knowledge.refresh();
+    showView(view === "knowledge" ? "chat" : "knowledge");
   }
 
   return (
@@ -177,6 +222,9 @@ function App() {
           onToggleSettings={() => showView(view === "settings" ? "chat" : "settings")}
           onToggleSources={() => showView(view === "sources" ? "chat" : "sources")}
           onToggleUpcoming={() => showView(view === "upcoming" ? "chat" : "upcoming")}
+          onToggleIndexedFiles={toggleIndexedFiles}
+          indexedSummary={knowledge.summary ? knowledgeSummaryLine(knowledge.summary) : null}
+          onWikiFinished={() => void knowledge.refresh()}
           attentionCount={
             reminders.groups.due.length + reminders.groups.needsReview.length
           }
@@ -258,6 +306,13 @@ function App() {
             onClose={() => setView("chat")}
           />
         )}
+        {view === "knowledge" && (
+          <IndexedFilesPanel
+            knowledge={knowledge}
+            theme={settings.theme}
+            onClose={() => setView("chat")}
+          />
+        )}
         {/* If Gmail turns off while Upcoming is open, fall back to chat. */}
         {(view === "chat" || (view === "upcoming" && !upcomingEnabled)) && (
           <ChatView
@@ -281,6 +336,22 @@ function App() {
             onCloseEmptyUploadMenu={() => setEmptyUploadMenuOpen(false)}
             onOpenLocalUploadMenu={openLocalUploadMenu}
             onOpenGoogleDrive={drive.openModal}
+            firstRunGuide={
+              firstRun.visible ? (
+                <FirstRunGuide
+                  health={health}
+                  indexedFiles={knowledge.summary?.files ?? 0}
+                  files={knowledge.files}
+                  ingest={ingestStatus}
+                  theme={settings.theme}
+                  onChooseFolder={() => ingestPanelRef.current?.openFolderPicker()}
+                  onChooseFiles={() => ingestPanelRef.current?.openFilePicker()}
+                  onAddFolderPath={() => showView("sources")}
+                  onUsePrompt={chat.setInput}
+                  onDismiss={firstRun.dismiss}
+                />
+              ) : undefined
+            }
           />
         )}
       </main>
@@ -290,6 +361,7 @@ function App() {
         open={artifactPane.open}
         onOpenChange={artifactPane.setOpen}
         onIngestComplete={handleIngestComplete}
+        onIngestStatusChange={setIngestStatus}
         ingestPanelRef={ingestPanelRef}
         chunkSize={settings.chunkSize}
         chunkOverlap={settings.chunkOverlap}

@@ -60,6 +60,8 @@ function renderSidebar(overrides: Partial<SidebarProps> = {}) {
     onToggleSettings: vi.fn(),
     onToggleSources: vi.fn(),
     onToggleUpcoming: vi.fn(),
+    onToggleIndexedFiles: vi.fn(),
+    indexedSummary: "2 files, 5 passages, wiki not compiled",
     attentionCount: 0,
     upcomingEnabled: true,
     ...overrides,
@@ -403,6 +405,22 @@ describe("Sidebar", () => {
       renderSidebar({ view: "settings", collapsed: true, onToggleCollapsed: vi.fn() });
       expect(screen.getByRole("button", { name: "Settings" })).toHaveAttribute("aria-current", "page");
       expect(screen.getByRole("button", { name: "Sources" })).not.toHaveAttribute("aria-current");
+    });
+
+    it("offers Indexed files in both layouts (#183)", async () => {
+      const props = renderSidebar({ view: "knowledge" });
+      const entry = await screen.findByRole("button", { name: /Indexed files/ });
+      expect(entry).toHaveTextContent("2 files, 5 passages, wiki not compiled");
+      expect(entry).toHaveAttribute("aria-current", "page");
+      await userEvent.click(entry);
+      expect(props.onToggleIndexedFiles).toHaveBeenCalledTimes(1);
+
+      cleanup();
+      const railProps = renderSidebar({ collapsed: true, onToggleCollapsed: vi.fn() });
+      const railEntry = screen.getByRole("button", { name: "Indexed files" });
+      expect(railEntry).toHaveAttribute("title", "Indexed files");
+      await userEvent.click(railEntry);
+      expect(railProps.onToggleIndexedFiles).toHaveBeenCalledTimes(1);
     });
   });
 });

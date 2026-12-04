@@ -114,6 +114,34 @@ describe("useSources", () => {
     expect(result.current.sources).toHaveLength(0);
   });
 
+  it("reports a finished sync and a removal so the indexed files view can refresh (#183)", async () => {
+    const onIndexChanged = vi.fn();
+    vi.spyOn(api, "listSources")
+      .mockResolvedValueOnce({ sources: [source({ status: "syncing" })] })
+      .mockResolvedValue({ sources: [source({ status: "error", error: "gone" })] });
+    vi.spyOn(api, "deleteSource").mockResolvedValue(null);
+
+    const { result } = renderHook(() => useSources(pushToast, onIndexChanged));
+    await waitFor(() => expect(result.current.sources).toHaveLength(1));
+    expect(onIndexChanged).not.toHaveBeenCalled();
+
+    await act(async () => {
+      await result.current.refresh();
+    });
+    // A failed sync can still have removed files, so it counts too.
+    expect(onIndexChanged).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      await result.current.refresh();
+    });
+    expect(onIndexChanged).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      await result.current.deleteSource("source-1");
+    });
+    expect(onIndexChanged).toHaveBeenCalledTimes(2);
+  });
+
   it("toasts once when a source finishes syncing successfully", async () => {
     vi.spyOn(api, "listSources")
       .mockResolvedValueOnce({ sources: [source({ status: "syncing" })] })

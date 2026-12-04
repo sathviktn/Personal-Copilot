@@ -13,6 +13,8 @@ state that family needs (built on :mod:`app.core.jobs` primitives):
 * ``query`` — the grounded RAG query endpoint
 * ``conversations`` — chat history CRUD
 * ``sources`` — durable local-folder / Drive sources and their sync jobs
+* ``knowledge`` — read-only "Indexed files" view: summary, documents,
+  passages (#183; no token, user documents only)
 * ``reminders`` — list bill reminders and apply user actions (#79)
 * ``admin`` — system API: inspect, clear, reset (#161; 404 unless
   ``ADMIN_API_ENABLED``, then token-gated)

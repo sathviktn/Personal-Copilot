@@ -6,16 +6,24 @@
  * Every string here is user-facing, so it names what the controls do —
  * never an internal milestone ("Phase 2" leaked into the UI until #159;
  * `App.test.tsx` now scans the rendered shell for that pattern).
+ *
+ * Indexed files (#183): when the shell passes `onOpenIndexedFiles`, the
+ * panel's first button opens the read-only Indexed files view and shows
+ * its one-line summary. The panel already polls `/wiki/status`, so it is
+ * also where a finished compile is noticed: `onWikiFinished` fires once
+ * each time a compile this panel saw running stops, and the shell uses it
+ * to refresh that view (no second poll loop).
  */
 import {
   BookOpenText,
+  Database,
   Eye,
   EyeOff,
   Link2,
   Loader2,
   RefreshCw,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, ApiError } from "../api/client";
 import type { WatcherStatus, WikiStatus } from "../api/client";
 import { startSequentialPolling } from "../polling";
@@ -32,13 +40,48 @@ function compactStatus(error: string | null, fallback: string): string {
   return error.length > 52 ? `${error.slice(0, 51)}…` : error;
 }
 
+/** Props for {@link KnowledgeBaseControls}; all optional. */
+export interface KnowledgeBaseControlsProps {
+  theme?: ThemeMode;
+  /** One-line summary under the Indexed files button, e.g. "8 files, …". */
+  indexedSummary?: string | null;
+  /** Open the Indexed files view; the button is only shown when given. */
+  onOpenIndexedFiles?: () => void;
+  /** Whether the Indexed files view is showing (`aria-current`). */
+  indexedFilesActive?: boolean;
+  /** Called once each time a wiki compile seen running has finished. */
+  onWikiFinished?: () => void;
+}
+
 /** Sidebar widget for watcher and wiki compiler lifecycle controls. */
-export function KnowledgeBaseControls({ theme = "light" }: { theme?: ThemeMode }) {
+export function KnowledgeBaseControls({
+  theme = "light",
+  indexedSummary = null,
+  onOpenIndexedFiles,
+  indexedFilesActive = false,
+  onWikiFinished,
+}: KnowledgeBaseControlsProps) {
   const dark = theme === "dark";
   const [wiki, setWiki] = useState<WikiStatus | null>(null);
   const [watcher, setWatcher] = useState<WatcherStatus | null>(null);
   const [busy, setBusy] = useState<"wiki" | "watcher" | "google_drive" | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Last wiki state seen, to spot running -> anything else. Refs: the poll
+  // loop below captured the first render, so it must read current values.
+  const lastWikiState = useRef<WikiStatus["state"] | null>(null);
+  const onWikiFinishedRef = useRef(onWikiFinished);
+  useEffect(() => {
+    onWikiFinishedRef.current = onWikiFinished;
+  });
+
+  /** Store a wiki status and report a compile that just finished. */
+  function applyWiki(status: WikiStatus) {
+    if (lastWikiState.current === "running" && status.state !== "running") {
+      onWikiFinishedRef.current?.();
+    }
+    lastWikiState.current = status.state;
+    setWiki(status);
+  }
 
   async function refresh() {
     try {
@@ -46,7 +89,7 @@ export function KnowledgeBaseControls({ theme = "light" }: { theme?: ThemeMode }
         api.wikiStatus(),
         api.watcherStatus(),
       ]);
-      setWiki(wikiStatus);
+      applyWiki(wikiStatus);
       setWatcher(watcherStatus);
       setError(null);
     } catch {
@@ -63,7 +106,7 @@ export function KnowledgeBaseControls({ theme = "light" }: { theme?: ThemeMode }
           api.watcherStatus(),
         ]);
         if (!cancelled) {
-          setWiki(wikiStatus);
+          applyWiki(wikiStatus);
           setWatcher(watcherStatus);
           setError(null);
         }
@@ -145,6 +188,29 @@ export function KnowledgeBaseControls({ theme = "light" }: { theme?: ThemeMode }
       </div>
 
       <div className="space-y-2">
+        {onOpenIndexedFiles && (
+          <button
+            type="button"
+            onClick={onOpenIndexedFiles}
+            aria-current={indexedFilesActive ? "page" : undefined}
+            className={
+              dark
+                ? `flex w-full items-start gap-2 rounded-md border px-3 py-2 text-left text-xs text-neutral-100 hover:border-neutral-500 hover:bg-neutral-800 ${indexedFilesActive ? "border-neutral-500 bg-neutral-800" : "border-neutral-700"}`
+                : `flex w-full items-start gap-2 rounded-md border px-3 py-2 text-left text-xs text-neutral-800 hover:border-neutral-500 ${indexedFilesActive ? "border-neutral-500 bg-neutral-100" : "border-neutral-300"}`
+            }
+          >
+            <Database size={14} className="mt-0.5 shrink-0" />
+            <span className="min-w-0">
+              <span className="block font-medium">Indexed files</span>
+              {/* A space between the blocks keeps the accessible name readable. */}{" "}
+              {indexedSummary && (
+                <span className={dark ? "block text-[11px] text-neutral-400" : "block text-[11px] text-neutral-500"}>
+                  {indexedSummary}
+                </span>
+              )}
+            </span>
+          </button>
+        )}
         <button
           type="button"
           onClick={() => run("compile")}
