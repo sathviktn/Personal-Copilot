@@ -249,8 +249,9 @@ Open **http://localhost:5175**; Vite proxies the API, so the browser only needs 
 cd backend && uv run pytest tests/ -v
 cd frontend && npx vitest run
 
-# golden-set RAG evaluation (slow; needs Ollama + Postgres)
+# golden-set RAG evaluation (slow; needs Ollama + Postgres; see docs/evaluation.md)
 cd backend && uv run pytest -m eval -v
+make eval-retrieval-compare FLAG=HYBRID_SEARCH_ENABLED   # retrieval only, seconds
 
 # lint / typecheck
 cd backend && uv run ruff check . && uv run mypy app
@@ -288,6 +289,9 @@ cd frontend && npm run lint && npm run typecheck
 | `HYDE_ENABLED` | `false` | Embed an LLM-generated hypothetical answer instead of the question (adds one local-LLM round-trip) |
 | `DOCS_FOLDER` | `./workspace` | Ingest-panel default |
 | `ALLOWED_INGEST_ROOTS` | *(empty → `DOCS_FOLDER` + your home dir)* | JSON list of folders `/ingest` and `/sources` may read; anything else (incl. symlink escapes) is `403`. Set it to ingest from e.g. an external drive |
+| `ALLOWED_HOSTS` | `["localhost","127.0.0.1","[::1]","backend"]` | JSON list of host names the API answers to (any port); any other `Host` is `400` (blocks DNS rebinding) |
+| `CORS_ORIGINS` | Vite `:5173`–`:5175` and Compose `:3000`, on `localhost` and `127.0.0.1` | Browser origins allowed to call the API; a write (`POST`/`PUT`/`PATCH`/`DELETE`) from any other `Origin` is `403` |
+| `MAX_UPLOAD_FILE_MB` / `MAX_UPLOAD_FILES` / `MAX_UPLOAD_TOTAL_MB` | `10` / `1000` / `200` | Per file, files per upload, and whole upload request; over the last two is `413`. Bigger folders: add them as a source by path |
 | `GOOGLE_DRIVE_ENABLED` | `false` | Drive routes 404 until you supply your own OAuth app credentials |
 | `GMAIL_ENABLED` | `false` | Gmail bill reminders (experimental); routes 404 until enabled. Reuses the Google OAuth client; see [Proactive bill reminders](#-proactive-bill-reminders) |
 | `REMINDER_LEAD_DAYS` / `REMINDER_TIME_OF_DAY` / `REMINDER_TIMEZONE` | `1` / `09:00` / `Australia/Melbourne` | When a bill reminder surfaces relative to its due date |
@@ -362,6 +366,7 @@ The architecture is grounded in the RAG literature — full annotated bibliograp
 | [Gmail reminders demo](docs/demo-gmail-reminders.md) | Step-by-step manual walkthrough against a test inbox |
 | [Development guide](docs/development-guide.md) | `make setup`, model tiers, env vars, `uv` workflow, `make` targets |
 | [Security & threat model](docs/security.md) | Local single-user assumptions, attack surface, controls, open findings |
+| [Evaluation](docs/evaluation.md) | RAG golden set: tiers, retrieval metrics, comparing a flag on vs off, recorded baseline |
 | [Research & citations](docs/research.md) | Annotated bibliography behind the design |
 | [ADRs](docs/adr/) | The nine decision records behind the current stack |
 

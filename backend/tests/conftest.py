@@ -38,6 +38,16 @@ os.environ.setdefault(
     json.dumps([tempfile.gettempdir(), "/tmp", str(Path.home()), "./workspace"]),
 )
 
+# Host validation (#99): the app answers 400 to any Host outside
+# ALLOWED_HOSTS. Starlette's TestClient sends ``Host: testserver`` and a few
+# tests use ``httpx`` with ``base_url="http://api"``; allow both for the
+# suite on top of the shipped default, so no test hostname ever ships in
+# ``config.py``. ``tests/test_request_guards.py`` checks the real default.
+os.environ.setdefault(
+    "ALLOWED_HOSTS",
+    json.dumps(["localhost", "127.0.0.1", "[::1]", "backend", "testserver", "api"]),
+)
+
 # Local-first applies to the test suite too: DeepEval (golden-set judge)
 # sends anonymous usage telemetry unless opted out, and must read this
 # before it is first imported (its pytest plugin is disabled in addopts for

@@ -50,6 +50,14 @@ router = APIRouter()
 
 UPLOAD_TEMP_PREFIX = "personal-copilot-upload-"
 
+# Form-parser ceiling for ``POST /ingest/upload`` (#101). Starlette stops a
+# multipart form at 1,000 files / 1,000 fields by default with its own 400,
+# which would pre-empt ``MAX_UPLOAD_FILES`` (each file also sends one
+# ``relative_paths`` field). Raised far above any configurable cap so the
+# count check in the route answers with its 413 instead; the request body is
+# already bounded by ``MAX_UPLOAD_TOTAL_MB`` (``app.core.request_guards``).
+UPLOAD_FORM_PART_CEILING = 100_000
+
 
 def _terminal_fields(files: list[dict]) -> dict:
     """Pick the finished job's ``state`` / ``failed`` / ``error`` from its files.
@@ -433,6 +441,23 @@ def _require_valid_chunk_window(
         )
 
 
+def _require_file_count_within_cap(files: list[UploadFile]) -> None:
+    """Reject (413) an upload with more than ``MAX_UPLOAD_FILES`` files (#101).
+
+    Called before the ingest slot is claimed and before the temp folder
+    exists, so a refused upload stages nothing and never shows as running.
+    """
+    if len(files) > settings.max_upload_files:
+        raise HTTPException(
+            status_code=413,
+            detail=(
+                f"This upload has {len(files):,} files; the limit is "
+                f"{settings.max_upload_files:,} (MAX_UPLOAD_FILES). Upload a "
+                "smaller folder, or add it as a source instead."
+            ),
+        )
+
+
 def _claim_ingest_slot(folder_label: str | None) -> None:
     """Mark an ingest as running, or 409 if one is already in progress."""
     if not _ingest_status.start_running(folder_label):
@@ -441,7 +466,13 @@ def _claim_ingest_slot(folder_label: str | None) -> None:
         )
 
 
-@router.post("/ingest/upload")
+@router.post(
+    "/ingest/upload",
+    form_limits={
+        "max_files": UPLOAD_FORM_PART_CEILING,
+        "max_fields": UPLOAD_FORM_PART_CEILING + 16,
+    },
+)
 async def ingest_upload(
     background: BackgroundTasks,
     folder_label: str = Form("Selected folder"),
@@ -454,8 +485,11 @@ async def ingest_upload(
 
     The frontend sends every selected file plus its relative path inside
     the folder. Unsupported formats are reported as failed artifacts so
-    the user can see exactly what was skipped.
+    the user can see exactly what was skipped. More than
+    ``MAX_UPLOAD_FILES`` files is a 413 (#101); the body's total size is
+    capped before this runs, by ``UploadLimitMiddleware``.
     """
+    _require_file_count_within_cap(files)
     _require_valid_chunk_window(chunk_size, chunk_overlap)
     _claim_ingest_slot(folder_label)
     tmp_root = Path(tempfile.mkdtemp(prefix=UPLOAD_TEMP_PREFIX))
