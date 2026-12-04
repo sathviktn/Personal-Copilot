@@ -30,6 +30,11 @@
  * If the stream cannot start at all (older backend, proxy refusing it) the
  * hook silently retries once with the JSON `POST /query`.
  *
+ * Answer traces (#227): the saved assistant turn carries the answer's
+ * `trace_id` (from `done` or the JSON response), which links the backend's
+ * trace to that message so deleting the chat deletes it. Without one
+ * (tracing off, or a stopped answer) the field is simply left out.
+ *
  * Retrieval still searches the shared local pgvector corpus; per-conversation
  * artifacts are a UI memory of what was ingested from that chat, not a hard
  * retrieval boundary.
@@ -461,10 +466,22 @@ export function useChat(): UseChatResult {
         (conversation) => upsertAssistantMessage(conversation, assistantId, fields),
         chatId,
       );
-    const persist = (content: string, sources: QuerySource[]) => {
+    // `traceId` links the answer's trace to the saved message (#227), so
+    // deleting the chat deletes the trace. Null/absent (tracing off, or a
+    // stopped answer that never got `done`) sends no field at all.
+    const persist = (
+      content: string,
+      sources: QuerySource[],
+      traceId?: string | null,
+    ) => {
       if (!backendId) return;
       api
-        .appendMessage(backendId, { role: "assistant", content, sources })
+        .appendMessage(backendId, {
+          role: "assistant",
+          content,
+          sources,
+          ...(traceId ? { trace_id: traceId } : {}),
+        })
         .catch((err) => console.error("Failed to persist assistant message", err));
     };
 
@@ -488,7 +505,7 @@ export function useChat(): UseChatResult {
       );
       // `done` is authoritative: it replaces the streamed text exactly.
       patch({ content: res.answer, sources: res.sources, streaming: false });
-      persist(res.answer, res.sources);
+      persist(res.answer, res.sources, res.trace_id);
     } catch (err) {
       if (isAbortError(err) || controller.signal.aborted) {
         // Stopped: keep what arrived as-is; nothing arrived, nothing to keep.
