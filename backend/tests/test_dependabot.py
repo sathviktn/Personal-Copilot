@@ -57,7 +57,10 @@ def test_version_updates_target_develop_and_are_grouped() -> None:
             f"{name}: phase branches retire; target {TARGET_BRANCH!r} instead"
         )
         assert entry["target-branch"] == TARGET_BRANCH, name
-        assert entry["schedule"]["interval"] == "weekly", name
+        # Monthly (#220): every update PR into develop runs the full suites,
+        # and Actions minutes are metered. New advisories are still reported
+        # weekly by the scheduled Security scan.
+        assert entry["schedule"]["interval"] == "monthly", name
         groups = entry.get("groups", {})
         assert any(
             set(g.get("update-types", [])) == {"minor", "patch"}

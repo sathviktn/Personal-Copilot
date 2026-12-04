@@ -7,13 +7,13 @@
 name: Security
 
 on:
-  # Every pull request, whatever its base branch, and every push to `develop`
-  # or `main`. Unlike the test workflows (#215) the scan stays on phase-branch
-  # pull requests: it is one short job, and a leaked secret must not wait for
-  # a promotion to be found. An unfiltered push trigger scanned each commit
-  # twice (#213).
-  push:
-    branches: ["main", "develop"]
+  # Every pull request, whatever its base branch. Unlike the test workflows
+  # (#215) the scan stays on phase-branch pull requests: it is one short job,
+  # and a leaked secret must not wait for a promotion to be found.
+  #
+  # No `push` trigger (#220): the pull-request run scans the merged tree, so
+  # a push run only repeated it. The weekly schedule and `workflow_dispatch`
+  # cover everything else.
   pull_request:
   schedule:
     - cron: "0 20 * * 0"  # Mondays 06:00/07:00 Melbourne
@@ -23,7 +23,7 @@ permissions:
   contents: read
 
 # One run per workflow and ref. A newer push to a pull request cancels the run
-# for the commit it replaces; runs on long-lived branches always finish (#213).
+# for the commit it replaces; scheduled and manual runs always finish (#213).
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}

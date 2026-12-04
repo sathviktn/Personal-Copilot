@@ -4,8 +4,8 @@ Dependency and secret scanning only help if they run on every change and
 fail the build. These tests parse ``.github/workflows/security.yml`` as YAML
 and pin the contract:
 
-* it runs on every pull request and on every push to ``develop`` or ``main``,
-  with no ``paths:`` filter (a leaked secret or a vulnerable lockfile can
+* it runs on every pull request, whatever its base branch, with no
+  ``paths:`` filter (a leaked secret or a vulnerable lockfile can
   arrive in any file), and on a weekly schedule (new CVEs are published
   against lockfiles that haven't changed). Issue branches are scanned through
   their pull request, once, instead of twice (#213);
@@ -48,14 +48,17 @@ def _all_run_scripts(workflow: dict[Any, Any]) -> str:
     )
 
 
-def test_runs_on_pushes_and_prs_without_path_filters(
+def test_runs_on_every_pr_without_path_filters(
     workflow: dict[Any, Any],
 ) -> None:
-    """Scanning is not skipped for changes outside backend/ or frontend/."""
+    """Scanning is not skipped for changes outside backend/ or frontend/.
+
+    There is no ``push`` trigger: the pull-request run already scanned the
+    merged tree (#220, guarded in ``test_ci_workflows.py``).
+    """
     triggers = _triggers(workflow)
-    for event in ("push", "pull_request"):
-        assert event in triggers
-        assert "paths" not in (triggers[event] or {})
+    assert "pull_request" in triggers
+    assert "paths" not in (triggers["pull_request"] or {})
 
 
 def test_runs_on_a_schedule(workflow: dict[Any, Any]) -> None:
