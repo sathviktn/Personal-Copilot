@@ -6,7 +6,7 @@
 
 No hallucinations. No cloud. No data leaves your machine.
 
-![Status](https://img.shields.io/badge/version-0.8.0-blue)
+![Status](https://img.shields.io/badge/version-0.9.0-blue)
 ![OKF](https://img.shields.io/badge/wiki%20format-OKF-orange)
 ![Phase](https://img.shields.io/badge/phase-3%20retrieval%20quality-brightgreen)
 [![Backend CI](https://github.com/sathviktn/personal-copilot/actions/workflows/ci-backend.yml/badge.svg?branch=develop&event=pull_request)](https://github.com/sathviktn/personal-copilot/actions/workflows/ci-backend.yml)
