@@ -12,12 +12,13 @@
 name: Compose
 
 on:
-  # Pushes are tested only on the long-lived branches. An issue branch is
-  # tested once, through its pull request: an unfiltered push trigger ran
-  # every workflow twice per commit, and the repo's Actions minutes are
-  # metered (#213; guarded by backend/tests/test_ci_workflows.py).
+  # Runs only where it gates a promotion: pull requests into `develop` or
+  # `main`, and pushes to those branches. A pull request into a phase branch
+  # is gated by the full local checks instead (CLAUDE.md "Git Workflow"):
+  # the repo is private until 1.0.0, so Actions minutes are metered (#213,
+  # #215; guarded by backend/tests/test_ci_workflows.py).
   push:
-    branches: ["main", "develop", "phase-*"]
+    branches: ["main", "develop"]
     paths: &image_inputs
       - "infra/docker/**"
       - "backend/Dockerfile"
@@ -31,6 +32,7 @@ on:
       - "frontend/package-lock.json"
       - ".github/workflows/compose.yml"
   pull_request:
+    branches: ["main", "develop"]
     paths: *image_inputs
 
 # One run per workflow and ref. A newer push to a pull request cancels the run

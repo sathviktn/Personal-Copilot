@@ -46,7 +46,7 @@ Design: `docs/proactive-assistant.md`.
 | Testing | Pytest (+ pytest-asyncio, 90% coverage gate) + a small DeepEval golden set; Vitest + Testing Library on the frontend | TDD + lightweight LLM-as-judge eval |
 | Frontend | React 19 + TypeScript + Vite + Tailwind 4 | Production-grade; industry standard in AU |
 | Infra | Docker Compose (ARM64-aware, Ollama on host) | Single-command local stack; no K8s/Terraform (see ADR-007) |
-| CI/CD | GitHub Actions (`ci-backend.yml`, `ci-frontend.yml`, `security.yml`) | CI runs on every PR, and on pushes to `main`/`develop`/`phase-*`, when `backend/**` or `frontend/**` changes; security scans run on the same events without a path filter + weekly. Issue branches are tested once, via their PR (#213: the repo is private and Actions minutes are metered) |
+| CI/CD | GitHub Actions (`ci-backend.yml`, `ci-frontend.yml`, `security.yml`) | Test workflows run only where they gate a promotion: PRs into `develop`/`main` and pushes to those branches, when `backend/**` or `frontend/**` changes. Security scans run on every PR (any base) + pushes to `develop`/`main` + weekly. PRs into a phase branch are gated by the full local checks (#213, #215: the repo is private until 1.0.0 and Actions minutes are metered) |
 
 ***
 
@@ -79,7 +79,7 @@ personal-copilot/
 ├── .github/workflows/
 │   ├── ci-backend.yml               ← ruff + mypy + pytest (pgvector service; Ollama tests skip)
 │   ├── ci-frontend.yml              ← lint + typecheck + vitest + build
-│   └── security.yml                 ← pip-audit (uv.lock) + npm audit (high) + gitleaks (full history), one job; every PR + long-lived-branch push + weekly
+│   └── security.yml                 ← pip-audit (uv.lock) + npm audit (high) + gitleaks (full history), one job; every PR + pushes to develop/main + weekly
 │                                       (pr-review.yml is a local-only experiment and is gitignored)
 ├── scripts/
 │   ├── dev-backend.sh               ← checks Ollama, starts Postgres, uv sync, ruff, pytest, then uvicorn
@@ -457,6 +457,11 @@ issue branch ──PR──▶ phase-N ──PR──▶ develop ──PR──�
 - **Commits** follow Conventional Commits and reference the issue (e.g. `feat: add alembic baseline migration (#29)`).
 - **PRs** say `Closes #N`. GitHub only honours that on `main`; `.github/workflows/close-linked-issues.yml`
   closes the issue when the PR merges into any other branch.
+- **CI and the local gate (#215):** the repo is private until 1.0.0, so Actions minutes are metered. A PR into a
+  phase branch gets only the Security scan from CI. Before merging one, run the full local checks (backend:
+  `ruff check`, `ruff format --check`, `mypy`, the whole `pytest` suite; frontend: lint, typecheck, test, build)
+  and state the results in the PR body. Push once per PR, never work-in-progress. The full test workflows run on
+  promotion PRs (`phase-N` → `develop` → `main`); batch promotions to one per milestone.
 - **Merge methods:** issue PRs → phase branch: squash is fine. **Promotion PRs (`phase-N` → `develop`,
   `develop` → `main`): always "Create a merge commit", never squash.** Squashing rewrites history, so the
   next promotion would show duplicate diffs and conflicts.
