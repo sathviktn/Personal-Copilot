@@ -125,7 +125,11 @@ def _workflow() -> dict[str, Any]:
 
 
 def test_compose_workflow_runs_when_image_inputs_change() -> None:
-    """Push and PR triggers cover every file that goes into either image."""
+    """The PR trigger covers every file that goes into either image.
+
+    There is no ``push`` trigger: the pull-request run already tests the
+    merged tree (#220).
+    """
     triggers = _workflow()[True]
     expected = {
         "infra/docker/**",
@@ -140,8 +144,7 @@ def test_compose_workflow_runs_when_image_inputs_change() -> None:
         "frontend/package-lock.json",
         ".github/workflows/compose.yml",
     }
-    for event in ("push", "pull_request"):
-        assert expected <= set(triggers[event]["paths"]), event
+    assert expected <= set(triggers["pull_request"]["paths"])
 
 
 def test_compose_workflow_validates_config_builds_and_smoke_tests() -> None:
