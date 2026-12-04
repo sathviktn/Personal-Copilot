@@ -3,7 +3,14 @@
 The upgrade backlog (Node 20 EOL, 23 npm advisories, unpinned images) built
 up silently because nothing proposed updates. These tests fail if a
 manifest type is added to the repo without Dependabot coverage, or if
-version-update PRs stop targeting the current phase branch.
+version-update PRs target anything but ``develop``.
+
+Why ``develop`` and not the phase branch (#173): Dependabot only reads this
+file on the default branch, and a per-phase target had to be bumped by hand
+at every phase start. It was not, so nine PRs piled up against a retired
+``phase-2`` while an earlier version of this test stayed green: it compared
+the config with a constant defined right here, and both went stale together.
+``develop`` is permanent, so there is nothing to bump and nothing to forget.
 """
 
 from pathlib import Path
@@ -12,7 +19,8 @@ import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CONFIG = REPO_ROOT / ".github" / "dependabot.yml"
-CURRENT_PHASE_BRANCH = "phase-2"  # keep in sync with CLAUDE.md "Git Workflow"
+# The permanent integration branch; never a ``phase-*`` branch (see module docstring).
+TARGET_BRANCH = "develop"
 
 # ecosystem -> directories that hold its manifests in this repo
 EXPECTED = {
@@ -41,11 +49,14 @@ def test_every_manifest_ecosystem_is_covered() -> None:
     assert covered == sorted((eco, d) for eco, dirs in EXPECTED.items() for d in dirs)
 
 
-def test_version_updates_target_phase_branch_and_are_grouped() -> None:
-    """PRs follow the branch flow and batch minor/patch bumps per ecosystem."""
+def test_version_updates_target_develop_and_are_grouped() -> None:
+    """PRs go to the permanent branch and batch minor/patch bumps per ecosystem."""
     for entry in _updates():
         name = entry["package-ecosystem"]
-        assert entry["target-branch"] == CURRENT_PHASE_BRANCH, name
+        assert not entry["target-branch"].startswith("phase-"), (
+            f"{name}: phase branches retire; target {TARGET_BRANCH!r} instead"
+        )
+        assert entry["target-branch"] == TARGET_BRANCH, name
         assert entry["schedule"]["interval"] == "weekly", name
         groups = entry.get("groups", {})
         assert any(

@@ -435,8 +435,10 @@ issue branch ──PR──▶ phase-N ──PR──▶ develop ──PR──�
 
 - **Branches:** `main` = released code only (tags `vX.Y.Z`, latest `v0.6.0`). `develop` = integration
   of finished phases. `phase-N` = the current phase. `phase-1` is a frozen snapshot.
-- **Current phase branch: `phase-3`** (milestone M5: proactive assistant; cut from `develop` at v0.6.0).
-  `phase-2` (milestones M2–M4: upgrades, security, Phase 2 polish) is finished and merged.
+- **Current phase branch: `phase-4`** (milestone M5.5: core polish, v0.7; cut from `develop` after M5).
+  `phase-3` (M5: proactive assistant) and `phase-2` (M2–M4) are finished and merged into `develop`.
+- **Dependabot** version updates target `develop`, never a phase branch (#173); after merging one,
+  merge `develop` down into the current phase branch (back-merge rule below).
 - **One issue per branch**, cut from the current phase branch, named `<issue-number>-short-name`
   (e.g. `29-alembic-migrations`). PR it back into that phase branch.
 - **Commits** follow Conventional Commits and reference the issue (e.g. `feat: add alembic baseline migration (#29)`).
