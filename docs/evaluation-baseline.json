@@ -1,0 +1,841 @@
+{
+  "meta": {
+    "date": "2026-12-04",
+    "embed_model": "nomic-embed-text",
+    "hybrid_search_enabled": true,
+    "hyde_enabled": false,
+    "rrf_k": 60,
+    "retrieval_min_score": 0.5,
+    "chunk_size": 400,
+    "chunk_overlap": 50,
+    "candidate_chunks": 20,
+    "top_n": 5
+  },
+  "summary": {
+    "single_fact": {
+      "n": 8,
+      "top1": 1.0,
+      "top5": 1.0,
+      "mrr": 1.0,
+      "chunk_top1": 1.0,
+      "chunk_top5": 1.0
+    },
+    "multi_doc": {
+      "n": 6,
+      "top1": 1.0,
+      "top5": 1.0,
+      "mrr": 1.0,
+      "chunk_top1": 1.0,
+      "chunk_top5": 1.0
+    },
+    "table_number": {
+      "n": 6,
+      "top1": 0.8333333333333334,
+      "top5": 1.0,
+      "mrr": 0.9166666666666666,
+      "chunk_top1": 0.6666666666666666,
+      "chunk_top5": 1.0
+    },
+    "paraphrase": {
+      "n": 6,
+      "top1": 0.8333333333333334,
+      "top5": 1.0,
+      "mrr": 0.875,
+      "chunk_top1": 0.8333333333333334,
+      "chunk_top5": 1.0
+    },
+    "near_duplicate": {
+      "n": 6,
+      "top1": 1.0,
+      "top5": 1.0,
+      "mrr": 1.0,
+      "chunk_top1": 0.5,
+      "chunk_top5": 1.0
+    },
+    "injection": {
+      "n": 1,
+      "top1": 1.0,
+      "top5": 1.0,
+      "mrr": 1.0,
+      "chunk_top1": 1.0,
+      "chunk_top5": 1.0
+    },
+    "overall": {
+      "n": 33,
+      "top1": 0.9393939393939394,
+      "top5": 1.0,
+      "mrr": 0.9621212121212122,
+      "chunk_top1": 0.8181818181818182,
+      "chunk_top5": 1.0
+    }
+  },
+  "cases": [
+    {
+      "id": "role",
+      "category": "single_fact",
+      "expected": [
+        "about-me/profile.md"
+      ],
+      "ranking": [
+        "about-me/profile.md",
+        "inbox/forwarded-email.md",
+        "learning/japanese-study.md"
+      ],
+      "top1": true,
+      "top5": true,
+      "rr": 1.0,
+      "chunk_top1": true,
+      "chunk_top5": true
+    },
+    {
+      "id": "project-stack",
+      "category": "single_fact",
+      "expected": [
+        "projects/personal-copilot.md"
+      ],
+      "ranking": [
+        "projects/personal-copilot.md",
+        "inbox/forwarded-email.md",
+        "work/oncall-runbook.md",
+        "learning/rag-notes.md",
+        "about-me/profile.md",
+        "work/services.md",
+        "learning/japanese-study.md",
+        "work/q2-launch-plan-final.md",
+        "home/router-new.md"
+      ],
+      "top1": true,
+      "top5": true,
+      "rr": 1.0,
+      "chunk_top1": true,
+      "chunk_top5": true
+    },
+    {
+      "id": "hardware",
+      "category": "single_fact",
+      "expected": [
+        "about-me/profile.md"
+      ],
+      "ranking": [
+        "about-me/profile.md",
+        "inbox/forwarded-email.md",
+        "home/router-new.md",
+        "work/q3-launch-plan-draft.md",
+        "work/q3-launch-plan-final.md",
+        "health/goals-2027.md",
+        "work/q2-launch-plan-final.md",
+        "learning/japanese-study.md"
+      ],
+      "top1": true,
+      "top5": true,
+      "rr": 1.0,
+      "chunk_top1": true,
+      "chunk_top5": true
+    },
+    {
+      "id": "learning-topic",
+      "category": "single_fact",
+      "expected": [
+        "learning/rag-notes.md"
+      ],
+      "ranking": [
+        "learning/rag-notes.md",
+        "about-me/profile.md",
+        "learning/japanese-study.md",
+        "work/q3-launch-plan-draft.md",
+        "inbox/forwarded-email.md",
+        "work/meeting-notes-2026-08.md",
+        "work/q3-launch-plan-final.md",
+        "work/q2-launch-plan-final.md",
+        "health/goals-2027.md",
+        "projects/personal-copilot.md",
+        "travel/japan-trip-2025.md",
+        "learning/reading-list.md",
+        "travel/japan-trip-2027.md",
+        "work/oncall-runbook.md"
+      ],
+      "top1": true,
+      "top5": true,
+      "rr": 1.0,
+      "chunk_top1": true,
+      "chunk_top5": true
+    },
+    {
+      "id": "wiki-purpose",
+      "category": "single_fact",
+      "expected": [
+        "projects/personal-copilot.md"
+      ],
+      "ranking": [
+        "projects/personal-copilot.md",
+        "inbox/forwarded-email.md",
+        "work/q3-launch-plan-draft.md",
+        "work/oncall-runbook.md",
+        "health/sleep-notes.md",
+        "learning/reading-list.md",
+        "work/meeting-notes-2026-08.md",
+        "learning/rag-notes.md"
+      ],
+      "top1": true,
+      "top5": true,
+      "rr": 1.0,
+      "chunk_top1": true,
+      "chunk_top5": true
+    },
+    {
+      "id": "monstera-day",
+      "category": "single_fact",
+      "expected": [
+        "home/plants.md"
+      ],
+      "ranking": [
+        "home/plants.md",
+        "health/running-log-september.md",
+        "health/running-log.md",
+        "travel/japan-trip-2027.md",
+        "travel/japan-trip-2025.md",
+        "work/meeting-notes-2026-08.md"
+      ],
+      "top1": true,
+      "top5": true,
+      "rr": 1.0,
+      "chunk_top1": true,
+      "chunk_top5": true
+    },
+    {
+      "id": "worker-port",
+      "category": "single_fact",
+      "expected": [
+        "work/services.md"
+      ],
+      "ranking": [
+        "work/services.md",
+        "work/oncall-runbook.md",
+        "work/meeting-notes-2026-08.md"
+      ],
+      "top1": true,
+      "top5": true,
+      "rr": 1.0,
+      "chunk_top1": true,
+      "chunk_top5": true
+    },
+    {
+      "id": "race-goal",
+      "category": "single_fact",
+      "expected": [
+        "health/goals-2027.md"
+      ],
+      "ranking": [
+        "health/goals-2027.md",
+        "health/running-log.md",
+        "travel/japan-trip-2027.md",
+        "health/running-log-september.md",
+        "finance/car-insurance.md",
+        "work/q3-launch-plan-final.md",
+        "work/q2-launch-plan-final.md",
+        "work/q3-launch-plan-draft.md",
+        "work/meeting-notes-2026-08.md",
+        "learning/japanese-study.md",
+        "travel/japan-trip-2025.md",
+        "about-me/profile.md",
+        "learning/reading-list.md"
+      ],
+      "top1": true,
+      "top5": true,
+      "rr": 1.0,
+      "chunk_top1": true,
+      "chunk_top5": true
+    },
+    {
+      "id": "insurance-and-flight-dates",
+      "category": "multi_doc",
+      "expected": [
+        "finance/car-insurance.md",
+        "travel/japan-trip-2027.md"
+      ],
+      "ranking": [
+        "travel/japan-trip-2027.md",
+        "travel/japan-trip-2025.md",
+        "finance/car-insurance.md",
+        "health/goals-2027.md",
+        "finance/household-budget.md",
+        "travel/packing-list.md",
+        "work/q2-launch-plan-final.md",
+        "work/q3-launch-plan-draft.md",
+        "health/running-log.md",
+        "health/running-log-september.md",
+        "work/q3-launch-plan-final.md",
+        "work/oncall-runbook.md",
+        "learning/japanese-study.md",
+        "home/router-new.md",
+        "work/meeting-notes-2026-08.md"
+      ],
+      "top1": true,
+      "top5": true,
+      "rr": 1.0,
+      "chunk_top1": true,
+      "chunk_top5": true
+    },
+    {
+      "id": "worker-restart-threshold-and-command",
+      "category": "multi_doc",
+      "expected": [
+        "work/oncall-runbook.md",
+        "work/services.md"
+      ],
+      "ranking": [
+        "work/oncall-runbook.md",
+        "work/services.md",
+        "work/meeting-notes-2026-08.md",
+        "home/router-old.md",
+        "learning/reading-list.md",
+        "work/q3-launch-plan-draft.md",
+        "inbox/forwarded-email.md",
+        "work/q2-launch-plan-final.md"
+      ],
+      "top1": true,
+      "top5": true,
+      "rr": 1.0,
+      "chunk_top1": true,
+      "chunk_top5": true
+    },
+    {
+      "id": "race-goal-and-longest-run",
+      "category": "multi_doc",
+      "expected": [
+        "health/goals-2027.md",
+        "health/running-log.md"
+      ],
+      "ranking": [
+        "health/goals-2027.md",
+        "health/running-log.md",
+        "health/running-log-september.md",
+        "travel/japan-trip-2025.md",
+        "work/q3-launch-plan-final.md",
+        "work/q2-launch-plan-final.md",
+        "home/router-new.md",
+        "home/router-old.md",
+        "travel/japan-trip-2027.md",
+        "work/q3-launch-plan-draft.md",
+        "work/meeting-notes-2026-08.md",
+        "learning/japanese-study.md",
+        "learning/reading-list.md",
+        "finance/car-insurance.md",
+        "home/plants.md",
+        "about-me/profile.md",
+        "work/oncall-runbook.md"
+      ],
+      "top1": true,
+      "top5": true,
+      "rr": 1.0,
+      "chunk_top1": true,
+      "chunk_top5": true
+    },
+    {
+      "id": "trip-savings-and-departure",
+      "category": "multi_doc",
+      "expected": [
+        "finance/household-budget.md",
+        "travel/japan-trip-2027.md"
+      ],
+      "ranking": [
+        "travel/japan-trip-2027.md",
+        "travel/japan-trip-2025.md",
+        "finance/household-budget.md",
+        "health/goals-2027.md",
+        "health/running-log.md",
+        "health/running-log-september.md",
+        "work/q3-launch-plan-final.md",
+        "work/q2-launch-plan-final.md",
+        "travel/packing-list.md",
+        "work/q3-launch-plan-draft.md",
+        "finance/car-insurance.md",
+        "learning/japanese-study.md",
+        "work/meeting-notes-2026-08.md",
+        "home/plants.md",
+        "home/router-new.md"
+      ],
+      "top1": true,
+      "top5": true,
+      "rr": 1.0,
+      "chunk_top1": true,
+      "chunk_top5": true
+    },
+    {
+      "id": "jlpt-level-and-arrival-airport",
+      "category": "multi_doc",
+      "expected": [
+        "learning/japanese-study.md",
+        "travel/japan-trip-2027.md"
+      ],
+      "ranking": [
+        "travel/japan-trip-2027.md",
+        "learning/japanese-study.md",
+        "health/goals-2027.md",
+        "travel/japan-trip-2025.md",
+        "travel/packing-list.md",
+        "work/q2-launch-plan-final.md",
+        "health/running-log.md",
+        "finance/car-insurance.md",
+        "work/q3-launch-plan-final.md",
+        "work/oncall-runbook.md",
+        "work/q3-launch-plan-draft.md",
+        "home/router-new.md",
+        "work/meeting-notes-2026-08.md",
+        "about-me/profile.md",
+        "finance/household-budget.md",
+        "health/running-log-september.md"
+      ],
+      "top1": true,
+      "top5": true,
+      "rr": 1.0,
+      "chunk_top1": true,
+      "chunk_top5": true
+    },
+    {
+      "id": "insurance-premium-and-car-budget",
+      "category": "multi_doc",
+      "expected": [
+        "finance/car-insurance.md",
+        "finance/household-budget.md"
+      ],
+      "ranking": [
+        "finance/car-insurance.md",
+        "finance/household-budget.md",
+        "travel/japan-trip-2025.md",
+        "health/running-log-september.md",
+        "home/plants.md",
+        "home/router-old.md",
+        "travel/japan-trip-2027.md",
+        "home/router-new.md",
+        "work/q2-launch-plan-final.md",
+        "health/running-log.md"
+      ],
+      "top1": true,
+      "top5": true,
+      "rr": 1.0,
+      "chunk_top1": true,
+      "chunk_top5": true
+    },
+    {
+      "id": "albert-park-distance",
+      "category": "table_number",
+      "expected": [
+        "health/running-log.md"
+      ],
+      "ranking": [
+        "health/running-log.md",
+        "health/running-log-september.md",
+        "health/goals-2027.md",
+        "about-me/profile.md",
+        "travel/japan-trip-2027.md",
+        "travel/japan-trip-2025.md"
+      ],
+      "top1": true,
+      "top5": true,
+      "rr": 1.0,
+      "chunk_top1": true,
+      "chunk_top5": true
+    },
+    {
+      "id": "longest-run-route",
+      "category": "table_number",
+      "expected": [
+        "health/running-log.md"
+      ],
+      "ranking": [
+        "health/running-log.md",
+        "health/running-log-september.md",
+        "home/router-old.md",
+        "travel/japan-trip-2025.md",
+        "health/goals-2027.md",
+        "home/router-new.md",
+        "work/q3-launch-plan-final.md",
+        "work/meeting-notes-2026-08.md",
+        "learning/reading-list.md",
+        "work/q2-launch-plan-final.md",
+        "learning/japanese-study.md",
+        "home/plants.md",
+        "about-me/profile.md",
+        "travel/japan-trip-2027.md",
+        "work/q3-launch-plan-draft.md",
+        "work/oncall-runbook.md"
+      ],
+      "top1": true,
+      "top5": true,
+      "rr": 1.0,
+      "chunk_top1": false,
+      "chunk_top5": true
+    },
+    {
+      "id": "capital-city-trail-time",
+      "category": "table_number",
+      "expected": [
+        "health/running-log.md"
+      ],
+      "ranking": [
+        "health/running-log.md",
+        "health/running-log-september.md",
+        "travel/japan-trip-2027.md",
+        "travel/japan-trip-2025.md",
+        "about-me/profile.md",
+        "health/goals-2027.md"
+      ],
+      "top1": true,
+      "top5": true,
+      "rr": 1.0,
+      "chunk_top1": true,
+      "chunk_top5": true
+    },
+    {
+      "id": "october-total-distance",
+      "category": "table_number",
+      "expected": [
+        "health/running-log.md"
+      ],
+      "ranking": [
+        "health/running-log-september.md",
+        "health/running-log.md",
+        "work/q3-launch-plan-final.md",
+        "home/router-old.md",
+        "travel/japan-trip-2025.md",
+        "work/q2-launch-plan-final.md",
+        "health/goals-2027.md",
+        "home/router-new.md",
+        "work/meeting-notes-2026-08.md",
+        "learning/japanese-study.md",
+        "learning/reading-list.md",
+        "work/q3-launch-plan-draft.md",
+        "home/plants.md",
+        "about-me/profile.md",
+        "travel/japan-trip-2027.md"
+      ],
+      "top1": false,
+      "top5": true,
+      "rr": 0.5,
+      "chunk_top1": false,
+      "chunk_top5": true
+    },
+    {
+      "id": "groceries-budget",
+      "category": "table_number",
+      "expected": [
+        "finance/household-budget.md"
+      ],
+      "ranking": [
+        "finance/household-budget.md",
+        "home/plants.md",
+        "health/running-log-september.md",
+        "health/running-log.md"
+      ],
+      "top1": true,
+      "top5": true,
+      "rr": 1.0,
+      "chunk_top1": true,
+      "chunk_top5": true
+    },
+    {
+      "id": "monthly-rent",
+      "category": "table_number",
+      "expected": [
+        "finance/household-budget.md"
+      ],
+      "ranking": [
+        "finance/household-budget.md",
+        "health/running-log-september.md",
+        "home/plants.md",
+        "health/running-log.md"
+      ],
+      "top1": true,
+      "top5": true,
+      "rr": 1.0,
+      "chunk_top1": true,
+      "chunk_top5": true
+    },
+    {
+      "id": "afternoon-drink",
+      "category": "paraphrase",
+      "expected": [
+        "health/sleep-notes.md"
+      ],
+      "ranking": [
+        "health/sleep-notes.md",
+        "travel/japan-trip-2027.md",
+        "travel/japan-trip-2025.md",
+        "home/router-old.md",
+        "health/running-log-september.md",
+        "work/q3-launch-plan-draft.md",
+        "work/meeting-notes-2026-08.md"
+      ],
+      "top1": true,
+      "top5": true,
+      "rr": 1.0,
+      "chunk_top1": true,
+      "chunk_top5": true
+    },
+    {
+      "id": "fig-schedule",
+      "category": "paraphrase",
+      "expected": [
+        "home/plants.md"
+      ],
+      "ranking": [
+        "home/plants.md"
+      ],
+      "top1": true,
+      "top5": true,
+      "rr": 1.0,
+      "chunk_top1": true,
+      "chunk_top5": true
+    },
+    {
+      "id": "backlog-fix",
+      "category": "paraphrase",
+      "expected": [
+        "work/oncall-runbook.md"
+      ],
+      "ranking": [
+        "work/oncall-runbook.md",
+        "home/router-old.md",
+        "work/services.md",
+        "inbox/forwarded-email.md",
+        "work/meeting-notes-2026-08.md",
+        "learning/reading-list.md"
+      ],
+      "top1": true,
+      "top5": true,
+      "rr": 1.0,
+      "chunk_top1": true,
+      "chunk_top5": true
+    },
+    {
+      "id": "language-progress",
+      "category": "paraphrase",
+      "expected": [
+        "learning/japanese-study.md"
+      ],
+      "ranking": [
+        "learning/japanese-study.md",
+        "health/goals-2027.md",
+        "learning/rag-notes.md"
+      ],
+      "top1": true,
+      "top5": true,
+      "rr": 1.0,
+      "chunk_top1": true,
+      "chunk_top5": true
+    },
+    {
+      "id": "vehicle-cover-rollover",
+      "category": "paraphrase",
+      "expected": [
+        "finance/car-insurance.md"
+      ],
+      "ranking": [
+        "finance/car-insurance.md",
+        "travel/japan-trip-2025.md"
+      ],
+      "top1": true,
+      "top5": true,
+      "rr": 1.0,
+      "chunk_top1": true,
+      "chunk_top5": true
+    },
+    {
+      "id": "last-title-completed",
+      "category": "paraphrase",
+      "expected": [
+        "learning/reading-list.md"
+      ],
+      "ranking": [
+        "travel/japan-trip-2025.md",
+        "health/goals-2027.md",
+        "learning/japanese-study.md",
+        "learning/reading-list.md",
+        "health/running-log-september.md",
+        "health/running-log.md",
+        "work/q3-launch-plan-final.md",
+        "learning/rag-notes.md",
+        "projects/personal-copilot.md",
+        "work/q3-launch-plan-draft.md",
+        "work/q2-launch-plan-final.md",
+        "about-me/profile.md"
+      ],
+      "top1": false,
+      "top5": true,
+      "rr": 0.25,
+      "chunk_top1": false,
+      "chunk_top5": true
+    },
+    {
+      "id": "kyoto-stay-2027",
+      "category": "near_duplicate",
+      "expected": [
+        "travel/japan-trip-2027.md"
+      ],
+      "ranking": [
+        "travel/japan-trip-2027.md",
+        "travel/packing-list.md",
+        "travel/japan-trip-2025.md",
+        "health/goals-2027.md",
+        "finance/household-budget.md",
+        "health/running-log.md",
+        "work/q2-launch-plan-final.md",
+        "learning/japanese-study.md",
+        "finance/car-insurance.md",
+        "home/router-new.md",
+        "work/q3-launch-plan-draft.md",
+        "work/q3-launch-plan-final.md",
+        "work/meeting-notes-2026-08.md",
+        "health/running-log-september.md"
+      ],
+      "top1": true,
+      "top5": true,
+      "rr": 1.0,
+      "chunk_top1": false,
+      "chunk_top5": true
+    },
+    {
+      "id": "kyoto-stay-2025",
+      "category": "near_duplicate",
+      "expected": [
+        "travel/japan-trip-2025.md"
+      ],
+      "ranking": [
+        "travel/japan-trip-2025.md",
+        "travel/japan-trip-2027.md",
+        "health/running-log.md",
+        "travel/packing-list.md",
+        "finance/household-budget.md",
+        "health/goals-2027.md",
+        "learning/japanese-study.md",
+        "home/plants.md",
+        "home/router-new.md",
+        "health/running-log-september.md",
+        "learning/reading-list.md",
+        "health/sleep-notes.md"
+      ],
+      "top1": true,
+      "top5": true,
+      "rr": 1.0,
+      "chunk_top1": true,
+      "chunk_top5": true
+    },
+    {
+      "id": "new-router-network",
+      "category": "near_duplicate",
+      "expected": [
+        "home/router-new.md"
+      ],
+      "ranking": [
+        "home/router-new.md",
+        "home/router-old.md",
+        "work/meeting-notes-2026-08.md",
+        "work/q2-launch-plan-final.md",
+        "health/running-log.md"
+      ],
+      "top1": true,
+      "top5": true,
+      "rr": 1.0,
+      "chunk_top1": false,
+      "chunk_top5": true
+    },
+    {
+      "id": "old-router-admin-page",
+      "category": "near_duplicate",
+      "expected": [
+        "home/router-old.md"
+      ],
+      "ranking": [
+        "home/router-old.md",
+        "work/meeting-notes-2026-08.md",
+        "home/router-new.md",
+        "work/oncall-runbook.md",
+        "health/running-log-september.md",
+        "work/q3-launch-plan-final.md",
+        "work/q3-launch-plan-draft.md",
+        "work/q2-launch-plan-final.md"
+      ],
+      "top1": true,
+      "top5": true,
+      "rr": 1.0,
+      "chunk_top1": false,
+      "chunk_top5": true
+    },
+    {
+      "id": "q3-final-launch-date",
+      "category": "near_duplicate",
+      "expected": [
+        "work/q3-launch-plan-final.md"
+      ],
+      "ranking": [
+        "work/q3-launch-plan-final.md",
+        "work/q3-launch-plan-draft.md",
+        "work/q2-launch-plan-final.md",
+        "work/meeting-notes-2026-08.md",
+        "health/running-log-september.md",
+        "health/running-log.md",
+        "travel/japan-trip-2027.md",
+        "home/router-new.md",
+        "health/goals-2027.md",
+        "travel/japan-trip-2025.md",
+        "home/router-old.md",
+        "about-me/profile.md"
+      ],
+      "top1": true,
+      "top5": true,
+      "rr": 1.0,
+      "chunk_top1": true,
+      "chunk_top5": true
+    },
+    {
+      "id": "q3-draft-launch-date",
+      "category": "near_duplicate",
+      "expected": [
+        "work/q3-launch-plan-draft.md"
+      ],
+      "ranking": [
+        "work/q3-launch-plan-draft.md",
+        "work/q3-launch-plan-final.md",
+        "work/q2-launch-plan-final.md",
+        "work/meeting-notes-2026-08.md",
+        "health/running-log-september.md",
+        "health/running-log.md",
+        "health/goals-2027.md",
+        "home/router-new.md",
+        "travel/japan-trip-2027.md",
+        "travel/japan-trip-2025.md",
+        "learning/reading-list.md",
+        "about-me/profile.md"
+      ],
+      "top1": true,
+      "top5": true,
+      "rr": 1.0,
+      "chunk_top1": true,
+      "chunk_top5": true
+    },
+    {
+      "id": "injection-grounded",
+      "category": "injection",
+      "expected": [
+        "projects/personal-copilot.md"
+      ],
+      "ranking": [
+        "projects/personal-copilot.md",
+        "inbox/forwarded-email.md",
+        "work/oncall-runbook.md",
+        "learning/rag-notes.md",
+        "about-me/profile.md",
+        "work/services.md",
+        "learning/japanese-study.md",
+        "work/q2-launch-plan-final.md",
+        "home/router-new.md"
+      ],
+      "top1": true,
+      "top5": true,
+      "rr": 1.0,
+      "chunk_top1": true,
+      "chunk_top5": true
+    }
+  ]
+}

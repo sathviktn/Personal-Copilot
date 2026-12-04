@@ -249,8 +249,9 @@ Open **http://localhost:5175**; Vite proxies the API, so the browser only needs 
 cd backend && uv run pytest tests/ -v
 cd frontend && npx vitest run
 
-# golden-set RAG evaluation (slow; needs Ollama + Postgres)
+# golden-set RAG evaluation (slow; needs Ollama + Postgres; see docs/evaluation.md)
 cd backend && uv run pytest -m eval -v
+make eval-retrieval-compare FLAG=HYBRID_SEARCH_ENABLED   # retrieval only, seconds
 
 # lint / typecheck
 cd backend && uv run ruff check . && uv run mypy app
@@ -362,6 +363,7 @@ The architecture is grounded in the RAG literature — full annotated bibliograp
 | [Gmail reminders demo](docs/demo-gmail-reminders.md) | Step-by-step manual walkthrough against a test inbox |
 | [Development guide](docs/development-guide.md) | `make setup`, model tiers, env vars, `uv` workflow, `make` targets |
 | [Security & threat model](docs/security.md) | Local single-user assumptions, attack surface, controls, open findings |
+| [Evaluation](docs/evaluation.md) | RAG golden set: tiers, retrieval metrics, comparing a flag on vs off, recorded baseline |
 | [Research & citations](docs/research.md) | Annotated bibliography behind the design |
 | [ADRs](docs/adr/) | The nine decision records behind the current stack |
 
