@@ -17,10 +17,13 @@
  * from a top bar's menu button, and below `xl` the open Artifacts pane
  * overlays the chat, so the transcript and composer keep the full width
  * at tablet (~800 px) and phone (~390 px) sizes without horizontal scroll.
+ * From `lg` up the sidebar can collapse to an icon rail (#186,
+ * `useSidebarCollapsed`); the drawer below `lg` always shows it in full.
  *
  * The shell is deliberately thin: feature state lives in the hooks under
  * `src/hooks/` (`useChat`, `useHealth`, `useSettings`, `useGoogleDrive`,
- * `useSources`, `useReminders`, `useToasts`) and the panes are
+ * `useSources`, `useReminders`, `useToasts`, `useArtifactPane`,
+ * `useSidebarCollapsed`) and the panes are
  * presentational components.
  * App only owns cross-cutting UI glue — the view switch, the two
  * upload-menu popovers (which both the chat pane and the Drive flow need
@@ -52,6 +55,7 @@ import { GOOGLE_DRIVE_ENABLED, useGoogleDrive } from "./hooks/useGoogleDrive";
 import { useHealth } from "./hooks/useHealth";
 import { useReminders } from "./hooks/useReminders";
 import { useSettings } from "./hooks/useSettings";
+import { useSidebarCollapsed } from "./hooks/useSidebarCollapsed";
 import { useSources } from "./hooks/useSources";
 import { useToasts } from "./hooks/useToasts";
 
@@ -68,6 +72,8 @@ function App() {
   const ingestPanelRef = useRef<IngestPanelHandle | null>(null);
   // Small-screen sidebar drawer; ignored (always shown) from `lg` up.
   const [navOpen, setNavOpen] = useState(false);
+  // Wide-screen icon rail (#186); never collapsed below lg (drawer layout).
+  const sidebar = useSidebarCollapsed();
 
   const health = useHealth();
   const { settings, dark, saveSettings, toggleTheme } = useSettings();
@@ -175,6 +181,8 @@ function App() {
             reminders.groups.due.length + reminders.groups.needsReview.length
           }
           upcomingEnabled={upcomingEnabled}
+          collapsed={sidebar.collapsed}
+          onToggleCollapsed={sidebar.collapsible ? sidebar.toggle : undefined}
         />
       </div>
 

@@ -154,7 +154,8 @@ personal-copilot/
 │       │                               useGmail (status poll + connect / sync / disconnect; #82; the shell
 │       │                               also reads it to hide Upcoming while Gmail is off, #159),
 │       │                               useArtifactPane (Artifacts pane collapsed while the chat has none; #159)
-│       ├── components/              ← ChatView, ChatMessage, Sidebar, SourcesPanel, IngestPanel,
+│       │                               useSidebarCollapsed (wide-screen icon rail, persisted; drawer below lg always full; #186)
+│       ├── components/              ← ChatView, ChatMessage, Sidebar (collapsible rail + row menus, #186), ActionMenu, SourcesPanel, IngestPanel,
 │       │                               KnowledgeBaseControls (wiki + watcher; was Phase2Controls, #159), SettingsPage, GoogleDriveModal, ToastStack,
 │       │                               UpcomingPanel (due / upcoming / needs your check / later; #80, #146),
 │       │                               GmailCard (Settings → Integrations; #82), …
