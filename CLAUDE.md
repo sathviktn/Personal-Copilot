@@ -375,12 +375,14 @@ ADR-009 extends Phase 3 with a second, proactive track (one new external source:
 | 1 — Foundation | TDD ingestion + RAG + FastAPI + React + Docker Compose + CI | LangChain, pgvector, TDD, FastAPI, Docker |
 | 2 — Consolidate & Complete (shipped, v0.6.0) | LLM Wiki layer + watcher with opt-in debounced wiki auto-compile + local upload + experimental Google Drive connector + conversation persistence (PostgreSQL) + doc/code consolidation + small DeepEval golden set | Karpathy Wiki pattern, pragmatic descoping, eval-driven development |
 | 3 — Retrieval Quality (core shipped) | Hybrid full-text + vector search with RRF ✔; HyDE behind a flag ✔; golden set as regression gate; cross-encoder reranking only if the golden set proves it's needed | Hybrid retrieval, evaluation, evidence-driven tuning |
-| 3 — Proactive assistant (M5, current; experimental: feature-complete on `phase-3`, live Gmail verification pending #153) | Read-only Gmail sync → deterministic pre-filter → local structured extraction + validators → deduplicated reminders → scheduler → Reminders API → Upcoming panel; disconnect & delete (ADR-009) | Structured LLM output, prompt-injection defence, eval-gated extraction, privacy by design |
+| 3 — Proactive assistant (M5, shipped in v0.7.0 as experimental; live Gmail verification pending #153) | Read-only Gmail sync → deterministic pre-filter → local structured extraction + validators → deduplicated reminders → scheduler → Reminders API → Upcoming panel; disconnect & delete (ADR-009) | Structured LLM output, prompt-injection defence, eval-gated extraction, privacy by design |
 
 Cut deliberately (ADR-007): Terraform, Qdrant/BGE-M3 swap, ElevenLabs TTS
 (cloud TTS contradicts local-first; any future voice must be local-only).
 Kubernetes is not a phase — at most a small optional portfolio demo later.
 Next: M6 onboarding (#41), M7 desktop notifications (#42, hooks into `fire_due_reminders`).
+Versioning: every milestone release is 0.x; **1.0.0 is reserved for the final product, once all
+phases are done** (`docs/releasing.md`). Never tag an intermediate milestone 1.0.0.
 
 ***
 
@@ -437,9 +439,10 @@ issue branch ──PR──▶ phase-N ──PR──▶ develop ──PR──�
  (one issue)        (current phase)   (integration)   (released)
 ```
 
-- **Branches:** `main` = released code only (tags `vX.Y.Z`, latest `v0.6.0`). `develop` = integration
+- **Branches:** `main` = released code only (tags `vX.Y.Z`, latest `v0.7.0`). `develop` = integration
   of finished phases. `phase-N` = the current phase. `phase-1` is a frozen snapshot.
-- **Current phase branch: `phase-4`** (milestone M5.5: core polish, v0.7; cut from `develop` after M5).
+- **Current phase branch: `phase-4`** (milestone M5.5: core polish, shipped as v0.7.0; cut from `develop` after M5).
+  Cut the next phase branch from `develop` when the next milestone starts.
   `phase-3` (M5: proactive assistant) and `phase-2` (M2–M4) are finished and merged into `develop`.
 - **Dependabot** version updates target `develop`, never a phase branch (#173); after merging one,
   merge `develop` down into the current phase branch (back-merge rule below).
@@ -463,7 +466,12 @@ issue branch ──PR──▶ phase-N ──PR──▶ develop ──PR──�
 
 **Phase 1 — Foundation: shipped.** Full RAG path works end-to-end (Ollama + pgvector + FastAPI + React); Docker Compose single-command start; CI green. Historical detail lives in CHANGELOG.md and git history — do not duplicate it here.
 
-**Phase 3 / M5 — Proactive assistant: experimental, feature-complete on `phase-3`, not yet released.**
+**M5.5 — Core polish: shipped (v0.7.0, 2026-12-04).** Answers in seconds (hidden thinking off, #155) and
+streamed over SSE (#167); one citation per original file (#157); one context size for every mode (#158);
+source sync forgets deleted files (#175); shell polish, collapsible sidebar and chat-row menus (#159, #186,
+#188); token-gated admin API, off by default (#161). Detail lives in CHANGELOG.md.
+
+**Phase 3 / M5 — Proactive assistant: experimental, released in v0.7.0, off by default.**
 Off by default (`GMAIL_ENABLED=false`). Built and covered by automated tests with fakes plus the
 real-model extraction eval, but **not yet run end to end against a live Gmail account**: the owner
 deferred the live demo (2026-12-03) to #153, so Gmail ships labelled experimental, like Google Drive.

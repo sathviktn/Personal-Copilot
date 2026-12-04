@@ -2195,7 +2195,7 @@ wheels = [
 
 [[package]]
 name = "personal-copilot-backend"
-version = "0.6.0"
+version = "0.7.0"
 source = { virtual = "." }
 dependencies = [
     { name = "alembic" },
