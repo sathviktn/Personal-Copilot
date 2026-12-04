@@ -1,4 +1,15 @@
-.PHONY: lint test test-backend reset-db dev dev-be dev-fe dev-postgres dev-ollama compose-up compose-check
+.PHONY: setup setup-check lint test test-backend reset-db dev dev-be dev-fe dev-postgres dev-ollama compose-up compose-check
+
+# First run on a new machine (#205): checks Docker, uv, Node, Ollama, models,
+# memory (recommends a model tier, #206) and ports; creates the env file from
+# the example only if none exists; runs uv sync + npm ci; pulls missing models
+# after saying what it will download. Safe to rerun. Plain python3, stdlib only.
+setup:
+	python3 scripts/setup_local.py
+
+# Same checks, but downloads, installs and writes nothing.
+setup-check:
+	python3 scripts/setup_local.py --check
 
 lint:
 	cd backend && uv run ruff check .
