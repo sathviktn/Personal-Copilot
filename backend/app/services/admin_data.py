@@ -21,14 +21,19 @@ Load-bearing decisions:
   not the ORM entity, so 768 floats per chunk are never loaded or sent.
 * **OAuth token files are out of scope.** They are files, not rows, and
   deleting one disconnects an account; ``DELETE /gmail`` owns that.
+* **Answer traces go with chat history (#184).** Clearing conversations
+  clears *every* trace, linked to a chat or not: a trace holds the question
+  text, so "clear my chats" must not leave the questions behind.
 """
 
 from typing import Any
+from uuid import UUID
 
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.database import AsyncSessionLocal
+from app.models.answer_trace import AnswerTraceRecord
 from app.models.chunk import ChunkRecord
 from app.models.conversation import ConversationRecord, MessageRecord
 from app.models.email_fact import EmailFactRecord
@@ -61,6 +66,7 @@ async def collect_stats(
             "files": await _per_namespace(session, ChunkRecord.file_path.distinct()),
             "email_facts": await _count(session, EmailFactRecord),
             "reminders": await _count(session, ReminderRecord),
+            "traces": await _count(session, AnswerTraceRecord),
         }
 
 
@@ -115,11 +121,17 @@ async def list_chunks(
 
 
 async def _clear_conversations(session: AsyncSession) -> dict[str, int]:
-    """Delete every conversation; messages go with them by FK cascade."""
+    """Delete every conversation and every answer trace.
+
+    Messages go with their conversation by FK cascade; traces are deleted
+    outright, since unlinked ones would survive the cascade.
+    """
     removed = {
         "conversations": await _count(session, ConversationRecord),
         "messages": await _count(session, MessageRecord),
+        "traces": await _count(session, AnswerTraceRecord),
     }
+    await session.execute(delete(AnswerTraceRecord))
     await session.execute(delete(ConversationRecord))
     return removed
 
@@ -193,3 +205,65 @@ async def clear_everything(
         removed.update(await _clear_index(session, "all"))
         removed.update(await _clear_reminders(session))
     return removed
+
+
+#: Columns of a trace summary row (``GET /admin/traces``).
+_TRACE_SUMMARY_COLUMNS = (
+    AnswerTraceRecord.id,
+    AnswerTraceRecord.created_at,
+    AnswerTraceRecord.question,
+    AnswerTraceRecord.mode,
+    AnswerTraceRecord.streamed,
+    AnswerTraceRecord.outcome,
+    AnswerTraceRecord.answer_tier,
+    AnswerTraceRecord.refused,
+    AnswerTraceRecord.wiki_refused,
+    AnswerTraceRecord.total_ms,
+    AnswerTraceRecord.first_token_ms,
+    AnswerTraceRecord.conversation_id,
+    AnswerTraceRecord.message_id,
+    AnswerTraceRecord.passages,
+)
+
+
+def _summary(row: dict[str, Any]) -> dict[str, Any]:
+    """Collapse a summary row's passage list into two counts."""
+    passages = row.pop("passages") or []
+    row["passages"] = len(passages)
+    row["cited"] = sum(1 for passage in passages if passage.get("cited"))
+    return row
+
+
+async def list_traces(
+    limit: int,
+    conversation_id: UUID | None = None,
+    session_factory: SessionFactory = AsyncSessionLocal,
+) -> list[dict[str, Any]]:
+    """Answer trace summaries, newest first, optionally for one chat (#184)."""
+    stmt = (
+        select(*_TRACE_SUMMARY_COLUMNS)
+        .order_by(AnswerTraceRecord.created_at.desc())
+        .limit(limit)
+    )
+    if conversation_id is not None:
+        stmt = stmt.where(AnswerTraceRecord.conversation_id == conversation_id)
+    async with session_factory() as session:
+        rows = (await session.execute(stmt)).mappings().all()
+    return [_summary(dict(row)) for row in rows]
+
+
+async def get_trace(
+    trace_id: UUID,
+    session_factory: SessionFactory = AsyncSessionLocal,
+) -> dict[str, Any] | None:
+    """One full answer trace as ``AdminTrace`` fields, or ``None`` (#184)."""
+    async with session_factory() as session:
+        row = await session.get(AnswerTraceRecord, trace_id)
+    if row is None:
+        return None
+    data = {column: getattr(row, column) for column in row.__table__.columns.keys()}
+    timing_keys = ("hyde_ms", "embed_ms", "retrieve_ms", "generate_ms")
+    data["timings"] = {
+        key: data.pop(key) for key in (*timing_keys, "first_token_ms", "total_ms")
+    }
+    return data

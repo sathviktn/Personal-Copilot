@@ -116,6 +116,7 @@ manual end-to-end walkthrough is [demo-gmail-reminders.md](demo-gmail-reminders.
 - **Small ingestion surface:** browser-uploaded local folders, plus an experimental, disabled-by-default Google Drive connector. Gmail (also disabled by default) is read for bill reminders only and is never indexed into the chunk store. There is still no app auth, no multi-user mode, and no hosted live demo.
 - **Grounding over fluency:** the assistant refuses unsupported questions instead of filling gaps with model knowledge.
 - **Namespace separation:** raw and wiki chunks share one table but are separated by `namespace`, which keeps retrieval reusable and migration to a future vector store simple.
+- **Every answer leaves a trace (#184):** `RagService` records one `answer_traces` row per question in the code path `/query` and `/query/stream` share: tiers tried, passage *references* (never text) with score, fused rank and cited, the outcome, and stage timings. It is written in the background so it can never fail or delay an answer, pruned after `TRACE_RETENTION_DAYS`, and read only through `/admin/traces`. It is the instrument for the answer-quality work (#168–#170).
 - **Chats persist, memory doesn't get clever:** conversations are plain CRUD rows in Postgres, not LLM-managed memory — see docs/research.md's MemGPT entry for why that restraint matters on a local 14B model.
 
 ## Tech Stack — ADR Summary Table

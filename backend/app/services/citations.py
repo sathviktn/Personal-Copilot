@@ -75,6 +75,14 @@ def _passage_source(doc: Document) -> tuple[QuerySource, bool]:
     return source, origin is not None
 
 
+def citation_path(doc: Document) -> str:
+    """The file path a citation of ``doc`` would carry (rule step 1).
+
+    Answer traces (#184) use it to mark which retrieved passages were cited.
+    """
+    return _passage_source(doc)[0].file_path
+
+
 def _is_better(candidate: QuerySource, current: QuerySource) -> bool:
     """True when ``candidate`` should replace ``current`` as the best passage."""
     if candidate.score is None:

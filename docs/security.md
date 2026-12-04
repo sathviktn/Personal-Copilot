@@ -34,6 +34,7 @@ security review.
 | Personal documents | `workspace/` (gitignored) or any folder under `ALLOWED_INGEST_ROOTS` |
 | Chunks + embeddings, wiki pages | Postgres (`chunks` table, `raw`/`wiki` namespaces) |
 | Chat history | Postgres (`conversations`, `messages`) |
+| Answer traces (#184) | Postgres (`answer_traces`): each question's text, mode, outcome, stage timings and *references* to retrieved passages (path, chunk index, score, rank, cited). Never passage text. Kept `TRACE_RETENTION_DAYS` (default 30) |
 | Google Drive OAuth token (refresh token, `drive.readonly`) | `workspace/.google-drive-token.json`, file mode `0600` |
 | Gmail OAuth token (refresh token, `gmail.readonly`) | `GMAIL_TOKEN_PATH`, default `.local/gmail-token.json` (gitignored), file mode `0600` |
 | Bill facts and reminders extracted from email | Postgres (`email_facts`, `reminders`): payee, amount, due date, sender, subject, a short evidence quote, Gmail message/thread ids. Never the body |
@@ -197,6 +198,21 @@ still apply; these are the threats specific to it.
 | The UI comes to depend on it | A test fails if anything under `frontend/src` references `/admin` | `test_frontend_never_calls_the_admin_api` |
 
 Residual risk: with the admin API enabled, anyone who can read the backend's environment (the token) can wipe the install. Leave it off outside testing; it is a single-user local app and there is no per-user authorisation.
+
+## 9. Answer traces (#184)
+
+Every question writes one row to `answer_traces` so a bad answer can be debugged without re-running it. A trace holds the question text, so it is chat history and is treated like it:
+
+| Threat | Control | Test |
+|---|---|---|
+| A file deleted from a source lives on inside traces (#175) | Passages are stored as references (namespace, path, page, chunk index, score, rank, cited), never their text | `test_wiki_answer_records_passages_as_references`, `test_trace_table_has_no_column_for_passage_text` |
+| Traces grow without bound | Deleted after `TRACE_RETENTION_DAYS` (default 30) at startup and every `TRACE_PRUNE_INTERVAL_MINUTES`; `0` turns tracing off and the next prune deletes all stored traces | `test_prune_keeps_only_the_retention_window`, `test_retention_zero_keeps_nothing`, `test_pruner_runs_at_startup_then_on_its_interval` |
+| Deleting a chat leaves its questions behind | A saved answer's trace is linked to its message and conversation with `ON DELETE CASCADE`; `DELETE /admin/conversations` and `POST /admin/reset` delete every trace, linked or not | `test_saving_the_answer_links_its_trace_and_deleting_the_chat_erases_it`, `test_clear_conversations_only`, `test_reset_clears_everything_and_reports_counts` |
+| Internal details leak through a stored error | Only the exception type is kept, never its message (which can name hosts) | `test_error_keeps_the_exception_type_not_its_message` |
+| Tracing breaks or slows answers | The write runs as a background task after the answer; a failure is logged and dropped | `test_a_failing_sink_never_breaks_the_answer`, `test_failed_write_is_logged_and_swallowed` |
+| Traces are read by something other than the owner | Readable only through `/admin/traces`, behind the admin gate in section 8; no user-facing route returns them | `test_enabled_admin_routes_require_the_right_header` (walks every admin route) |
+
+Residual risk: a trace that is not linked to a chat is not removed by deleting that chat, only by retention, `DELETE /admin/conversations` or `POST /admin/reset`. Until the frontend sends `trace_id` with the saved assistant message (a frontend follow-up), that is every trace.
 
 ## Related
 - [AUDIT.md](AUDIT.md) — takeover audit that seeded M3

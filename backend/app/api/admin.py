@@ -30,6 +30,7 @@ import hmac
 import logging
 from typing import Any, Literal
 from urllib.parse import urlsplit, urlunsplit
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Security
 from fastapi.security import APIKeyHeader
@@ -46,6 +47,9 @@ from app.models.schemas import (
     AdminIndexedFile,
     AdminResetResponse,
     AdminStatsResponse,
+    AdminTrace,
+    AdminTracesResponse,
+    AdminTraceSummary,
 )
 from app.services import admin_data
 
@@ -58,6 +62,8 @@ ADMIN_TOKEN_HEADER = "X-Admin-Token"
 REDACTED = "***"
 #: Upper bound for ``GET /admin/chunks``; chunk text can be large.
 MAX_CHUNKS_PER_PAGE = 500
+#: Upper bound for ``GET /admin/traces``.
+MAX_TRACES_PER_PAGE = 500
 
 _admin_token_header = APIKeyHeader(
     name=ADMIN_TOKEN_HEADER,
@@ -205,13 +211,50 @@ async def admin_chunks(
     return AdminChunksResponse(chunks=[AdminChunk(**item) for item in chunks])
 
 
+@router.get("/traces", response_model=AdminTracesResponse, summary="List answer traces")
+async def admin_traces(
+    limit: int = Query(default=50, ge=1, le=MAX_TRACES_PER_PAGE),
+    conversation_id: UUID | None = Query(
+        default=None, description="Only traces linked to this conversation."
+    ),
+) -> AdminTracesResponse:
+    """Recent answers, newest first: outcome, answering tier and latency (#184).
+
+    One row per question asked through ``/query`` or ``/query/stream``. A
+    trace is linked to a conversation once its answer was saved there with
+    its ``trace_id``. Open one with ``GET /admin/traces/{id}`` for the
+    passages and stage timings.
+    """
+    rows = await admin_data.list_traces(limit, conversation_id)
+    return AdminTracesResponse(traces=[AdminTraceSummary(**row) for row in rows])
+
+
+@router.get(
+    "/traces/{trace_id}", response_model=AdminTrace, summary="Read one answer trace"
+)
+async def admin_trace(trace_id: UUID) -> AdminTrace:
+    """Why one answer came out as it did: tiers tried, passages, timings.
+
+    Passages are references (path, chunk index, score, rank, cited), never
+    text; read the text with ``GET /admin/chunks`` while it is still indexed.
+    """
+    trace = await admin_data.get_trace(trace_id)
+    if trace is None:
+        raise HTTPException(status_code=404, detail="Trace not found")
+    return AdminTrace(**trace)
+
+
 @router.delete(
     "/conversations",
     response_model=AdminClearConversationsResponse,
     summary="Clear all chat history",
 )
 async def admin_clear_conversations() -> AdminClearConversationsResponse:
-    """Delete every conversation and its messages; documents stay indexed."""
+    """Delete every conversation, its messages and every answer trace.
+
+    Documents stay indexed. Traces go too, linked or not, because each one
+    holds a question the user asked (#184).
+    """
     removed = await admin_data.clear_conversations()
     logger.info("Admin: cleared conversations %s", removed)
     return AdminClearConversationsResponse(**removed)
@@ -256,7 +299,7 @@ async def admin_clear_reminders() -> AdminClearRemindersResponse:
 
 @router.post("/reset", response_model=AdminResetResponse, summary="Reset all data")
 async def admin_reset() -> AdminResetResponse:
-    """Return the install to empty: chats, index, sources, facts, reminders.
+    """Return the install to empty: chats, traces, index, sources, facts, reminders.
 
     All in one transaction, so it either clears everything or nothing. The
     schema and OAuth token files are kept, so the app works immediately
