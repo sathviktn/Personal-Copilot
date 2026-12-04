@@ -17,7 +17,7 @@
  */
 import { useLayoutEffect, useState } from "react";
 import type { AppSettings } from "../components/SettingsPage";
-import { isDarkTheme } from "../theme";
+import { applyTheme, isDarkTheme } from "../theme";
 
 /** `localStorage` key holding the serialised `AppSettings`. */
 const SETTINGS_KEY = "copilot_settings";
@@ -85,9 +85,11 @@ export function useSettings(): UseSettingsResult {
 
   // Mirror the theme onto <html data-theme="...">: the colour tokens in
   // index.css switch on it. A layout effect runs before the first paint, so a
-  // dark-theme user never sees one frame of the light palette.
+  // dark-theme user never sees one frame of the light palette. applyTheme
+  // holds colour transitions off for the switch, so all surfaces change
+  // together (#239).
   useLayoutEffect(() => {
-    document.documentElement.dataset.theme = settings.theme;
+    applyTheme(document.documentElement, settings.theme);
   }, [settings.theme]);
 
   function saveSettings(next: AppSettings) {
