@@ -29,13 +29,15 @@ eval-retrieval:
 
 # The same metrics with a boolean setting off, then on, and the per-category
 # change (#169, #170). Example: make eval-retrieval-compare FLAG=HYBRID_SEARCH_ENABLED
+# CONTEXTUAL_RETRIEVAL_ENABLED's "on" run also loads the chat model (it applies
+# at ingest), so that run takes minutes rather than seconds.
 eval-retrieval-compare:
 	@test -n "$(FLAG)" || { echo "usage: make eval-retrieval-compare FLAG=SETTING_NAME"; exit 2; }
 	mkdir -p .local
 	cd backend && $(FLAG)=false RETRIEVAL_METRICS_JSON=../.local/retrieval-$(FLAG)-off.json \
-		uv run pytest -m eval tests/eval/test_retrieval_metrics.py -q --no-cov
+		uv run pytest -m eval tests/eval/test_retrieval_metrics.py -q -s --no-cov
 	cd backend && $(FLAG)=true RETRIEVAL_METRICS_JSON=../.local/retrieval-$(FLAG)-on.json \
-		uv run pytest -m eval tests/eval/test_retrieval_metrics.py -q --no-cov
+		uv run pytest -m eval tests/eval/test_retrieval_metrics.py -q -s --no-cov
 	cd backend && uv run python -m tests.eval.retrieval_metrics diff \
 		../.local/retrieval-$(FLAG)-off.json ../.local/retrieval-$(FLAG)-on.json
 

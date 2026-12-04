@@ -19,6 +19,13 @@ that can no longer be read or parsed loses its old rows. Removing files
 that left the folder altogether is :mod:`app.services.reconcile`'s job; a
 source sync lists the folder strictly (``present`` in the result) so the
 caller can reconcile against it.
+
+Contextual retrieval (#169): with ``CONTEXTUAL_RETRIEVAL_ENABLED`` on, each
+raw chunk gets a situating line from :mod:`app.services.chunk_context`
+(one model call per batch of a document's chunks). The line is stored in
+``chunks.context`` and embedded in front of the chunk; ``content`` stays the
+original text. Wiki rows never get one, and a model failure only means plain
+chunks for that document.
 """
 
 import asyncio
@@ -42,6 +49,7 @@ from app.core.config import settings
 from app.core.database import AsyncSessionLocal
 from app.models.chunk import ChunkRecord
 from app.models.schemas import LocalSourceConfig, SourceConfig
+from app.services import chunk_context
 from app.services.reconcile import forget_orphan_wiki_pages
 
 logger = logging.getLogger(__name__)
@@ -172,15 +180,44 @@ async def _embed_chunks_batched(
     embeddings: OllamaEmbeddings,
     batch_size: int = EMBEDDING_BATCH_SIZE,
 ) -> list[list[float]]:
-    """Embed chunks in bounded batches so large PDFs do not overwhelm Ollama."""
+    """Embed chunks in bounded batches so large PDFs do not overwhelm Ollama.
+
+    A chunk with a situating line (#169) is embedded as line + text.
+    """
     vectors: list[list[float]] = []
     for index in range(0, len(chunks), batch_size):
         batch = chunks[index : index + batch_size]
         batch_vectors = await embeddings.aembed_documents(
-            [chunk.page_content for chunk in batch]
+            [
+                chunk_context.retrieval_text(
+                    chunk.page_content, chunk.metadata.get("context")
+                )
+                for chunk in batch
+            ]
         )
         vectors.extend(batch_vectors)
     return vectors
+
+
+async def _add_context_lines(
+    file_path: str, document_text: str, chunks: list[Document], namespace: str
+) -> None:
+    """Put a situating line in each raw chunk's ``metadata["context"]`` (#169).
+
+    No-op unless ``CONTEXTUAL_RETRIEVAL_ENABLED`` is on and the rows are raw:
+    wiki pages are already synthesised, self-describing text. A failed model
+    call leaves every chunk of the file without a line (plain chunks).
+    """
+    if not (settings.contextual_retrieval_enabled and namespace == "raw" and chunks):
+        return
+    lines = await chunk_context.situate_chunks(
+        file_path,
+        document_text,
+        [chunk.page_content for chunk in chunks],
+        chunk_context.get_context_llm(),
+    )
+    for chunk, line in zip(chunks, lines, strict=True):
+        chunk.metadata["context"] = line
 
 
 async def _bootstrap_schema() -> None:
@@ -326,6 +363,8 @@ class IngestService:
             chunk_size=window[0],
             chunk_overlap=window[1],
         )
+        document_text = "\n\n".join(doc.page_content for doc in documents)
+        await _add_context_lines(relative_path, document_text, chunks, namespace)
         vectors = await _embed_chunks_batched(chunks, embeddings) if chunks else []
         await self._replace_file_chunks(
             relative_path, namespace, source_type, chunks, vectors, source_id
@@ -377,6 +416,7 @@ class IngestService:
                         file_hash=chunk.metadata["file_hash"],
                         indexed_at=chunk.metadata["indexed_at"],
                         content=chunk.page_content,
+                        context=chunk.metadata.get("context"),
                         embedding=vector,
                         source_id=source_id,
                     )
@@ -588,6 +628,10 @@ class IngestService:
     ) -> dict:
         """Embed and persist one already-chunked file; report, never raise."""
         try:
+            # Connector-chunked files have no whole document here, so the
+            # joined chunks stand in for it (overlap repeats a little text).
+            document_text = "\n\n".join(c.page_content for c in file_chunks)
+            await _add_context_lines(file_path, document_text, file_chunks, namespace)
             vectors = await _embed_chunks_batched(file_chunks, embeddings)
             await self._replace_file_chunks(
                 relative_path=file_path,

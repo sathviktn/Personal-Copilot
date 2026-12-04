@@ -39,17 +39,21 @@ from typing import Any, TypeVar
 from weakref import WeakKeyDictionary
 
 from langchain_core.documents import Document
-from sqlalchemy import func, select
+from sqlalchemy import func, literal_column, select
 from sqlalchemy.sql.elements import ColumnElement
 
 from app.core import health_state
 from app.core.config import settings
 from app.core.database import AsyncSessionLocal
-from app.models.chunk import ChunkRecord
+from app.models.chunk import SEARCH_TSVECTOR_SQL, ChunkRecord
 from app.services.answer_trace import trace_stage
 from app.services.ingestion import get_embeddings
 
 logger = logging.getLogger(__name__)
+
+# The full-text GIN index's own expression, so the planner can use it: a
+# chunk's situating line (#169) is searched with its text; NULL adds nothing.
+_SEARCH_VECTOR: ColumnElement[Any] = literal_column(SEARCH_TSVECTOR_SQL)
 
 K = TypeVar("K", bound=Hashable)
 
@@ -265,7 +269,7 @@ class RetrievalService:
         tsquery_text = _or_tsquery_text(question)
         if not tsquery_text:
             return []
-        document_vector = func.to_tsvector("english", ChunkRecord.content)
+        document_vector = _SEARCH_VECTOR
         query_terms = func.to_tsquery("english", tsquery_text)
         distance = ChunkRecord.embedding.cosine_distance(query_vec)
 

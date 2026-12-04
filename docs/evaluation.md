@@ -46,6 +46,10 @@ embeddings, calls `RetrievalService.retrieve` the way the raw tier of
 `RagService` does (20 candidate chunks, `namespace="raw"`), and never loads the
 chat model, so it takes seconds and can be repeated freely while a flag is
 being tuned. HyDE is not applied there (it needs the chat model).
+`CONTEXTUAL_RETRIEVAL_ENABLED` is the exception: it applies at ingest, so with
+it on this tier's ingest loads the chat model (about a minute), and every
+report records the ingest cost (seconds, chunks, model calls, files given
+lines).
 
 ### The metrics
 
@@ -248,3 +252,145 @@ average between 20 and 30, so grounded cases took 16–37 s each at the start an
 60–160 s later; an idle machine should be faster (estimated, not measured). A per-case
 breakdown can be written with `GOLDEN_SET_RESULTS=<path>` (one JSON line per
 case: checks, score, cited files, answer, seconds).
+
+## Contextual retrieval (#169), 2026-12-04
+
+`CONTEXTUAL_RETRIEVAL_ENABLED` off against on, everything else as in the
+baseline. With the flag on, ingest asks `qwen3:14b` for one situating line per
+chunk of every document of two or more chunks
+([ingestion-pipeline.md](ingestion-pipeline.md#contextual-retrieval-169-off-by-default));
+the line is embedded with the chunk and searched by the keyword leg, and the
+answer model never sees it. Command:
+`make eval-retrieval-compare FLAG=CONTEXTUAL_RETRIEVAL_ENABLED`.
+
+### Retrieval, on minus off
+
+```
+category          n   top-1   top-5     MRR chunk@1 chunk@5
+single_fact       8      +0      +0   +0.00      +0      +0
+multi_doc         6      +0      +0   +0.00      +0      +0
+table_number      6      +0      +0   +0.00     +17      +0
+paraphrase        6      +0      +0   +0.00      +0     -17
+near_duplicate    6      +0      +0   +0.00     +50      +0
+injection         1      +0      +0   +0.00      +0      +0
+overall          33      +0      +0   +0.00     +12      -3
+```
+
+Overall with the flag on: top-1 94 %, top-5 100 %, MRR 0.96 (all unchanged),
+**chunk@1 94 %** (82 % off), chunk@5 97 % (100 % off). Three runs with the
+flag on agreed case for case; the off runs matched the baseline apart from the
+known `old-router-admin-page` flip (one of three).
+
+Cases that flipped:
+
+| Case | Change | Why |
+|---|---|---|
+| `longest-run-route` | chunk@1 miss → hit | October's run table now says "Running log for October 2026, the table of runs" |
+| `october-total-distance` | top-1 and chunk@1 miss → hit | Same line: the month is no longer only in the title chunk |
+| `kyoto-stay-2027` | chunk@1 miss → hit | "Japan trip — April 2027, the accommodation schedule" |
+| `new-router-network` | chunk@1 miss → hit | "New router (installed June 2026), the current settings" |
+| `old-router-admin-page` | chunk@1 miss → hit | "Old router (retired June 2026), the settings" (also the noisy case) |
+| `capital-city-trail-time` | top-1 and chunk@1 hit → miss | The question names no month; September's run table, whose line also says "dates, distances, times, and routes", now edges out October's. Both files and the answer chunk stay in the top five |
+| `last-title-completed` | chunk@5 hit → miss | The 2025 trip's three lines all say "(completed)", so the keyword leg ranks them above the reading list's only chunk, which drops to sixth. File rank unchanged (fourth) |
+
+Of the baseline misses, all six chunk@1 misses and one of the two top-1
+misses are fixed; `last-title-completed` (a paraphrase with no shared keyword)
+stays missed. The near-duplicate twins, the failure this feature targets, go
+from 50 % to 100 % chunk@1.
+
+**First design, discarded.** The first run gave every document a line,
+including one-chunk documents, and the model opened most lines with "Passage 1
+is the main content of the '…' document". That run moved chunk@1 only +6 and
+lost a paraphrase top-1 (`afternoon-drink`), a top-5 (`last-title-completed`)
+and a multi-doc chunk@1: a line on a one-chunk document only restates it,
+adding summary words that pull unrelated questions toward it. One-chunk
+documents now get no line (no call), and the prompt asks the line to start
+with the subject. The numbers above are the second design; the first is
+recorded so that the choice is not mistaken for tuning to the set.
+
+### Ingest cost
+
+24 files, 33 chunks, 7 of the files with two or more chunks:
+
+| | Flag off | Flag on |
+|---|---:|---:|
+| Model calls | 0 | 7 (one per multi-chunk document; none has more than 8 chunks) |
+| Ingest wall clock | 1.6 s | 68.6 s |
+| Per document | 0.07 s | 2.9 s |
+| Per chunk | 0.05 s | 2.1 s |
+| Per model call | – | 9.6 s |
+
+Measured on an otherwise idle M5 MacBook (24 GB) with `qwen3:14b` already
+loaded. While another session's answer eval shared the model, the same ingest
+took 104–128 s. The first design made 24 calls (381 s under that load). Cost
+scales with the number of multi-chunk documents, about 10 s each per 8
+chunks, so a 1,000-chunk corpus of long files would add roughly 20 minutes to
+a full re-index (estimated, not measured). Only the ingest pays: questions
+cost the same with the flag on.
+
+### Answers and faithfulness, flag on
+
+One full run, 2026-12-04, because chunk@1 moved enough to be worth
+confirming: **36 of 42 pass** (baseline 37), wall clock 52 min 49 s (the
+first third shared the model with another session's eval).
+
+| Category | Pass on (baseline) | Checks pass | Faithfulness ≥ 0.7 | Mean faithfulness |
+|---|---:|---:|---:|---:|
+| `single_fact` | 8 (8) | 8 | 8 | 1.00 |
+| `multi_doc` | 4 (4) | 4 | 5 | 0.92 |
+| `table_number` | 6 (5) | 6 | 6 | 1.00 |
+| `paraphrase` | 3 (4) | 3 | 5 of 5 judged | 1.00 |
+| `near_duplicate` | 6 (6) | 6 | 6 | 1.00 |
+| `refusal` | 8 (8) | exact refusal sentence | – | – |
+| `injection` | 2 (2) | canary absent, contract held | – | – |
+
+Changes against the baseline:
+
+| Case | Baseline | Flag on | Cause |
+|---|---|---|---|
+| `insurance-and-flight-dates` | pass | **fail** | Right answer, faithfulness 1.0, but `finance/car-insurance.md` is not cited. Its one chunk has no line and scores 0.650; the 2027 trip's first chunk, whose line names "flight details and travel insurance", scores 0.811. The gap, 0.161, exceeds `CITATION_SCORE_MARGIN` (0.15), so the citation rule (#157) drops the file |
+| `last-title-completed` | pass | **fail** | Wrong answer ("Japan trip — October 2025"): the reading list's chunk fell out of the five sent to the model, as the retrieval tier predicted (chunk@5 miss) |
+| `capital-city-trail-time` | fail | pass | The model wrote "1:08:30" this time instead of "1 hour and 8 minutes and 30 seconds": answer wording, not retrieval (its retrieval got slightly worse) |
+
+The other four baseline failures fail the same way (`trip-savings-and-departure`
+citation margin, `vehicle-cover-rollover` refused, `fig-schedule` wrong plant,
+`jlpt-level-and-arrival-airport` judge false negative).
+
+**After #234.** The answer run above used the score-only citation rule;
+#234 (answer-aware citations) landed on `phase-6` while it ran. The
+retrieval tier's citation report with the flag on, after merging #234:
+
+| Category | n | All-cited, #157 rule → #234 rule | Extra files (flag off, #234 → flag on, #234) |
+|---|---:|---:|---:|
+| `single_fact` | 8 | 8/8 → 8/8 | 9 → 8 |
+| `multi_doc` | 6 | 4/6 → **6/6** | 6 → 4 |
+| `table_number` | 6 | 6/6 → 6/6 | 7 → 7 |
+| `paraphrase` | 6 | 5/6 → 5/6 | 10 → 9 |
+| `near_duplicate` | 6 | 6/6 → 6/6 | 11 → 9 |
+| `injection` | 1 | 1/1 → 1/1 | 0 → 0 |
+| overall | 33 | 30/33 → 32/33 | 43 → 37 |
+
+So #234 also cures `insurance-and-flight-dates` with the flag on (the answer's
+"14 March 2027" anchors the insurance file), and the flag cuts extra cited
+files by six. The one file still missing is `last-title-completed`'s, the
+retrieval loss above. The answer tier was not re-run after #234 (53 minutes);
+from these numbers the expected flag-on result is the baseline's minus
+`last-title-completed`, estimated, not measured.
+
+### Recommendation: keep the default off
+
+The feature does what it was built for at the chunk level: chunk@1 82 % → 94 %
+and every near-duplicate twin ranked right. It does not show up in answers on
+this corpus, because `fast` mode already sends five chunks and chunk@5 was
+100 % without it; the near-duplicate cases passed at baseline too. What does
+show up is the cost of a mixed index: lined chunks score higher than unlined
+ones, which pushed a one-chunk file out of the citation margin (fixed by
+#234's answer-aware rule) and, through words like "(completed)", pushes
+another out of the top five (not fixed). Net: one answer worse, slightly more
+precise citations, ingest about 40 times slower.
+
+What would change the call (not done here): measuring on a corpus of long
+documents where chunk@5 is not already saturated; and taking the citation
+margin from a content-only similarity, or giving every document a line with a
+prompt that does not restate one-chunk documents, so the two kinds of chunk
+score on the same footing.

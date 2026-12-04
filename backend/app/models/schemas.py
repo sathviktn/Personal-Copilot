@@ -598,6 +598,16 @@ class KnowledgeWikiSummary(BaseModel):
     compiled_at: datetime | None = None
 
 
+class KnowledgeContextualSummary(BaseModel):
+    """Contextual retrieval (#169) as indexed: the flag and its coverage."""
+
+    # ``CONTEXTUAL_RETRIEVAL_ENABLED`` now; applies to the next ingest.
+    enabled: bool
+    # Documents with at least one situating line. Below ``files`` while the
+    # flag is on means some files were indexed before it (sync to rebuild).
+    files_with_context: int
+
+
 class KnowledgeSummaryResponse(BaseModel):
     """Body of ``GET /knowledge/summary``: one line of "what is indexed"."""
 
@@ -605,6 +615,7 @@ class KnowledgeSummaryResponse(BaseModel):
     files: int
     passages: int
     wiki: KnowledgeWikiSummary
+    contextual_retrieval: KnowledgeContextualSummary
 
 
 class KnowledgeFile(BaseModel):

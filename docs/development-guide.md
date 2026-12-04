@@ -86,6 +86,7 @@ the Ollama library listing.
 | `hybrid_search_enabled` | `true` | Fuse pgvector + Postgres full-text rankings with RRF |
 | `rrf_k` | `60` | RRF constant (Cormack et al., SIGIR 2009) |
 | `hyde_enabled` | `false` | Embed an LLM-written hypothetical answer instead of the question |
+| `contextual_retrieval_enabled` | `false` | At ingest, the chat model writes a situating line per raw chunk, used for retrieval only (#169); sync each source after flipping ([ingestion-pipeline.md](ingestion-pipeline.md#contextual-retrieval-169-off-by-default)) |
 
 Pydantic Settings is **case-insensitive** and uses `AliasChoices` for repo-friendly env names, so `EMBEDDING_MODEL`, `DATABASE_URL`, `CHUNK_SIZE`, and `CHUNK_OVERLAP` from `.env.example` bind to the internal field names.
 

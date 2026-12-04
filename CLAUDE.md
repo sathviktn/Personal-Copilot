@@ -107,9 +107,10 @@ personal-copilot/
 │   │   │   ├── path_policy.py       ← ingest folder allowlist (ALLOWED_INGEST_ROOTS, symlink-safe)
 │   │   │   ├── request_guards.py    ← pure-ASGI Host (400), Origin (403) and upload-size (413) guards; order set in main.py (#98, #99, #101)
 │   │   │   └── reset_db.py          ← `make reset-db` helper (drop all + re-migrate)
-│   │   ├── migrations/              ← Alembic env + versions 0001_baseline … 0004_answer_traces (inside app/ so Docker ships it; ADR-008)
+│   │   ├── migrations/              ← Alembic env + versions 0001_baseline … 0005_chunk_context (inside app/ so Docker ships it; ADR-008)
 │   │   ├── services/
 │   │   │   ├── ingestion.py         ← chunk → embed → transactional store (rows scoped by source_id)
+│   │   │   ├── chunk_context.py     ← contextual retrieval: one fenced model call per document batch → situating line per raw chunk; plain on failure (#169)
 │   │   │   ├── reconcile.py         ← forget files gone from a source folder + orphan wiki pages; strict listing (#175)
 │   │   │   ├── wiki_paths.py        ← wiki/<raw path> page paths ↔ originals (shared, cycle-free)
 │   │   │   ├── retrieval.py         ← namespace-aware pgvector cosine search
@@ -138,7 +139,7 @@ personal-copilot/
 │   │   │   ├── google_drive.py      ← Drive BFS connector (experimental)
 │   │   │   └── gmail.py             ← read-only Gmail REST connector (GmailConnector Protocol; bodies in memory only; #73)
 │   │   └── models/
-│   │       ├── chunk.py             ← ChunkRecord ORM (vector(768), namespace, file_hash)
+│   │       ├── chunk.py             ← ChunkRecord ORM (vector(768), namespace, file_hash, nullable context #169)
 │   │       ├── conversation.py      ← conversation + message ORM
 │   │       ├── source.py            ← durable `sources` rows (local folder / Drive) for the Sources panel
 │   │       ├── gmail_sync_state.py  ← singleton sync-cursor row (#71)
@@ -232,6 +233,7 @@ CITATION_SCORE_MARGIN=0.15   # citations only (#157): drop files scoring > margi
 HYBRID_SEARCH_ENABLED=true   # pgvector + Postgres full-text, RRF-fused
 RRF_K=60
 HYDE_ENABLED=false           # hypothetical-answer embedding; costs one LLM call
+CONTEXTUAL_RETRIEVAL_ENABLED=false  # chat model writes a situating line per raw chunk at ingest (#169); sync sources after flipping
 
 # Embeddings (Ollama local)
 EMBEDDING_MODEL=nomic-embed-text
