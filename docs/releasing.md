@@ -19,15 +19,18 @@ One number, three places that must agree, one tag per release.
 
 ## Versioning policy
 
-Semantic Versioning on a **0.x** line until the base application is complete.
+Semantic Versioning on a **0.x** line until the whole product is finished.
 
 - **0.x** means "pre-1.0: the API may still change between minors". Each
-  milestone that lands on `main` bumps the **minor** (0.5 → 0.6 → …).
-- **Patch** (0.6.0 → 0.6.1) is for hotfixes promoted straight to `main`.
-- **1.0.0** is cut when the base app is done: Phase 2 polish complete, security
-  hardening complete, onboarding (M6) shipped, and the golden-set gate green.
-  Nothing else changes at 1.0 except the promise that the public API and config
-  are stable.
+  milestone that lands on `main` bumps the **minor** (0.6 → 0.7 → 0.8 → …), in
+  the order milestones land. Minors are not capped at 9: 0.9 is followed by 0.10.
+- **Patch** (0.7.0 → 0.7.1) is for hotfixes promoted straight to `main`.
+- **1.0.0** is the final product, cut once and only when every planned phase and
+  milestone is done. No intermediate milestone is released as 1.0.0, however
+  complete the base app feels (owner decision, 2026-12-04; this replaces the
+  earlier rule that cut 1.0.0 when onboarding shipped). Milestone titles carry
+  no `v1.x` labels for the same reason. At 1.0 the public API and config are
+  promised stable.
 
 Why not reset to 0.0.1? SemVer's 0.x range already means "not stable yet", and
 the existing tag `v0.5.0` plus five CHANGELOG sections are real history; a reset
