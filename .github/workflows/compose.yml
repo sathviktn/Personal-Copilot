@@ -1,0 +1,75 @@
+# Docker Compose one-command path (#204): validate the Compose file, build
+# both images and start the stack, so `make compose-up` cannot rot silently.
+#
+# Runs only when something that goes into an image or the stack changes.
+# Native arm64 runner: the Dockerfiles and Compose pin linux/arm64 for Apple
+# Silicon (CLAUDE.md rule 13), and building them on x86 would need QEMU.
+#
+# There is no Ollama on the runner, so the smoke test checks what does not
+# need a model: the backend started, ran its migrations against an empty
+# volume and reaches Postgres, and nginx serves the bundle with its security
+# headers. The answer path is verified by hand (docs/development-guide.md).
+name: Compose
+
+on:
+  push:
+    paths: &image_inputs
+      - "infra/docker/**"
+      - "backend/Dockerfile"
+      - "backend/.dockerignore"
+      - "backend/pyproject.toml"
+      - "backend/uv.lock"
+      - "frontend/Dockerfile"
+      - "frontend/.dockerignore"
+      - "frontend/nginx/**"
+      - "frontend/package.json"
+      - "frontend/package-lock.json"
+      - ".github/workflows/compose.yml"
+  pull_request:
+    paths: *image_inputs
+
+env:
+  # Explicit project name: the same commands are safe to copy onto a machine
+  # that also runs the default `docker` project.
+  COMPOSE: docker compose -p pc-ci -f infra/docker/docker-compose.yml
+
+jobs:
+  compose:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Validate the Compose file (no env file, as on a fresh clone)
+        run: $COMPOSE config --quiet
+
+      - name: Build both images
+        run: $COMPOSE build
+
+      - name: Start the stack
+        run: |
+          mkdir -p workspace
+          $COMPOSE up -d
+
+      - name: Smoke test (backend + migrations + nginx)
+        run: |
+          # The backend runs migrations before it answers; allow ~2 minutes.
+          for _ in $(seq 60); do
+            if curl -fsS localhost:8000/health -o health.json; then break; fi
+            sleep 2
+          done
+          cat health.json
+          python3 -c 'import json; h = json.load(open("health.json")); assert h["db"] is True, h'
+          headers=$(curl -fsSI localhost:3000)
+          echo "$headers"
+          for header in Content-Security-Policy X-Content-Type-Options Referrer-Policy X-Frame-Options; do
+            grep -qi "^$header:" <<<"$headers" || { echo "missing $header"; exit 1; }
+          done
+
+      - name: Logs on failure
+        if: failure()
+        run: $COMPOSE logs --no-color
+
+      - name: Stop the stack
+        if: always()
+        run: $COMPOSE down -v
