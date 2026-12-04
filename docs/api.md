@@ -23,11 +23,17 @@ Liveness + dependency probe. Always returns `200`; the body's bool fields say wh
     "message": "ingest failed for notes: RuntimeError: ...",
     "at": "2026-12-03T05:00:00Z"
   },
-  "degraded": true
+  "degraded": true,
+  "models": [
+    { "role": "embedding", "name": "nomic-embed-text", "present": true },
+    { "role": "chat", "name": "qwen3:14b", "present": false }
+  ]
 }
 ```
 
 `ollama_version` comes from Ollama's `/api/version` and is `null` when Ollama is unreachable. The minimum supported Ollama is **0.23**.
+
+`models` (#207) says whether the configured `EMBEDDING_MODEL` and `LLM_MODEL` are pulled, from Ollama's `/api/tags`. An untagged name counts as `:latest`. `present` is `null` when Ollama could not be asked (down, or an unexpected answer), so it never claims a model is missing when it simply could not check. The first-run guide shows a missing model as its `ollama pull <name>` fix.
 
 Degraded states (#32) — the API keeps working in these cases, so they used to be invisible:
 

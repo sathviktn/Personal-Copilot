@@ -12,6 +12,7 @@ that captures those errors (``app.main`` always imports it).
 
 import asyncio
 import logging
+from typing import Literal
 
 import httpx
 from fastapi import APIRouter, Request
@@ -20,7 +21,7 @@ from sqlalchemy import text
 from app.core import health_state
 from app.core.config import APP_VERSION, settings
 from app.core.database import AsyncSessionLocal
-from app.models.schemas import BackgroundErrorInfo, HealthResponse
+from app.models.schemas import BackgroundErrorInfo, HealthResponse, ModelStatus
 
 logger = logging.getLogger(__name__)
 
@@ -65,6 +66,50 @@ async def _ollama_version(client: httpx.AsyncClient) -> str | None:
     return version if isinstance(version, str) else None
 
 
+async def _pulled_models(client: httpx.AsyncClient) -> set[str] | None:
+    """Return the names Ollama's ``/api/tags`` lists, or ``None`` if unknown.
+
+    ``None`` covers every failure (unreachable, non-200, not a model list):
+    the caller reports "could not check", never "missing". Catches
+    ``Exception`` for the same reason as :func:`_ollama_version`.
+    """
+    try:
+        resp = await client.get(f"{settings.ollama_base_url.rstrip('/')}/api/tags")
+        if resp.status_code != 200:
+            return None
+        models = resp.json().get("models")
+    except Exception:
+        return None
+    if not isinstance(models, list):
+        return None
+    names = (m.get("name") for m in models if isinstance(m, dict))
+    return {name for name in names if isinstance(name, str)}
+
+
+def _is_pulled(name: str, pulled: set[str]) -> bool:
+    """Match a configured name the way ``ollama pull`` resolves it.
+
+    An untagged name means ``:latest`` (``nomic-embed-text`` is listed as
+    ``nomic-embed-text:latest``); a tagged one must match exactly, so
+    ``qwen3:14b`` is not satisfied by ``qwen3:8b``.
+    """
+    return name in pulled or (":" not in name and f"{name}:latest" in pulled)
+
+
+async def _model_statuses(client: httpx.AsyncClient) -> list[ModelStatus]:
+    """Whether the configured embedding and chat models are pulled (#207)."""
+    pulled = await _pulled_models(client)
+
+    def status(role: Literal["embedding", "chat"], name: str) -> ModelStatus:
+        present = None if pulled is None else _is_pulled(name, pulled)
+        return ModelStatus(role=role, name=name, present=present)
+
+    return [
+        status("embedding", settings.embed_model),
+        status("chat", settings.llm_model),
+    ]
+
+
 async def _probe_ollama(client: httpx.AsyncClient) -> tuple[bool, str | None]:
     """Run the liveness and version probes concurrently.
 
@@ -103,9 +148,9 @@ async def health(request: Request) -> HealthResponse:
         # use the shared client from app.state; this fallback keeps the endpoint
         # robust.
         async with httpx.AsyncClient(timeout=2) as transient_client:
-            ollama, ollama_version = await _probe_ollama(transient_client)
+            (ollama, ollama_version), models = await _probe_all(transient_client)
     else:
-        ollama, ollama_version = await _probe_ollama(http_client)
+        (ollama, ollama_version), models = await _probe_all(http_client)
 
     return HealthResponse(
         status="ok",
@@ -113,8 +158,16 @@ async def health(request: Request) -> HealthResponse:
         ollama=ollama,
         ollama_version=ollama_version,
         db=await _db_healthy(),
+        models=models,
         **_degraded_fields(),
     )
+
+
+async def _probe_all(
+    client: httpx.AsyncClient,
+) -> tuple[tuple[bool, str | None], list[ModelStatus]]:
+    """Run the Ollama probes and the model check concurrently (one ~2 s budget)."""
+    return await asyncio.gather(_probe_ollama(client), _model_statuses(client))
 
 
 def _degraded_fields() -> dict:

@@ -159,6 +159,21 @@ class IngestDefaultsResponse(BaseModel):
     chunk_overlap: int
 
 
+class ModelStatus(BaseModel):
+    """Whether one configured Ollama model is pulled (#207).
+
+    ``present`` is ``None`` when Ollama could not be asked (down, or an
+    answer that is not a model list), so the UI can tell "waiting for
+    Ollama" apart from "run ``ollama pull``".
+    """
+
+    role: Literal["embedding", "chat"]
+    # The configured name (``EMBEDDING_MODEL`` / ``LLM_MODEL``), as the
+    # user would type it after ``ollama pull``.
+    name: str
+    present: bool | None
+
+
 class HealthResponse(BaseModel):
     """Body of ``GET /health``.
 
@@ -173,6 +188,10 @@ class HealthResponse(BaseModel):
     ``last_background_error`` is the latest ingest/sync/watcher/wiki
     failure since startup. ``degraded`` is the single flag the UI uses:
     hybrid degraded, or a background error within the last 15 minutes.
+
+    ``models`` (#207) lists the embedding and chat model with whether each
+    is pulled; the first-run guide turns a missing one into its
+    ``ollama pull`` command. Empty only for a caller that skips the probe.
     """
 
     status: str
@@ -184,6 +203,7 @@ class HealthResponse(BaseModel):
     hybrid_search_error: str | None = None
     last_background_error: BackgroundErrorInfo | None = None
     degraded: bool = False
+    models: list[ModelStatus] = Field(default_factory=list)
 
 
 class SourceCreateRequest(BaseModel):
