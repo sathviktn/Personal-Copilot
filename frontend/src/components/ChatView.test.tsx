@@ -190,6 +190,11 @@ describe("ChatView", () => {
     expect(screen.getByRole("status")).toHaveTextContent("Searching your documents…");
   });
 
+  it("says it is searching again when the first search fell short (#171)", () => {
+    renderChat({ conversation: answeredConversation, loading: true, waitingStatus: "searching_again" });
+    expect(screen.getByRole("status")).toHaveTextContent("Searching again…");
+  });
+
   it("hides the waiting status once tokens are streaming in", () => {
     renderChat({ conversation: answeredConversation, loading: true, waitingStatus: null });
     expect(screen.queryByRole("status")).not.toBeInTheDocument();

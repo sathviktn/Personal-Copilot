@@ -22,7 +22,8 @@
  * logged and swallowed rather than blocking the local chat experience.
  *
  * Answers stream (#167): `sendMessage` reads `POST /query/stream`, shows the
- * server's status ("searching" / "answering") until the first token, then
+ * server's status ("searching", "searching_again" when the agentic loop
+ * searches again (#171), "answering") until the first token, then
  * grows one assistant message in place as tokens arrive and replaces its
  * text with the authoritative `done` answer plus citations. The assistant
  * turn is persisted exactly once: on `done`, or on Stop with the partial
@@ -163,7 +164,7 @@ export interface UseChatResult {
   loading: boolean;
   /**
    * What the in-flight answer is waiting on before its first token
-   * (`searching` / `answering`), or `null` once text is streaming in or
+   * (`searching` / `searching_again` / `answering`), or `null` once text is streaming in or
    * nothing is in flight.
    */
   streamStatus: StreamStage | null;

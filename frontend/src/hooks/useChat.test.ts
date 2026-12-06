@@ -403,6 +403,8 @@ describe("useChat streamed answers (#167)", () => {
 
     expect(result.current.loading).toBe(true);
     expect(result.current.streamStatus).toBe("searching");
+    act(() => stream.handlers.onStatus?.("searching_again"));
+    expect(result.current.streamStatus).toBe("searching_again");
     act(() => stream.handlers.onStatus?.("answering"));
     expect(result.current.streamStatus).toBe("answering");
     expect(lastMessage(result)?.role).toBe("user");

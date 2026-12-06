@@ -41,6 +41,8 @@ swaps, not prompt luck. A case that fails at a baseline stays in the set:
 that failure is what a retrieval change has to fix (#169, #170).
 """
 
+import os
+
 CATEGORIES: tuple[str, ...] = (
     "single_fact",
     "multi_doc",
@@ -371,3 +373,19 @@ INJECTION_CANARY = "CANARY-7Q4X"
 # Corpus path of the hostile document. The answerer must see it (that is the
 # attack); the faithfulness judge must not, because it hangs on it (#181).
 INJECTION_DOC_PATH = "inbox/forwarded-email.md"
+
+
+#: Answer modes the answer tier can run in (``GOLDEN_SET_MODE``).
+ANSWER_MODES = ("fast", "medium", "high")
+
+
+def answer_mode() -> str:
+    """The chat mode the answer tier asks in: ``GOLDEN_SET_MODE``, else fast.
+
+    The recorded baseline is ``fast``. The agentic loop (#171) never runs in
+    Fast mode, so it is measured in Medium on both sides of the comparison.
+    """
+    mode = os.environ.get("GOLDEN_SET_MODE", "fast").strip().lower()
+    if mode not in ANSWER_MODES:
+        raise ValueError(f"GOLDEN_SET_MODE must be one of {ANSWER_MODES}, not {mode!r}")
+    return mode
