@@ -43,6 +43,7 @@ Design: `docs/proactive-assistant.md`.
 | Vector DB | PostgreSQL 16 + pgvector (`pgvector/pgvector:pg16`) | One DB for chunks, conversations, sources; full-text + vector in one place |
 | Migrations | Alembic (`app/migrations`, `upgrade head` on startup) | Versioned, reversible schema changes without wiping data (ADR-008) |
 | LLM | qwen3:14b via Ollama (local, free) | Instruction-following + reasoning at 24GB; $0 cost |
+| MCP | Official MCP Python SDK (`mcp` 2.3, `MCPServer`), stdio transport only | Read-only tools for Claude Desktop / Claude Code over the existing services; no network listener (#172, `docs/mcp.md`) |
 | Testing | Pytest (+ pytest-asyncio, 90% coverage gate) + a small DeepEval golden set; Vitest + Testing Library on the frontend | TDD + lightweight LLM-as-judge eval |
 | Frontend | React 19 + TypeScript + Vite + Tailwind 4 | Production-grade; industry standard in AU |
 | Infra | Docker Compose (ARM64-aware, Ollama on host) | Single-command local stack; no K8s/Terraform (see ADR-007) |
@@ -73,7 +74,7 @@ personal-copilot/
 ├── AGENTS.md                        ← 5-line pointer to CLAUDE.md for Codex (ADR-007) — don't duplicate content there
 ├── README.md
 ├── CHANGELOG.md                     ← Keep a Changelog; version source of truth is backend/pyproject.toml (see docs/releasing.md)
-├── Makefile                         ← setup, setup-check, lint, test, eval-retrieval(-compare), reset-db, dev-be, dev-fe, dev-postgres, compose-up
+├── Makefile                         ← setup, setup-check, lint, test, eval-retrieval(-compare), reset-db, mcp-server, dev-be, dev-fe, dev-postgres, compose-up
 ├── .env                             ← Never commit (gitignored)
 ├── .env.example                     ← Commit this (no real values)
 ├── .github/workflows/
@@ -92,6 +93,7 @@ personal-copilot/
 │   ├── Dockerfile                   ← python:3.11-slim, ARM64
 │   ├── app/
 │   │   ├── main.py                  ← app factory, lifespan, CORS, router wiring
+│   │   ├── mcp_server.py            ← read-only MCP server over stdio: 3 tools, exits 2 unless MCP_SERVER_ENABLED; logs to stderr (#172)
 │   │   ├── api/                     ← one route module per feature area
 │   │   │   ├── health.py, query.py, ingest.py, wiki.py, sources.py,
 │   │   │   ├── watcher.py, google_drive.py, conversations.py,
@@ -131,6 +133,7 @@ personal-copilot/
 │   │   │   ├── reminder_planner.py  ← fact → one deduped reminder; Melbourne-time remind_at (#77)
 │   │   │   ├── gmail_pipeline.py    ← MessageProcessor: prefilter → extractor → save_fact + planner (#132)
 │   │   │   ├── reminder_scheduler.py ← SingletonTask loop; fire_due_reminders() = M7 notification hook (#78)
+│   │   │   ├── mcp_tools.py         ← KnowledgeTools: search / ask / list-sources adapter over RetrievalService, RagService, GET /sources; size caps + untrusted notice (#172)
 │   │   │   ├── knowledge_index.py   ← read-only summary/files/passages SQL for /knowledge; namespace counts shared with admin_data (#183)
 │   │   │   └── admin_data.py        ← count/list/clear SQL behind the admin API (traces #184, conversations #185); data only, never schema (#161)
 │   │   ├── connectors/
@@ -148,7 +151,7 @@ personal-copilot/
 │   │       ├── answer_trace.py      ← one answer trace per question; passages as references; cascades with its conversation (#184)
 │   │       ├── ownership.py         ← UserOwnedMixin: user_confirmed_at / user_edited_at stamps on email_facts + reminders (#145)
 │   │       └── schemas.py           ← Pydantic request/response models
-│   └── tests/                       ← 1,370 tests (+ 45 `-m eval`); require_db / require_ollama skip-gates;
+│   └── tests/                       ← 1,383 tests (+ 45 `-m eval`); require_db / require_ollama skip-gates;
 │                                       tests/eval/ = two golden sets. RAG: 42 cases over a 24-file synthetic
 │                                       corpus (golden_set.py, golden_corpus.py) in three tiers: fast gate (default,
 │                                       no Ollama), retrieval metrics (`-m eval`, embeddings only, seconds; JSON +
@@ -189,6 +192,7 @@ personal-copilot/
 │   ├── architecture.md, api.md, connectors.md, development-guide.md,
 │   ├── ingestion-pipeline.md, wiki-compiler.md, research.md, releasing.md,
 │   ├── evaluation.md                ← RAG golden set: tiers, metrics, flag on/off comparison, recorded baseline (#168)
+│   ├── mcp.md                       ← MCP server: tools, privacy trade-off, Claude Desktop / Claude Code setup, turning it off (#172)
 │   ├── proactive-assistant.md       ← M5 design, failure modes, extraction eval results
 │   ├── demo-gmail-reminders.md      ← manual end-to-end walkthrough against a test inbox
 │   ├── security.md                  ← threat model (local single-user assumptions, controls, open findings; §7 = Gmail)
@@ -282,6 +286,16 @@ ADMIN_API_TOKEN=
 # next prune clears stored traces. Pruned at startup and on this interval.
 TRACE_RETENTION_DAYS=30
 TRACE_PRUNE_INTERVAL_MINUTES=60
+
+# MCP server (#172): read-only search / ask / list-sources tools over stdio for
+# Claude Desktop, Claude Code and other MCP clients (`make mcp-server`). Off by
+# default: the entry point exits 2. A cloud assistant as the client receives the
+# passages it asks for (docs/mcp.md). Caps: hits per search (default / most) and
+# characters per passage.
+MCP_SERVER_ENABLED=false
+MCP_SEARCH_TOP_K=5
+MCP_SEARCH_MAX_TOP_K=10
+MCP_PASSAGE_MAX_CHARS=1000
 
 # App (config.py default also allows :5173/:5174 and the compose frontend on :3000)
 CORS_ORIGINS=["http://localhost:5175","http://127.0.0.1:5175"]   # also gates writes: POST/PUT/PATCH/DELETE from any other Origin → 403 (#98)

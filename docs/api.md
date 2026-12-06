@@ -654,8 +654,18 @@ Every question asked through `POST /query` or `POST /query/stream` records one t
 
 Traces are kept for `TRACE_RETENTION_DAYS` (default 30) and pruned at startup and every `TRACE_PRUNE_INTERVAL_MINUTES` (default 60). `TRACE_RETENTION_DAYS=0` turns tracing off (responses carry `trace_id: null`) and the next prune deletes every stored trace.
 
+## MCP tools (not HTTP)
+
+The opt-in MCP server (#172) is not an HTTP route: an MCP client starts
+`python -m app.mcp_server` and talks to it over stdio. Its three read-only
+tools mirror endpoints above: `search_documents` (passages from the hybrid
+retriever, raw namespace), `ask_documents` (the `POST /query` answer path, plus
+a `refused` flag) and `list_sources` (`GET /sources`). Inputs, outputs, setup
+and the privacy trade-off: [mcp.md](mcp.md).
+
 ## Related
 - [Architecture](architecture.md)
+- [MCP server](mcp.md)
 - [Ingestion Pipeline](ingestion-pipeline.md)
 - [Wiki Compiler](wiki-compiler.md)
 - [Development Guide](development-guide.md)

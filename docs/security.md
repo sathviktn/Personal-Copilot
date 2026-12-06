@@ -24,7 +24,7 @@ security review.
 | A3 | Other **local processes run as the same OS user** and are therefore already trusted (they can read `workspace/` directly). | We don't defend against local malware; the OS account is the boundary. |
 | A4 | The **browser is not trusted** to stay on our origin: the user visits arbitrary websites while the app runs. | Cross-site requests and DNS rebinding are in scope (see S1, S2). |
 | A5 | **Documents are not trusted**: a PDF, email or web clipping can contain hostile text. | Prompt injection is in scope (#27). |
-| A6 | **Models are local** (Ollama). Nothing is sent to a cloud LLM; the only outbound network calls are Google OAuth/Drive/Gmail (each opt-in, disabled by default) and package/image downloads at build time. | A cloud model or telemetry would be a data-exfiltration channel — ruled out by ADR-007 and the test-suite telemetry opt-out. |
+| A6 | **Models are local** (Ollama). Nothing is sent to a cloud LLM; the only outbound network calls are Google OAuth/Drive/Gmail (each opt-in, disabled by default) and package/image downloads at build time. The one deliberate exception is the opt-in MCP server (section 10): the user may connect a cloud assistant, which then receives the passages and answers it asks for. | A cloud model or telemetry would be a data-exfiltration channel — ruled out by ADR-007 and the test-suite telemetry opt-out. |
 | A7 | **Disk encryption** (FileVault) protects data at rest. The app does not encrypt the Postgres volume, chat history or the Drive/Gmail token files itself. | A stolen unencrypted disk exposes everything. |
 
 ## 2. Assets
@@ -59,6 +59,7 @@ security review.
 | Surface | Entry points |
 |---|---|
 | HTTP API | `/ingest`, `/ingest/upload`, `/sources*`, `/query`, `/conversations*`, `/wiki/*`, `/watcher/*`, `/google-drive/*`, `/gmail/*`, `/reminders*`, `/health` — see [api.md](api.md) |
+| MCP server (opt-in, #172) | `python -m app.mcp_server` over stdio, started by the MCP client the user configures; three read-only tools (section 10). No network listener |
 | Filesystem reads | Local folder connector (`/ingest`, `/sources`), watcher |
 | Untrusted content | Every ingested file → chunk text → LLM prompt; LLM-compiled wiki pages; every synced email → extraction prompt (anyone can send the user an email) |
 | OAuth | Drive and Gmail auth URL + callback (state cookie each) |
@@ -96,6 +97,7 @@ security review.
 - Change the default Postgres password if you ever publish Postgres beyond the dev override.
 - The Google Drive connector is experimental; leave `GOOGLE_DRIVE_ENABLED=false` unless you need it, and revoke the token in your Google account when you stop.
 - Leave `GMAIL_ENABLED=false` unless you want bill reminders. When you stop using it, use **Disconnect & delete Gmail data** (Settings) rather than only flipping the flag: the flag stops the loops but leaves the token file and rows in place.
+- Leave `MCP_SERVER_ENABLED=false` unless you want another assistant to use your documents. If you connect a cloud assistant (Claude Desktop, Claude Code), the passages it asks for go to its provider; connect only the clients you would hand those files to ([mcp.md](mcp.md)).
 
 ## 6. Verification
 
@@ -108,6 +110,7 @@ security review.
 | nginx headers/CSP | `backend/tests/test_frontend_nginx.py`; manual browser check documented in PR #96 (0 CSP violations) |
 | Upload path traversal | `backend/tests/test_api.py` upload tests |
 | Host / Origin guards, upload caps, middleware order | `backend/tests/test_request_guards.py` |
+| MCP server: off by default, stdio only, three read-only tools, size caps | `backend/tests/test_mcp_server.py`, `backend/tests/test_mcp_tools.py` |
 
 ## 7. Proactive layer (Gmail / M5)
 
@@ -234,8 +237,29 @@ Every question writes one row to `answer_traces` so a bad answer can be debugged
 
 Residual risk: the chat UI sends `trace_id` when it saves an answer (#227), so a saved answer's trace goes with its chat. A trace that is not linked (an answer stopped before `done`, a question asked in a chat that was never saved, or a direct API call) is not removed by deleting a chat, only by retention, `DELETE /admin/conversations` or `POST /admin/reset`.
 
+## 10. MCP server (#172)
+
+The MCP server lets an assistant the user chooses (Claude Desktop, Claude Code, any MCP client) search the knowledge base, ask grounded questions and list the sources. It is the only feature whose purpose is to hand document content to another program, so it is off by default. Setup and the user-facing version of this section: [mcp.md](mcp.md).
+
+**What a connected client can read.** Through `search_documents`: passages of indexed documents (up to `MCP_SEARCH_MAX_TOP_K` per call, each cut to `MCP_PASSAGE_MAX_CHARS`) with file paths, page and passage numbers and scores. Through `ask_documents`: the local model's grounded answer and the cited file paths. Through `list_sources`: each connected folder's label, path, status and counts. Repeated searches can read, passage by passage, anything that is indexed. It cannot read chats, traces, reminders, Gmail data or settings, and it cannot read files that are not indexed, change anything, start an ingest or call an admin route.
+
+**The trade-off.** The user picks the client. With a local client that runs a local model, nothing leaves the machine. **With a cloud assistant as the client (Claude Desktop and Claude Code run their model in the cloud), every passage and answer the tools return is sent to that assistant's provider**, under that provider's terms. That breaks the "no document content leaves the machine" promise for exactly the content the assistant asks for, which is why the server is off by default, the docs say so where the user turns it on, and nothing turns it on for them.
+
+| Threat | Control | Test |
+|---|---|---|
+| A default install serves documents to whatever starts the module | Off by default: `python -m app.mcp_server` exits with status 2 before building the server unless `MCP_SERVER_ENABLED=true` | `test_entry_point_refuses_to_start_when_disabled` |
+| A new network door to the index | stdio only: the client starts the process and talks over its stdin/stdout; nothing listens on a port, so DNS rebinding and cross-site requests (S1, S2) do not apply. The SDK's HTTP transports are not used. Same OS user as the client (A3) | `test_stdio_transport_lists_tools_when_enabled` |
+| The client changes or deletes data, or reads arbitrary files | Exactly three tools, all annotated `readOnlyHint`; no write, ingest, delete, admin or file-path tool. Search reads the index, never the filesystem | `test_server_registers_exactly_the_three_read_only_tools` |
+| A hostile document instructs the client's model (prompt injection, A5, T4) | Results are structured JSON; every tool description, the server instructions and each search / ask result say the text is untrusted document content, not instructions. `ask_documents` keeps the fenced prompt and refusal contract of `POST /query` (T4). The client's model is outside this app's control, so this is a warning, not a guarantee | `test_search_returns_hits_with_citation_fields_and_notice` |
+| One call pulls a large share of the corpus | Hit count capped by `MCP_SEARCH_MAX_TOP_K` (default 10), passage text by `MCP_PASSAGE_MAX_CHARS` (default 1000) | `test_search_top_k_defaults_and_is_clamped`, `test_search_truncates_long_passages` |
+| Internal details leak to the client | A failing tool returns the same fixed message `POST /query` gives; the exception stays in the server log (stderr) | `test_tool_failure_is_a_tool_error_without_internals` |
+| Questions asked through MCP escape the trace controls | `ask_documents` runs `RagService.query`, so it writes the same answer trace as the chat (section 9), under the same retention | `test_ask_goes_through_rag_service_with_citations` |
+
+Residual risk: once a passage reaches a cloud client it is outside this app's reach (no retention control, no delete). Any program that can start processes as the user can start the server too, but such a program can already read `workspace/` directly (A3). Turning the server off is removing it from the client's configuration and setting `MCP_SERVER_ENABLED=false`.
+
 ## Related
 - [AUDIT.md](AUDIT.md) — takeover audit that seeded M3
 - [api.md](api.md) — endpoint reference
+- [mcp.md](mcp.md) — MCP server setup and privacy trade-off
 - [architecture.md](architecture.md)
 - [ADR-009](adr/adr-009-proactive-assistant.md) · [proactive-assistant.md](proactive-assistant.md) — the proactive layer's design and privacy table

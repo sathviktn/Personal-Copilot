@@ -38,6 +38,22 @@ The proactive layer (Phase 3, M5) reuses the same primitives: three
 `SingletonTask`s own the Gmail poll loop, the manual sync and the reminder
 scheduler. It is described in its own section below.
 
+The MCP server (#172, opt-in) is a second front door to the same services,
+not a second pipeline: `app/mcp_server.py` runs as its own stdio process,
+started by the MCP client, and registers three read-only tools from
+`app/services/mcp_tools.py`, which call `RetrievalService.retrieve` (search),
+`RagService.query` (ask, so routing, the refusal contract and answer traces
+are those of `POST /query`) and the `GET /sources` route function (list
+sources). It reads the same settings and database as the API.
+
+```text
+MCP client (Claude Desktop / Claude Code)
+  -> stdin/stdout (no port)
+  -> app.mcp_server (MCPServer, off unless MCP_SERVER_ENABLED)
+  -> KnowledgeTools: search_documents | ask_documents | list_sources
+  -> RetrievalService | RagService | GET /sources route  -> Postgres / Ollama
+```
+
 ## Proactive Layer (Phase 3 / M5)
 
 The RAG and wiki layers are *reactive*: they answer when asked. The proactive
@@ -117,6 +133,7 @@ manual end-to-end walkthrough is [demo-gmail-reminders.md](demo-gmail-reminders.
 - **Grounding over fluency:** the assistant refuses unsupported questions instead of filling gaps with model knowledge.
 - **Namespace separation:** raw and wiki chunks share one table but are separated by `namespace`, which keeps retrieval reusable and migration to a future vector store simple.
 - **Every answer leaves a trace (#184):** `RagService` records one `answer_traces` row per question in the code path `/query` and `/query/stream` share: tiers tried, passage *references* (never text) with score, fused rank and cited, the outcome, and stage timings. It is written in the background so it can never fail or delay an answer, pruned after `TRACE_RETENTION_DAYS`, and read only through `/admin/traces`. It is the instrument for the answer-quality work (#168–#170).
+- **Other assistants get a read-only, opt-in door (#172):** the MCP server is stdio only (no listener, so no new network surface), off by default, and exposes exactly three read-only tools that reuse the existing retrieval and answer services. Its one privacy cost is stated where it is enabled: a cloud assistant as the client receives the passages it asks for ([mcp.md](mcp.md), [security.md](security.md#10-mcp-server-172)).
 - **Chats persist, memory doesn't get clever:** conversations are plain CRUD rows in Postgres, not LLM-managed memory — see docs/research.md's MemGPT entry for why that restraint matters on a local 14B model.
 
 ## Tech Stack — ADR Summary Table
