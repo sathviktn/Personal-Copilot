@@ -50,6 +50,11 @@ from app.services.prompt_fence import context_block, conversation_context_prompt
 
 #: Longest rewritten query kept, in characters.
 MAX_QUERY_CHARS: Final = 300
+#: The context may grow to this many times the mode's top-k, however many
+#: rounds run. Modes size top-k for the shared ``LLM_NUM_CTX`` (High: 20
+#: chunks of 400 characters); twice that still fits an 8k window with the
+#: prompt, while five unbounded rounds would not.
+CONTEXT_FACTOR: Final = 2
 
 
 class Verdict(BaseModel):
@@ -171,18 +176,32 @@ def _passage_key(doc: Document) -> tuple[Any, ...]:
     )
 
 
+def context_limit(top_k: int) -> int:
+    """Most passages a tier's context may hold after every round."""
+    return top_k * CONTEXT_FACTOR
+
+
 def merge_context(
-    docs: list[Document], new: list[Document]
+    docs: list[Document], new: list[Document], limit: int | None = None
 ) -> tuple[list[Document], list[Document]]:
     """Add the passages of a new search that are not in ``docs`` yet.
+
+    Args:
+        docs: The context so far, in order.
+        new: The new search's passages, best first.
+        limit: Most passages the merged context may hold; the new search's
+            best passages fill what room is left. ``None`` means no limit.
 
     Returns:
         ``(merged, added)``: earlier passages first in their order, then the
         new ones in the order the search ranked them; and the new ones alone.
     """
     seen = {_passage_key(doc) for doc in docs}
+    room = len(new) if limit is None else max(0, limit - len(docs))
     added: list[Document] = []
     for doc in new:
+        if len(added) >= room:
+            break
         key = _passage_key(doc)
         if key not in seen:
             seen.add(key)

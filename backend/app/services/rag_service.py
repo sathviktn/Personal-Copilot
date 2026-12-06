@@ -38,6 +38,17 @@ production :class:`~app.services.trace_store.TraceWriter`, which writes it
 off the answer's path). A sink that fails is logged and ignored: tracing
 must never fail or delay an answer. Without a sink nothing is recorded and
 the response carries ``trace_id: null``.
+
+Agentic retrieval (#171). With ``AGENTIC_RETRIEVAL_ENABLED`` and a Medium
+or High question, each tier's passages pass through :meth:`RagService._refine`
+before they are answered from: the chat model checks whether they suffice
+and, if not, the tier is searched again with its rewritten query and the new
+passages are added. The loop lives inside the shared tier walk, so ``query``
+and ``stream`` search identically; the walk yields :data:`SEARCHING_AGAIN`
+before each extra search, which ``stream`` sends as a ``searching_again``
+status and ``query`` skips. The check is not an answer: the answer prompt,
+the refusal sentence and the citation rule are the same with the loop on.
+Its pieces and caps are documented in :mod:`app.services.agentic_retrieval`.
 """
 
 import asyncio
@@ -64,6 +75,7 @@ from app.services.agentic_retrieval import (
     RoundBudget,
     SufficiencyJudge,
     clean_search_query,
+    context_limit,
     judge_within,
     loop_enabled,
     merge_context,
@@ -648,7 +660,7 @@ class RagService:
             if budget is None and loop_enabled(mode):
                 budget = RoundBudget.from_settings(self._trace_clock)
             refined = self._refine(
-                question, docs, search, budget, trace, conversation_context
+                question, docs, search, budget, trace, conversation_context, top_k
             )
             async with aclosing(refined):
                 async for item in refined:
@@ -662,14 +674,16 @@ class RagService:
         budget: RoundBudget | None,
         trace: TraceRecorder,
         conversation_context: str | None,
+        top_k: int,
     ) -> AsyncGenerator[_TierItem]:
         """The agentic loop on one tier; yields its final context last (#171).
 
         While the budget allows another round: check the passages; stop if
         they suffice or the check gives no usable query; otherwise announce
         :data:`SEARCHING_AGAIN`, search the tier with the new query and add
-        the passages it did not have. A search that adds nothing ends the
-        loop. With no budget (loop off) the passages pass straight through.
+        the passages it did not have, up to :func:`context_limit` of
+        ``top_k``. A search that adds nothing (or finds the context full)
+        ends the loop. With no budget (loop off) the passages pass through.
         """
         tried = [question]
         while budget is not None and budget.can_search_again():
@@ -681,9 +695,8 @@ class RagService:
             tried.append(query)
             budget.next_round()
             yield SEARCHING_AGAIN
-            docs, added = merge_context(
-                docs, await self._timed_search(trace, search(query))
-            )
+            found = await self._timed_search(trace, search(query))
+            docs, added = merge_context(docs, found, context_limit(top_k))
             trace.extend_tier(added)
             if not added:
                 break

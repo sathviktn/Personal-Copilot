@@ -116,6 +116,8 @@ personal-copilot/
 │   │   │   ├── retrieval.py         ← namespace-aware pgvector cosine search
 │   │   │   ├── citations.py         ← chunks → one citation per file, weak files dropped unless the answer used them, wiki → original path (#157, #234)
 │   │   │   ├── rag_service.py       ← wiki-first routing + refusal contract; query() and stream() share one tier walk (and one trace, #184)
+│   │   │   ├── agentic_retrieval.py ← #171 loop pieces: structured sufficiency check, round/time budget, query cleaning, context merge; off by default
+│   │   │   ├── prompt_fence.py      ← <context>/<document>/<conversation> fencing shared by the answer and the agentic check (#27, #171)
 │   │   │   ├── answer_trace.py      ← in-memory TraceRecorder: exclusive stage timings, tiers, passage references, outcome (#184)
 │   │   │   ├── trace_store.py       ← background TraceWriter, link to saved message, retention prune loop (#184)
 │   │   │   ├── answer_stream.py     ← SSE event type + RefusalGate: a refusal is never streamed in part (#167)
@@ -233,6 +235,12 @@ CITATION_SCORE_MARGIN=0.15   # citations only (#157): drop files scoring > margi
 HYBRID_SEARCH_ENABLED=true   # pgvector + Postgres full-text, RRF-fused
 RRF_K=60
 HYDE_ENABLED=false           # hypothetical-answer embedding; costs one LLM call
+# Agentic retrieval (#171): the chat model checks whether the passages suffice and, if not,
+# writes a new query and the tier is searched again. Never in Fast mode. Off until measured.
+AGENTIC_RETRIEVAL_ENABLED=false
+AGENTIC_MAX_ROUNDS=2                 # searches per question, the first included (1-5)
+AGENTIC_TIME_BUDGET_SECONDS=30       # wall-clock cap on checks + searches again
+AGENTIC_RETRIEVAL_MODES=["medium","high"]   # subset of medium/high; fast is refused
 CONTEXTUAL_RETRIEVAL_ENABLED=false  # chat model writes a situating line per raw chunk at ingest (#169); sync sources after flipping
 
 # Embeddings (Ollama local)
@@ -365,6 +373,17 @@ query
 HyDE query expansion ships behind a config flag. Cross-encoder reranking is added
 only if the golden-set eval proves relevant chunks are landing below the top-5 cut.
 
+### Phase 3 / M9 — Agentic retrieval (#171, `AGENTIC_RETRIEVAL_ENABLED`, default off)
+```
+tier retrieved (round 1)
+    → sufficiency check: qwen3, JSON schema {sufficient, missing, search_query}, passages fenced
+    → insufficient + rounds and time left → stream status "searching_again"
+    → search the same tier with the rewritten query → add the new passages
+    → answer from everything gathered (same prompt, refusal sentence and citation rule)
+```
+One budget per question (`AGENTIC_MAX_ROUNDS`, `AGENTIC_TIME_BUDGET_SECONDS`); a failed or late
+check ends the loop. Medium and High only. Each check is a round on its tier in the answer trace.
+
 ### Phase 3 — Proactive layer (M5, opt-in via `GMAIL_ENABLED`)
 ```
 Gmail (gmail.readonly)
@@ -490,7 +509,8 @@ issue branch ──PR──▶ phase-N ──PR──▶ develop ──PR──�
 
 - **Branches:** `main` = released code only (tags `vX.Y.Z`, latest `v0.9.0`). `develop` = integration
   of finished phases. `phase-N` = the current phase. `phase-1` is a frozen snapshot.
-- **Current phase branch: `phase-6`** (milestone M8: answer quality; cut from `develop` after v0.8.0).
+- **Current phase branch: `phase-7`** (milestone M9: agentic retrieval and MCP; cut from `develop` after v0.9.0).
+  `phase-6` (M8: answer quality + M3 security P1s, shipped as v0.9.0),
   `phase-5` (M6: onboarding, shipped as v0.8.0), `phase-4` (M5.5: core polish, shipped as v0.7.0),
   `phase-3` (M5: proactive assistant) and `phase-2` (M2–M4) are finished and merged into `develop`.
 - **Dependabot** version updates target `develop`, never a phase branch (#173); after merging one,

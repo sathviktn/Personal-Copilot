@@ -384,6 +384,24 @@ async def test_no_usable_query_means_no_second_search(query: str) -> None:
 
 
 @pytest.mark.usefixtures("loop_on")
+async def test_context_is_capped_however_many_rounds(monkeypatch) -> None:
+    """Five rounds of new passages still send at most twice top-k."""
+    monkeypatch.setattr(settings, "agentic_max_rounds", 5)
+    many = [_doc("many.md", i) for i in range(10)]
+    service, retriever, judge, answerer, _ = _setup(
+        [_insufficient(f"q{i}") for i in range(4)],
+        defaults={"raw": [_doc("first.md", i) for i in range(3)]},
+        by_query={("raw", f"q{i}"): many for i in range(4)},
+    )
+
+    await service.query(QUESTION, mode="medium", top_k=3)
+
+    # 3 found first, 3 more fill the cap of 6, the next search adds nothing.
+    assert len(answerer.contexts[0]) == 6
+    assert len(judge.seen) == 2
+
+
+@pytest.mark.usefixtures("loop_on")
 async def test_a_search_that_adds_nothing_ends_the_loop(monkeypatch) -> None:
     """Same passages again: no further check is worth a model call."""
     monkeypatch.setattr(settings, "agentic_max_rounds", 4)

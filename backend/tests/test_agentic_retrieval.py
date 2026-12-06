@@ -23,6 +23,7 @@ from app.services.agentic_retrieval import (
     Verdict,
     build_check_prompt,
     clean_search_query,
+    context_limit,
     loop_enabled,
     merge_context,
 )
@@ -186,6 +187,23 @@ def test_merge_context_appends_only_new_passages() -> None:
         ("a.md", 2),
     ]
     assert [d.metadata["file_path"] for d in added] == ["c.md", "a.md"]
+
+
+def test_merge_context_stops_at_the_limit() -> None:
+    """The context never outgrows what the model's window was sized for."""
+    first = [_doc("a.md", 0), _doc("a.md", 1)]
+    again = [_doc("b.md", 0), _doc("b.md", 1), _doc("b.md", 2)]
+    merged, added = merge_context(first, again, limit=3)
+    assert len(merged) == 3
+    assert [d.metadata["chunk_index"] for d in added] == [0]
+    full, none_added = merge_context(merged, [_doc("c.md")], limit=3)
+    assert (len(full), none_added) == (3, [])
+
+
+def test_context_limit_is_twice_the_mode_top_k() -> None:
+    """Medium (10) may reach 20 passages, High (20) 40, whatever the rounds."""
+    assert context_limit(10) == 20
+    assert context_limit(20) == 40
 
 
 def test_merge_context_keeps_wiki_and_raw_apart() -> None:
