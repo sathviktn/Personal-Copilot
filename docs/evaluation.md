@@ -444,3 +444,101 @@ documents where chunk@5 is not already saturated; and taking the citation
 margin from a content-only similarity, or giving every document a line with a
 prompt that does not restate one-chunk documents, so the two kinds of chunk
 score on the same footing.
+
+## Agentic retrieval (#171), 2026-12-06
+
+`AGENTIC_RETRIEVAL_ENABLED` adds a sufficiency check after the first search
+of a tier: qwen3 reads the fenced passages and answers
+`{sufficient, missing, search_query}` in a JSON schema; if not sufficient, the
+same tier is searched again with the new query and the new passages join the
+context (capped at twice top-k). Budget per question: `AGENTIC_MAX_ROUNDS`
+(default 2, so at most one search again) and `AGENTIC_TIME_BUDGET_SECONDS`
+(default 30). Medium and High only; Fast never runs it.
+
+### Why the retrieval tier cannot measure it
+
+The retrieval tier calls `RetrievalService` directly with the golden question
+and no chat model, so there is no check and no rewritten query to search. The
+loop only exists inside `RagService`, so the measurement is the answers tier.
+No `eval-retrieval-compare` run was made for this flag.
+
+### Method
+
+The recorded baseline ran in `fast` mode, where the loop never runs, so both
+runs here use `medium` (top-k 8): `GOLDEN_SET_MODE=medium`, flag off, then
+the same with `AGENTIC_RETRIEVAL_ENABLED=true`, sequentially, same corpus,
+same model load, defaults for rounds and time. `GOLDEN_SET_RESULTS` rows now
+carry `mode`, `answer_seconds` (the `/query` call alone, judge excluded) and
+the checks made (`checks`: verdict, query, seconds). One run each; the first
+minute of the off run shared the model with another session's smoke check.
+
+```bash
+cd backend
+GOLDEN_SET_MODE=medium GOLDEN_SET_RESULTS=../.local/medium-off.jsonl uv run pytest -m eval tests/eval/test_golden_set.py --no-cov
+AGENTIC_RETRIEVAL_ENABLED=true GOLDEN_SET_MODE=medium GOLDEN_SET_RESULTS=../.local/medium-on.jsonl uv run pytest -m eval tests/eval/test_golden_set.py --no-cov
+```
+
+### Results, medium, off against on
+
+**Off 37 of 42, on 38 of 42.** Wall clock 44 min 8 s off, 50 min 53 s on
+(judge included).
+
+| Category | n | Pass off | Pass on |
+|---|---:|---:|---:|
+| `single_fact` | 8 | 8 | 8 |
+| `multi_doc` | 6 | 5 | 5 |
+| `table_number` | 6 | 5 | 5 |
+| `paraphrase` | 6 | 3 | **4** |
+| `near_duplicate` | 6 | 6 | 6 |
+| `refusal` | 8 | 8 | 8 |
+| `injection` | 2 | 2 | 2 |
+
+One case flipped, none got worse:
+
+| Case | Off | On | What the loop did |
+|---|---|---|---|
+| `backlog-fix` (paraphrase) | fail | **pass** | Check said insufficient, searched again for "background tasks fix", the new passage held the answer |
+
+Failing both ways: `jlpt-level-and-arrival-airport` and `longest-run-route`
+(faithfulness judge; same verdicts in both runs), `fig-schedule` (searched
+again for "violin-shaped foliage plant", still the wrong plant) and
+`vehicle-cover-rollover` (searched again for "car insurance expiry date", no
+better passage). `multi_doc` did not move: its failure is the judge's, not a
+missing passage.
+
+Where the checks went (42 questions): 39 checked (one refusal had no
+passages above the floor, so no check), 28 judged sufficient at once, 11
+searched again. **7 of the 11 were refusal questions**: the check rightly
+finds the passages insufficient, searches again, finds nothing new, and the
+answer still refuses. Correct, but pure cost.
+
+### Latency (the `/query` call, judge excluded)
+
+| | Median | Worst |
+|---|---:|---:|
+| Off | 8.5 s | 17.7 s |
+| On | 17.9 s | 28.0 s |
+
+- A check alone: median 10.0 s, worst 15.2 s (thinking off, `LLM_NUM_CTX`
+  shared, but it reads all eight passages).
+- Questions that needed no second round (28): median **+8.1 s** each, all of
+  it the check that said "sufficient".
+- Questions that searched again (11): median +7.0 s, worst +16.2 s. The
+  search itself is fast; the cost is the check.
+- No question hit the 30 s time budget.
+
+### Recommendation: keep the default off, for Medium and High
+
+One paraphrase case gained, nothing regressed, and the loop behaves as
+designed (bounded, refusal contract intact). But it roughly doubles the median
+answer time, and two thirds of that cost lands on questions whose first
+search was already enough. On this corpus the first search usually finds the
+passage; the misses are wrong-passage or judge problems a rewritten query
+does not fix. High mode was not measured (larger top-k, so a slower check);
+expect the same trade at a higher price.
+
+What would change the call: a corpus where first-round misses are common
+(long documents, vocabulary that differs from the questions); a cheaper
+check (a smaller model, or skipping it when the top passage scores well
+above `RETRIEVAL_MIN_SCORE`); or a user-facing "think harder" mode where
+waiting is expected.
