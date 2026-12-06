@@ -24,11 +24,15 @@ Two non-obvious design choices live here:
 import tomllib
 from datetime import time
 from pathlib import Path
-from typing import Self
+from typing import Literal, Self
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import AliasChoices, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+#: Chat modes the agentic retrieval loop may run in (#171); never ``fast``.
+AgenticMode = Literal["medium", "high"]
+AGENTIC_MODES: tuple[AgenticMode, ...] = ("medium", "high")
 
 
 def _read_project_version() -> str:
@@ -177,6 +181,46 @@ class Settings(BaseSettings):
         default=False,
         validation_alias=AliasChoices(
             "CONTEXTUAL_RETRIEVAL_ENABLED", "contextual_retrieval_enabled"
+        ),
+    )
+
+    # Agentic retrieval (#171): before answering, the chat model judges
+    # whether the retrieved passages are enough; if not, it writes a new
+    # search query and the tier is searched again, the new passages added
+    # to the context. Off by default until the golden set shows a gain
+    # (docs/evaluation.md). Never runs in Fast mode.
+    agentic_retrieval_enabled: bool = Field(
+        default=False,
+        validation_alias=AliasChoices(
+            "AGENTIC_RETRIEVAL_ENABLED", "agentic_retrieval_enabled"
+        ),
+    )
+    # Searches per question, the first one included: 2 = at most one search
+    # again. Each round past the first costs one model call (the check)
+    # plus one retrieval, so the cap is low and hard.
+    agentic_max_rounds: int = Field(
+        default=2,
+        ge=1,
+        le=5,
+        validation_alias=AliasChoices("AGENTIC_MAX_ROUNDS", "agentic_max_rounds"),
+    )
+    # Wall-clock cap on the loop (checks + searches again), in seconds. A
+    # check still running when it runs out is abandoned and the answer is
+    # written from the passages found so far.
+    agentic_time_budget_seconds: float = Field(
+        default=30.0,
+        gt=0,
+        le=600,
+        validation_alias=AliasChoices(
+            "AGENTIC_TIME_BUDGET_SECONDS", "agentic_time_budget_seconds"
+        ),
+    )
+    # Chat modes the loop runs in when enabled. Fast is never allowed: its
+    # point is one search and one short answer.
+    agentic_retrieval_modes: list[AgenticMode] = Field(
+        default_factory=lambda: list(AGENTIC_MODES),
+        validation_alias=AliasChoices(
+            "AGENTIC_RETRIEVAL_MODES", "agentic_retrieval_modes"
         ),
     )
 

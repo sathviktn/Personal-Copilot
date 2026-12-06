@@ -140,7 +140,7 @@ def test_wiki_answer_records_passages_as_references() -> None:
     assert built.refused is False
     assert built.wiki_refused is False
     assert [t.model_dump() for t in built.tiers] == [
-        {"tier": "wiki", "passages": 2, "result": "answered"}
+        {"tier": "wiki", "passages": 2, "result": "answered", "rounds": []}
     ]
     first, second = built.passages
     assert first.model_dump() == {
@@ -152,6 +152,7 @@ def test_wiki_answer_records_passages_as_references() -> None:
         "score": 0.82,
         "rank": 1,
         "cited": True,
+        "round": 1,
     }
     assert (second.rank, second.cited) == (2, False)
     assert "PASSAGE-TEXT" not in built.model_dump_json()
@@ -263,7 +264,10 @@ def test_trace_carries_request_and_config() -> None:
         "llm_model",
         "embed_model",
         "retrieval_min_score",
+        "agentic_retrieval",
+        "agentic_max_rounds",
     }
+    assert built.config["agentic_retrieval"] is False  # off by default (#171)
     assert built.created_at.tzinfo is not None
 
 
@@ -271,3 +275,71 @@ def test_disabled_recorder_has_no_trace_id() -> None:
     """With tracing off the API returns ``trace_id: null``."""
     assert _recorder(FakeClock(), streamed=False, enabled=False).trace_id is None
     assert _recorder(FakeClock(), streamed=False).trace_id is not None
+
+
+# --- agentic retrieval rounds (#171) ----------------------------------------
+
+
+def test_rounds_are_recorded_on_their_tier_with_the_passages_they_added() -> None:
+    """A check that searched again: verdict, query, timing and new passages."""
+    trace = _recorder(FakeClock(), streamed=False)
+    trace.add_tier("raw", [_doc("a.md"), _doc("b.md")])
+    trace.add_round(
+        verdict="insufficient",
+        missing="the renewal date",
+        search_query="insurance renewal date",
+        check_ms=812.4,
+    )
+    trace.extend_tier([_doc("c.md")])
+    trace.add_round(verdict="sufficient", missing="", search_query=None, check_ms=5)
+    trace.record_answer(
+        [QuerySource(file_path="c.md", score=0.9, page_number=1, chunk_index=0)]
+    )
+
+    built = trace.build()
+
+    (tier,) = built.tiers
+    assert tier.passages == 3
+    assert [r.model_dump() for r in tier.rounds] == [
+        {
+            "round": 1,
+            "verdict": "insufficient",
+            "missing": "the renewal date",
+            "search_query": "insurance renewal date",
+            "added_passages": 1,
+            "check_ms": 812.4,
+        },
+        {
+            "round": 2,
+            "verdict": "sufficient",
+            "missing": None,
+            "search_query": None,
+            "added_passages": 0,
+            "check_ms": 5.0,
+        },
+    ]
+    assert [(p.file_path, p.round, p.rank) for p in built.passages] == [
+        ("a.md", 1, 1),
+        ("b.md", 1, 2),
+        ("c.md", 2, 3),
+    ]
+    assert [p.cited for p in built.passages] == [False, False, True]
+
+
+def test_a_tier_without_a_check_has_no_rounds() -> None:
+    """With the loop off the trace reads exactly as before."""
+    trace = _recorder(FakeClock(), streamed=False)
+    trace.add_tier("raw", [_doc("a.md")])
+    trace.record_refusal()
+    built = trace.build()
+    assert built.tiers[0].rounds == []
+    assert built.passages[0].round == 1
+
+
+def test_rounds_without_a_tier_are_ignored() -> None:
+    """Defensive: nothing to attach to, nothing recorded, no crash."""
+    trace = _recorder(FakeClock(), streamed=False)
+    trace.add_round(verdict="failed", missing="", search_query=None, check_ms=1)
+    trace.extend_tier([_doc("a.md")])
+    trace.record_refusal()
+    assert trace.build().tiers == []

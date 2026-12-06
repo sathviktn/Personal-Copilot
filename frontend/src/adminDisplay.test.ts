@@ -4,7 +4,7 @@
 import { describe, expect, it } from "vitest";
 
 import { ApiError } from "./api/client";
-import type { AdminStats, AdminTrace } from "./api/admin";
+import type { AdminStats, AdminTrace, TraceTier } from "./api/admin";
 import {
   ACTIONS,
   actionBlockedReason,
@@ -14,6 +14,7 @@ import {
   probeErrorMessage,
   removedSummary,
   runningJobs,
+  roundLines,
   tierWalk,
   wikiStateLabel,
 } from "./adminDisplay";
@@ -111,6 +112,50 @@ describe("formatting", () => {
     expect(removedSummary({ chunks: 1, sources: 0, email_facts: 3 })).toBe(
       "Removed 1 passage, 0 sources, 3 bill facts.",
     );
+  });
+});
+
+describe("roundLines (#171)", () => {
+  const base = { round: 1, missing: null, search_query: null, added_passages: 0, check_ms: 640 };
+
+  it("says why a tier was searched again and what it found", () => {
+    const tier: TraceTier = {
+      tier: "raw",
+      passages: 3,
+      result: "answered",
+      rounds: [
+        { ...base, verdict: "insufficient", missing: "the departure date", search_query: "Japan trip departure", added_passages: 1, check_ms: 812.4 },
+        { ...base, round: 2, verdict: "sufficient", check_ms: 1520 },
+      ],
+    };
+
+    expect(roundLines(tier)).toEqual([
+      "Check 1: insufficient (missing: the departure date); searched again for “Japan trip departure”, +1 passage · 812 ms",
+      "Check 2: sufficient · 1.5 s",
+    ]);
+  });
+
+  it("names a check that stopped the loop without a search", () => {
+    const tier: TraceTier = {
+      tier: "raw",
+      passages: 1,
+      result: "answered",
+      rounds: [
+        { ...base, verdict: "timeout" },
+        { ...base, round: 2, verdict: "failed" },
+        { ...base, round: 3, verdict: "insufficient" },
+      ],
+    };
+
+    expect(roundLines(tier)).toEqual([
+      "Check 1: time cap reached · 640 ms",
+      "Check 2: check failed · 640 ms",
+      "Check 3: insufficient; no new query to search · 640 ms",
+    ]);
+  });
+
+  it("is empty for a trace stored before #171 (no rounds field)", () => {
+    expect(roundLines({ tier: "raw", passages: 1, result: "answered" })).toEqual([]);
   });
 });
 

@@ -129,11 +129,28 @@ export interface AdminTraceSummary {
   message_id: string | null;
 }
 
+/**
+ * One agentic retrieval check of a tier's passages (#171): the verdict, and
+ * the search it led to, if any.
+ */
+export interface TraceRound {
+  /** The round whose passages were judged; round 1 is the ordinary search. */
+  round: number;
+  verdict: "sufficient" | "insufficient" | "failed" | "timeout";
+  missing: string | null;
+  /** The query searched next; `null` when no search followed. */
+  search_query: string | null;
+  added_passages: number;
+  check_ms: number;
+}
+
 /** One routing tier that was tried. */
 export interface TraceTier {
   tier: TraceTierName;
   passages: number;
   result: "empty" | "refused" | "answered" | "unfinished";
+  /** Agentic checks on this tier; absent on a backend older than #171. */
+  rounds?: TraceRound[];
 }
 
 /** A reference to one retrieved passage (its text is never stored). */
@@ -146,6 +163,8 @@ export interface TracePassage {
   score: number | null;
   rank: number;
   cited: boolean;
+  /** The agentic round whose search found it (#171); absent means 1. */
+  round?: number;
 }
 
 /** Milliseconds per stage; the four stages are exclusive. */

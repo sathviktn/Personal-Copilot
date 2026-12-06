@@ -8,7 +8,14 @@
  * Nothing here fetches or holds state.
  */
 import { ApiError } from "./api/client";
-import type { AdminIndexedFile, AdminRemoved, AdminStats, AdminTrace } from "./api/admin";
+import type {
+  AdminIndexedFile,
+  AdminRemoved,
+  AdminStats,
+  AdminTrace,
+  TraceRound,
+  TraceTier,
+} from "./api/admin";
 import { countOf } from "./knowledgeDisplay";
 
 /**
@@ -142,6 +149,30 @@ export function tierWalk(trace: Pick<AdminTrace, "tiers">): string[] {
   return trace.tiers.map(
     (tier) => `${tier.tier}: ${countOf(tier.passages, "passage")}, ${tier.result}`,
   );
+}
+
+/** What a check that led to no search ran into, by verdict. */
+const STOPPED_VERDICTS: Record<Exclude<TraceRound["verdict"], "insufficient">, string> = {
+  sufficient: "sufficient",
+  failed: "check failed",
+  timeout: "time cap reached",
+};
+
+/**
+ * The agentic checks of one tier (#171), one line each: the verdict, what
+ * was missing, and the search it led to, so the admin page shows why a
+ * second search happened (or why it did not).
+ */
+export function roundLines(tier: TraceTier): string[] {
+  return (tier.rounds ?? []).map((check) => {
+    const missing = check.missing ? ` (missing: ${check.missing})` : "";
+    const outcome = check.search_query
+      ? `${check.verdict}${missing}; searched again for “${check.search_query}”, +${countOf(check.added_passages, "passage")}`
+      : check.verdict === "insufficient"
+        ? `insufficient${missing}; no new query to search`
+        : STOPPED_VERDICTS[check.verdict];
+    return `Check ${check.round}: ${outcome} · ${formatMs(check.check_ms)}`;
+  });
 }
 
 /** A destructive admin action, as the Actions section offers it. */

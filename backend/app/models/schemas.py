@@ -767,13 +767,41 @@ TraceTierName = Literal["artifact", "wiki", "raw"]
 TraceTierResult = Literal["empty", "refused", "answered", "unfinished"]
 
 
+#: The agentic check's verdict on one round (#171): ``sufficient`` or
+#: ``insufficient`` from the model, ``failed`` when its reply was unusable or
+#: the call raised, ``timeout`` when ``AGENTIC_TIME_BUDGET_SECONDS`` ran out.
+TraceVerdict = Literal["sufficient", "insufficient", "failed", "timeout"]
+
+
+class TraceRound(BaseModel):
+    """One agentic check of a tier's passages and what followed it (#171).
+
+    Stored inside its tier in the ``tiers`` JSONB column, so traces written
+    before #171 (no rounds) still read back.
+    """
+
+    # The round whose passages were judged; round 1 is the ordinary search.
+    round: int
+    verdict: TraceVerdict
+    # What the model said was missing; ``None`` when it said nothing.
+    missing: str | None = None
+    # The query searched next, after cleaning; ``None`` if no search followed.
+    search_query: str | None = None
+    # Passages that search added that the context did not have yet.
+    added_passages: int = 0
+    # Wall-clock time of the check call.
+    check_ms: float
+
+
 class TraceTier(BaseModel):
     """One routing tier that was retrieved for a question, and what it did."""
 
     tier: TraceTierName
-    # Passages it retrieved; 0 means the tier was empty and skipped.
+    # Passages it retrieved, over every round; 0 means the tier was empty.
     passages: int
     result: TraceTierResult
+    # Agentic checks run on this tier, in order (#171); empty when off.
+    rounds: list[TraceRound] = Field(default_factory=list)
 
 
 class TracePassage(BaseModel):
@@ -797,6 +825,8 @@ class TracePassage(BaseModel):
     rank: int
     # Whether the passage's file is among the answer's citations.
     cited: bool
+    # The agentic round whose search found it (#171); 1 = the first search.
+    round: int = 1
 
 
 class TraceTimings(BaseModel):

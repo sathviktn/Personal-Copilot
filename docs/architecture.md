@@ -14,7 +14,8 @@ workspace/
   -> WikiCompiler (manual via POST /wiki/compile; debounced auto-compile when WIKI_AUTO_COMPILE_ENABLED=true)
   -> ChunkRecord(namespace="wiki") rows in PostgreSQL + pgvector
   -> hybrid retrieval: pgvector cosine + Postgres full-text, RRF-fused
-  -> RagService wiki-first/raw-fallback routing (optional HyDE probe)
+  -> RagService wiki-first/raw-fallback routing (optional HyDE probe;
+     optional agentic check → search again with a rewritten query, #171)
   -> ChatOllama(qwen3:14b) with strict grounding prompt
   -> FastAPI QueryResponse (POST /query), or the same answer as
      Server-Sent Events (POST /query/stream: status → tokens → done),
@@ -133,6 +134,7 @@ manual end-to-end walkthrough is [demo-gmail-reminders.md](demo-gmail-reminders.
 - **Grounding over fluency:** the assistant refuses unsupported questions instead of filling gaps with model knowledge.
 - **Namespace separation:** raw and wiki chunks share one table but are separated by `namespace`, which keeps retrieval reusable and migration to a future vector store simple.
 - **Every answer leaves a trace (#184):** `RagService` records one `answer_traces` row per question in the code path `/query` and `/query/stream` share: tiers tried, passage *references* (never text) with score, fused rank and cited, the outcome, and stage timings. It is written in the background so it can never fail or delay an answer, pruned after `TRACE_RETENTION_DAYS`, and read only through `/admin/traces`. It is the instrument for the answer-quality work (#168–#170).
+- **Agentic retrieval is bounded and off by default (#171):** with `AGENTIC_RETRIEVAL_ENABLED`, before a tier's passages go to the answer model the chat model judges them in one JSON-schema call (`app/services/agentic_retrieval.py`: sufficient, what is missing, a search query). If they fall short, the same tier is searched with that query and the new passages are added; the answer is then written as before, so the refusal sentence and the citation rule are untouched. Hard caps: `AGENTIC_MAX_ROUNDS` searches per question (default 2) and `AGENTIC_TIME_BUDGET_SECONDS` (default 30) for checks and searches together, one budget shared across tiers; a tier's context never grows past twice the mode's top-k, so it fits `LLM_NUM_CTX`; a failed, late or useless check just ends the loop. It runs in Medium and High only (`AGENTIC_RETRIEVAL_MODES`), lives in the tier walk `/query` and `/query/stream` share, streams a `searching_again` status, and records every check as a round on its tier in the answer trace. The check sees passages through the same fences as the answer (`app/services/prompt_fence.py`) and uses the chat model's settings, so Ollama never reloads. Measured in `docs/evaluation.md`.
 - **Other assistants get a read-only, opt-in door (#172):** the MCP server is stdio only (no listener, so no new network surface), off by default, and exposes exactly three read-only tools that reuse the existing retrieval and answer services. Its one privacy cost is stated where it is enabled: a cloud assistant as the client receives the passages it asks for ([mcp.md](mcp.md), [security.md](security.md#10-mcp-server-172)).
 - **Chats persist, memory doesn't get clever:** conversations are plain CRUD rows in Postgres, not LLM-managed memory — see docs/research.md's MemGPT entry for why that restraint matters on a local 14B model.
 

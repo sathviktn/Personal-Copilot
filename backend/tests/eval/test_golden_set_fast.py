@@ -294,3 +294,34 @@ def test_every_grounded_case_is_held_to_exactly_one_gate_rule() -> None:
         "learning-topic",
         "wiki-purpose",
     }  # the original 11-case gate keeps its top-rank assertion
+
+
+# --- answer-tier mode switch (#171) -----------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [(None, "fast"), ("medium", "medium"), (" High ", "high")],
+)
+def test_answer_tier_mode_defaults_to_fast(monkeypatch, value, expected) -> None:
+    """``GOLDEN_SET_MODE`` picks the answer mode; the recorded baseline is fast.
+
+    The agentic loop never runs in Fast mode, so measuring it needs Medium
+    or High on both sides of the comparison.
+    """
+    from tests.eval.golden_set import answer_mode
+
+    if value is None:
+        monkeypatch.delenv("GOLDEN_SET_MODE", raising=False)
+    else:
+        monkeypatch.setenv("GOLDEN_SET_MODE", value)
+    assert answer_mode() == expected
+
+
+def test_answer_tier_mode_rejects_unknown(monkeypatch) -> None:
+    """A typo fails loudly instead of silently measuring the wrong mode."""
+    from tests.eval.golden_set import answer_mode
+
+    monkeypatch.setenv("GOLDEN_SET_MODE", "turbo")
+    with pytest.raises(ValueError, match="GOLDEN_SET_MODE"):
+        answer_mode()

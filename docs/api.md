@@ -537,7 +537,7 @@ Response: `200`, `Content-Type: text/event-stream`, `Cache-Control: no-cache`, `
 
 | Event | Data | When |
 |---|---|---|
-| `status` | `{"stage": "searching" \| "answering"}` | Before the first token: `searching` once, `answering` before each model call (it can repeat; treat it as idempotent) |
+| `status` | `{"stage": "searching" \| "searching_again" \| "answering"}` | Before the first token: `searching` once; `searching_again` before each agentic search with a rewritten query (only with `AGENTIC_RETRIEVAL_ENABLED`, Medium and High, #171); `answering` before each answer call (it can repeat; treat it as idempotent). A client should ignore a stage it does not know |
 | `token` | `{"text": "..."}` | A text delta to append |
 | `done` | `{"answer": "...", "sources": [...], "trace_id": "..." \| null}` | Last event on success. Exactly the `POST /query` response; `answer` is authoritative (replace the streamed text with it) and `sources` arrive only here |
 | `error` | `{"message": "..."}` | Last event on failure (e.g. Ollama stopped). Tokens already sent stay; the exception text is only logged server-side |
@@ -632,15 +632,17 @@ Every question asked through `POST /query` or `POST /query/stream` records one t
   "error": null,
   "tiers": [
     {"tier": "wiki", "passages": 1, "result": "refused"},
-    {"tier": "raw", "passages": 2, "result": "answered"}
+    {"tier": "raw", "passages": 2, "result": "answered", "rounds": [
+      {"round": 1, "verdict": "insufficient", "missing": "where the bike is kept", "search_query": "garage bike storage", "added_passages": 1, "check_ms": 2104.6}
+    ]}
   ],
   "passages": [
     {"tier": "wiki", "namespace": "wiki", "file_path": "wiki/bike.md", "page_number": 1, "chunk_index": 0, "score": 0.64, "rank": 1, "cited": false},
     {"tier": "raw", "namespace": "raw", "file_path": "bike.md", "page_number": 1, "chunk_index": 0, "score": 0.71, "rank": 1, "cited": true},
-    {"tier": "raw", "namespace": "raw", "file_path": "garage.md", "page_number": 2, "chunk_index": 3, "score": 0.52, "rank": 2, "cited": false}
+    {"tier": "raw", "namespace": "raw", "file_path": "garage.md", "page_number": 2, "chunk_index": 3, "score": 0.52, "rank": 2, "cited": false, "round": 2}
   ],
   "timings": {"hyde_ms": null, "embed_ms": 41.0, "retrieve_ms": 12.5, "generate_ms": 2210.3, "first_token_ms": 1460.2, "total_ms": 2265.1},
-  "config": {"hybrid_search": true, "hyde": false, "llm_model": "qwen3:14b", "embed_model": "nomic-embed-text", "retrieval_min_score": 0.5},
+  "config": {"hybrid_search": true, "hyde": false, "llm_model": "qwen3:14b", "embed_model": "nomic-embed-text", "retrieval_min_score": 0.5, "agentic_retrieval": true, "agentic_max_rounds": 2},
   "conversation_id": "1d2e3f40-5a6b-4c7d-8e9f-a0b1c2d3e4f5",
   "message_id": "7a8b9c0d-1e2f-4a3b-8c4d-5e6f7a8b9c0d"
 }
@@ -648,7 +650,8 @@ Every question asked through `POST /query` or `POST /query/stream` records one t
 
 - `outcome`: `answered`, `refused` (every tier empty or refused), `greeting` (canned small-talk reply, nothing retrieved), `error` (`error` holds the exception type, never its message) or `stopped` (the client closed the stream before `done`).
 - `tiers`: each routing tier retrieved, in order (`artifact` = this chat's uploads, `wiki`, `raw`), with `result` `empty`, `refused`, `answered` or `unfinished` (failed or stopped mid-answer). A refusal, a wiki answer and a raw fallback are told apart by `outcome`, `answer_tier` and `wiki_refused` alone.
-- `passages`: **references, never text**: namespace, path, page, chunk index, cosine `score`, `rank` (1-based position in the tier's context: the RRF-fused rank with hybrid search on) and `cited` (its file is among the answer's citations). Read the text with `GET /admin/chunks` while the file is still indexed; once it is deleted from its source, the reference stops resolving.
+- `tiers[].rounds` (#171): the agentic checks run on that tier, empty when the loop is off (and on traces written before it). Each has the `round` whose passages were judged, the `verdict` (`sufficient`, `insufficient`, `failed` for an unusable reply or a model error, `timeout` when `AGENTIC_TIME_BUDGET_SECONDS` ran out), what the model said was `missing`, the cleaned `search_query` that was searched next (`null` if none was: sufficient, failed, timed out, or no new usable query), how many new passages that search `added_passages`, and `check_ms`. Check time is not one of the stage timings below, so with the loop on the stages add up to `total_ms` minus the rounds' `check_ms`.
+- `passages`: **references, never text**: namespace, path, page, chunk index, cosine `score`, `rank` (1-based position in the tier's context: the RRF-fused rank with hybrid search on) and `cited` (its file is among the answer's citations), plus `round` (the agentic round whose search found it; 1 = the ordinary search, #171). Read the text with `GET /admin/chunks` while the file is still indexed; once it is deleted from its source, the reference stops resolving.
 - `timings` (milliseconds): `hyde_ms` (`null` unless HyDE ran), `embed_ms`, `retrieve_ms` (search only, embedding excluded) and `generate_ms` (every model call, refused tiers included) add up to `total_ms` apart from a little bookkeeping time. `first_token_ms` is when the first visible token of a streamed answer went out (`null` for `POST /query`).
 - `conversation_id` / `message_id`: set once the answer is saved with its `trace_id` (see Conversation Endpoints); `null` otherwise.
 

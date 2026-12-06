@@ -98,6 +98,23 @@ describe("streamQuery", () => {
     expect(JSON.parse(String(init?.body))).toEqual({ question: "What?", mode: "fast" });
   });
 
+  it("reports searching again (#171) and ignores a stage it does not know", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      sseResponse([
+        event("status", { stage: "searching" }),
+        event("status", { stage: "searching_again" }),
+        event("status", { stage: "reticulating" }),
+        event("status", { stage: "answering" }),
+        event("done", DONE),
+      ]),
+    );
+    const onStatus = vi.fn();
+
+    await streamQuery("/q", { question: "What?", mode: "medium" }, { onStatus });
+
+    expect(onStatus.mock.calls).toEqual([["searching"], ["searching_again"], ["answering"]]);
+  });
+
   it("is unavailable when the request itself fails", async () => {
     vi.spyOn(globalThis, "fetch").mockRejectedValue(new TypeError("Failed to fetch"));
 

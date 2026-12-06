@@ -40,11 +40,14 @@ from app.models.schemas import (
     QuerySource,
     TraceOutcome,
     TracePassage,
+    TraceRound,
     TraceTier,
     TraceTierName,
     TraceTierResult,
     TraceTimings,
+    TraceVerdict,
 )
+from app.services.agentic_retrieval import loop_enabled
 
 #: The timed stages. ``hyde`` only runs when ``HYDE_ENABLED``.
 StageName = Literal["hyde", "embed", "retrieve", "generate"]
@@ -80,6 +83,9 @@ class _TierRun:
     # ``unfinished`` until the model refuses or answers from it; it stays
     # that way if the answer failed or the stream was closed mid-tier.
     result: TierResult
+    # The agentic round each passage of ``docs`` came from (#171).
+    doc_rounds: list[int] = field(default_factory=list)
+    rounds: list[TraceRound] = field(default_factory=list)
 
 
 @dataclass
@@ -177,7 +183,39 @@ class TraceRecorder:
     def add_tier(self, tier: TraceTierName, docs: list[Document]) -> None:
         """A tier was retrieved; an empty one is recorded as ``empty``."""
         result: TierResult = "unfinished" if docs else "empty"
-        self._tiers.append(_TierRun(tier, list(docs), result))
+        self._tiers.append(_TierRun(tier, list(docs), result, [1] * len(docs)))
+
+    def add_round(
+        self,
+        *,
+        verdict: TraceVerdict,
+        missing: str,
+        search_query: str | None,
+        check_ms: float,
+    ) -> None:
+        """An agentic check judged the latest tier's passages (#171)."""
+        if not self._tiers:
+            return
+        run = self._tiers[-1]
+        run.rounds.append(
+            TraceRound(
+                round=len(run.rounds) + 1,
+                verdict=verdict,
+                missing=missing.strip() or None,
+                search_query=search_query,
+                check_ms=round(check_ms, 1),
+            )
+        )
+
+    def extend_tier(self, added: list[Document]) -> None:
+        """The search after the latest check added ``added`` to the tier."""
+        if not self._tiers or not self._tiers[-1].rounds:
+            return
+        run = self._tiers[-1]
+        last = run.rounds[-1]
+        last.added_passages = len(added)
+        run.docs.extend(added)
+        run.doc_rounds.extend([last.round + 1] * len(added))
 
     def tier_refused(self) -> None:
         """The model refused from the most recent tier; the next is tried."""
@@ -222,8 +260,11 @@ class TraceRecorder:
                 score=doc.metadata.get("score"),
                 rank=rank,
                 cited=answered and self._cite_key(doc) in self._cited,
+                round=found_in,
             )
-            for rank, doc in enumerate(run.docs, start=1)
+            for rank, (doc, found_in) in enumerate(
+                zip(run.docs, run.doc_rounds, strict=True), start=1
+            )
         ]
 
     def _timings(self) -> TraceTimings:
@@ -257,24 +298,32 @@ class TraceRecorder:
             ),
             error=self._error,
             tiers=[
-                TraceTier(tier=r.tier, passages=len(r.docs), result=r.result)
+                TraceTier(
+                    tier=r.tier, passages=len(r.docs), result=r.result, rounds=r.rounds
+                )
                 for r in self._tiers
             ],
             passages=[p for run in self._tiers for p in self._passages(run)],
             timings=self._timings(),
-            config=_config_snapshot(),
+            config=_config_snapshot(self._mode),
             question=self._question,
             mode=self._mode,
             top_k=self._top_k,
         )
 
 
-def _config_snapshot() -> dict[str, Any]:
-    """The switches that change retrieval, as they were for this answer."""
+def _config_snapshot(mode: str) -> dict[str, Any]:
+    """The switches that change retrieval, as they were for this answer.
+
+    ``agentic_retrieval`` is whether the loop could run for *this* question
+    (switch on and the mode listed), not just the master switch (#171).
+    """
     return {
         "hybrid_search": settings.hybrid_search_enabled,
         "hyde": settings.hyde_enabled,
         "llm_model": settings.llm_model,
         "embed_model": settings.embed_model,
         "retrieval_min_score": settings.retrieval_min_score,
+        "agentic_retrieval": loop_enabled(mode),
+        "agentic_max_rounds": settings.agentic_max_rounds,
     }
