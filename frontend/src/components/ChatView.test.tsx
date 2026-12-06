@@ -54,7 +54,6 @@ function pickerRef() {
 function renderChat(overrides: Partial<ChatViewProps> = {}) {
   const props: ChatViewProps = {
     conversation: emptyConversation,
-    theme: "light",
     loading: false,
     input: "",
     mode: "medium",
@@ -264,7 +263,7 @@ describe("ChatView", () => {
     expect(screen.queryByRole("button", { name: /Google Drive/ })).not.toBeInTheDocument();
 
     cleanup();
-    const props = renderChat({ ingestMenuOpen: true, googleDriveEnabled: true, theme: "dark" });
+    const props = renderChat({ ingestMenuOpen: true, googleDriveEnabled: true });
     await userEvent.click(screen.getByRole("button", { name: /Upload Google Drive/ }));
     await userEvent.click(screen.getByRole("button", { name: /Open Google Drive/ }));
     expect(props.onOpenGoogleDrive).toHaveBeenCalledTimes(2);

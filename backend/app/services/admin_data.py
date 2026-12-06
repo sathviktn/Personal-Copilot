@@ -21,14 +21,22 @@ Load-bearing decisions:
   not the ORM entity, so 768 floats per chunk are never loaded or sent.
 * **OAuth token files are out of scope.** They are files, not rows, and
   deleting one disconnects an account; ``DELETE /gmail`` owns that.
+* **Conversations are read-only here (#185).** ``list_conversations`` and
+  ``get_conversation`` give the owner's admin page every chat with its
+  stored citations and linked trace; editing stays with the normal API.
+* **Answer traces go with chat history (#184).** Clearing conversations
+  clears *every* trace, linked to a chat or not: a trace holds the question
+  text, so "clear my chats" must not leave the questions behind.
 """
 
 from typing import Any
+from uuid import UUID
 
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.database import AsyncSessionLocal
+from app.models.answer_trace import AnswerTraceRecord
 from app.models.chunk import ChunkRecord
 from app.models.conversation import ConversationRecord, MessageRecord
 from app.models.email_fact import EmailFactRecord
@@ -61,6 +69,7 @@ async def collect_stats(
             "files": await _per_namespace(session, ChunkRecord.file_path.distinct()),
             "email_facts": await _count(session, EmailFactRecord),
             "reminders": await _count(session, ReminderRecord),
+            "traces": await _count(session, AnswerTraceRecord),
         }
 
 
@@ -115,11 +124,17 @@ async def list_chunks(
 
 
 async def _clear_conversations(session: AsyncSession) -> dict[str, int]:
-    """Delete every conversation; messages go with them by FK cascade."""
+    """Delete every conversation and every answer trace.
+
+    Messages go with their conversation by FK cascade; traces are deleted
+    outright, since unlinked ones would survive the cascade.
+    """
     removed = {
         "conversations": await _count(session, ConversationRecord),
         "messages": await _count(session, MessageRecord),
+        "traces": await _count(session, AnswerTraceRecord),
     }
+    await session.execute(delete(AnswerTraceRecord))
     await session.execute(delete(ConversationRecord))
     return removed
 
@@ -193,3 +208,150 @@ async def clear_everything(
         removed.update(await _clear_index(session, "all"))
         removed.update(await _clear_reminders(session))
     return removed
+
+
+#: Columns of a trace summary row (``GET /admin/traces``).
+_TRACE_SUMMARY_COLUMNS = (
+    AnswerTraceRecord.id,
+    AnswerTraceRecord.created_at,
+    AnswerTraceRecord.question,
+    AnswerTraceRecord.mode,
+    AnswerTraceRecord.streamed,
+    AnswerTraceRecord.outcome,
+    AnswerTraceRecord.answer_tier,
+    AnswerTraceRecord.refused,
+    AnswerTraceRecord.wiki_refused,
+    AnswerTraceRecord.total_ms,
+    AnswerTraceRecord.first_token_ms,
+    AnswerTraceRecord.conversation_id,
+    AnswerTraceRecord.message_id,
+    AnswerTraceRecord.passages,
+)
+
+
+def _summary(row: dict[str, Any]) -> dict[str, Any]:
+    """Collapse a summary row's passage list into two counts."""
+    passages = row.pop("passages") or []
+    row["passages"] = len(passages)
+    row["cited"] = sum(1 for passage in passages if passage.get("cited"))
+    return row
+
+
+async def list_traces(
+    limit: int,
+    conversation_id: UUID | None = None,
+    session_factory: SessionFactory = AsyncSessionLocal,
+) -> list[dict[str, Any]]:
+    """Answer trace summaries, newest first, optionally for one chat (#184)."""
+    stmt = (
+        select(*_TRACE_SUMMARY_COLUMNS)
+        .order_by(AnswerTraceRecord.created_at.desc())
+        .limit(limit)
+    )
+    if conversation_id is not None:
+        stmt = stmt.where(AnswerTraceRecord.conversation_id == conversation_id)
+    async with session_factory() as session:
+        rows = (await session.execute(stmt)).mappings().all()
+    return [_summary(dict(row)) for row in rows]
+
+
+async def get_trace(
+    trace_id: UUID,
+    session_factory: SessionFactory = AsyncSessionLocal,
+) -> dict[str, Any] | None:
+    """One full answer trace as ``AdminTrace`` fields, or ``None`` (#184)."""
+    async with session_factory() as session:
+        row = await session.get(AnswerTraceRecord, trace_id)
+    if row is None:
+        return None
+    data = {column: getattr(row, column) for column in row.__table__.columns.keys()}
+    timing_keys = ("hyde_ms", "embed_ms", "retrieve_ms", "generate_ms")
+    data["timings"] = {
+        key: data.pop(key) for key in (*timing_keys, "first_token_ms", "total_ms")
+    }
+    return data
+
+
+async def list_conversations(
+    limit: int,
+    offset: int = 0,
+    session_factory: SessionFactory = AsyncSessionLocal,
+) -> tuple[list[dict[str, Any]], int]:
+    """One page of chats, last activity first, and the total count (#185).
+
+    Message count and newest-message time come from one grouped outer join,
+    so an empty chat still appears (count 0, no last message).
+    """
+    stmt = (
+        select(
+            ConversationRecord.id,
+            ConversationRecord.title,
+            ConversationRecord.created_at,
+            ConversationRecord.updated_at,
+            func.count(MessageRecord.id).label("message_count"),
+            func.max(MessageRecord.created_at).label("last_message_at"),
+        )
+        .outerjoin(
+            MessageRecord, MessageRecord.conversation_id == ConversationRecord.id
+        )
+        .group_by(ConversationRecord.id)
+        # id breaks ties so pages never overlap or skip a row.
+        .order_by(ConversationRecord.updated_at.desc(), ConversationRecord.id)
+        .limit(limit)
+        .offset(offset)
+    )
+    async with session_factory() as session:
+        rows = (await session.execute(stmt)).mappings().all()
+        total = await _count(session, ConversationRecord)
+    return [dict(row) for row in rows], total
+
+
+async def _trace_ids_by_message(
+    session: AsyncSession, conversation_id: UUID
+) -> dict[UUID, UUID]:
+    """Map each of a chat's answer messages to its linked trace."""
+    stmt = (
+        select(AnswerTraceRecord.message_id, AnswerTraceRecord.id)
+        .where(AnswerTraceRecord.conversation_id == conversation_id)
+        .where(AnswerTraceRecord.message_id.is_not(None))
+        # Oldest first, so a (rare) second link for one message wins.
+        .order_by(AnswerTraceRecord.created_at)
+    )
+    rows = (await session.execute(stmt)).all()
+    # ``message_id`` is non-null here (filtered above); mypy cannot see that.
+    return {message: trace for message, trace in rows if message is not None}
+
+
+async def get_conversation(
+    conversation_id: UUID,
+    session_factory: SessionFactory = AsyncSessionLocal,
+) -> dict[str, Any] | None:
+    """One chat with every turn, its citations and trace link, or ``None``."""
+    async with session_factory() as session:
+        chat = await session.get(ConversationRecord, conversation_id)
+        if chat is None:
+            return None
+        stmt = (
+            select(MessageRecord)
+            .where(MessageRecord.conversation_id == conversation_id)
+            .order_by(MessageRecord.created_at, MessageRecord.id)
+        )
+        messages = (await session.execute(stmt)).scalars().all()
+        traces = await _trace_ids_by_message(session, conversation_id)
+    return {
+        "id": chat.id,
+        "title": chat.title,
+        "created_at": chat.created_at,
+        "updated_at": chat.updated_at,
+        "messages": [
+            {
+                "id": message.id,
+                "role": message.role,
+                "content": message.content,
+                "sources": message.sources or [],
+                "created_at": message.created_at,
+                "trace_id": traces.get(message.id),
+            }
+            for message in messages
+        ],
+    }

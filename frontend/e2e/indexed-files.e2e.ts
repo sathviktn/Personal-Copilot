@@ -67,7 +67,13 @@ for (const viewport of [
 
       const panel = page.getByTestId("indexed-files-panel");
       await expect(panel.getByRole("heading", { name: "Indexed files" })).toBeVisible();
-      await expect(panel).toHaveClass(theme === "dark" ? /bg-neutral-950/ : /bg-white/);
+      // Colours come from theme tokens (one class, two palettes): check the
+      // class and that it resolves to this theme's surface colour.
+      await expect(panel).toHaveClass(/\bbg-surface\b/);
+      await expect(panel).toHaveCSS(
+        "background-color",
+        theme === "dark" ? "rgb(13, 19, 20)" : "rgb(244, 246, 246)",
+      );
       await expect(panel.getByText("2 files, 28 passages, wiki up to date")).toBeVisible();
       const files = panel.getByRole("list", { name: "Indexed files" }).getByRole("listitem");
       await expect(files).toHaveCount(2);

@@ -283,3 +283,75 @@ async def test_ownership_stamps_revision_keeps_rows_and_is_reversible(
     for table in ("email_facts", "reminders"):
         assert not _OWNERSHIP_COLUMNS & await _columns(scratch_engine, table), table
         assert await _scalar(scratch_engine, f"SELECT count(*) FROM {table}") == 1  # noqa: S608
+
+
+async def test_answer_traces_revision_cascades_and_is_reversible(
+    scratch_engine,
+) -> None:
+    """0004 (#184) adds ``answer_traces``; a chat's traces go with the chat."""
+    await _alembic(scratch_engine, "upgrade", "0003_user_ownership_stamps")
+    assert not await _columns(scratch_engine, "answer_traces")
+
+    await _alembic(scratch_engine, "upgrade", "head")
+    assert await _schema_drift(scratch_engine) == []
+    async with scratch_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO conversations (id, title, created_at, updated_at) "
+                "VALUES ('00000000-0000-4000-8000-000000000001', 'c', now(), now())"
+            )
+        )
+        for conversation in ("'00000000-0000-4000-8000-000000000001'", "NULL"):
+            await conn.execute(
+                text(
+                    "INSERT INTO answer_traces (id, created_at, conversation_id, "
+                    "question, mode, top_k, streamed, outcome, refused, "
+                    "wiki_refused, tiers, passages, config, embed_ms, retrieve_ms, "
+                    "generate_ms, total_ms) VALUES (gen_random_uuid(), now(), "
+                    f"{conversation}, 'q', 'fast', 5, false, 'refused', true, "  # noqa: S608
+                    "false, '[]', '[]', '{}', 0, 0, 0, 0)"
+                )
+            )
+        await conn.execute(text("DELETE FROM conversations"))
+    assert await _scalar(scratch_engine, "SELECT count(*) FROM answer_traces") == 1
+
+    await _alembic(scratch_engine, "downgrade", "0003_user_ownership_stamps")
+    assert not await _columns(scratch_engine, "answer_traces")
+
+
+async def _index_definition(eng: AsyncEngine, name: str) -> str:
+    """Return ``pg_indexes.indexdef`` lowercased (Postgres prints COALESCE)."""
+    sql = f"SELECT indexdef FROM pg_indexes WHERE indexname = '{name}'"  # noqa: S608
+    return str(await _scalar(eng, sql) or "").lower()
+
+
+async def test_chunk_context_revision_keeps_rows_and_is_reversible(
+    scratch_engine,
+) -> None:
+    """0005 (#169) adds nullable ``chunks.context`` and searches it with content."""
+    await _alembic(scratch_engine, "upgrade", "0004_answer_traces")
+    async with scratch_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO chunks (id, file_path, page_number, chunk_index, "
+                "source_type, namespace, file_hash, indexed_at, content, embedding) "
+                "VALUES (gen_random_uuid(), 'a.md', 1, 0, 'local', 'raw', '', now(), "
+                "'kept text', array_fill(0.01, ARRAY[768])::vector)"
+            )
+        )
+
+    await _alembic(scratch_engine, "upgrade", "head")
+    assert await _schema_drift(scratch_engine) == []
+    assert "context" in await _columns(scratch_engine, "chunks")
+    assert await _scalar(scratch_engine, "SELECT content FROM chunks") == "kept text"
+    assert await _scalar(scratch_engine, "SELECT context FROM chunks") is None
+    assert "coalesce(context" in await _index_definition(
+        scratch_engine, "ix_chunks_content_fts"
+    )
+
+    await _alembic(scratch_engine, "downgrade", "0004_answer_traces")
+    assert "context" not in await _columns(scratch_engine, "chunks")
+    assert await _scalar(scratch_engine, "SELECT count(*) FROM chunks") == 1
+    assert "coalesce" not in await _index_definition(
+        scratch_engine, "ix_chunks_content_fts"
+    )

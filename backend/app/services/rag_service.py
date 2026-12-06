@@ -28,12 +28,24 @@ configuration for both ``answer`` (``ainvoke``) and ``stream``
 (``astream``), so mode style, prompt-injection fencing, ``reasoning=False``
 and the shared ``num_ctx`` cannot drift apart. How the stream keeps the
 refusal contract is documented in ``app.services.answer_stream``.
+
+Answer traces (#184). Each question gets one
+:class:`~app.services.answer_trace.TraceRecorder`, created in ``query`` or
+``stream`` and threaded through the shared tier walk, so both endpoints
+record the same tiers, passages, outcome and stage timings. When the
+answer is final the trace is handed to the injected ``trace_sink`` (in
+production :class:`~app.services.trace_store.TraceWriter`, which writes it
+off the answer's path). A sink that fails is logged and ignored: tracing
+must never fail or delay an answer. Without a sink nothing is recorded and
+the response carries ``trace_id: null``.
 """
 
+import asyncio
 import html
 import logging
 import re
-from collections.abc import AsyncGenerator, AsyncIterator
+import time
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
 from contextlib import aclosing
 from typing import Any, Protocol
 
@@ -42,7 +54,7 @@ from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
 from langchain_ollama import ChatOllama
 
 from app.core.config import settings
-from app.models.schemas import QueryResponse
+from app.models.schemas import AnswerTrace, QueryResponse, TraceTierName
 from app.services.answer_stream import (
     RefusalGate,
     StreamEvent,
@@ -51,7 +63,8 @@ from app.services.answer_stream import (
     status_event,
     token_event,
 )
-from app.services.citations import citations_from_documents
+from app.services.answer_trace import TraceRecorder
+from app.services.citations import citation_path, citations_from_documents
 from app.services.retrieval import RetrievalService
 
 REFUSAL = "I don't have that information in your documents."
@@ -378,6 +391,13 @@ class OllamaAnswerer:
                 yield chunk.content
 
 
+class TraceSink(Protocol):
+    """Where finished answer traces go (#184); must not block or raise."""
+
+    def submit(self, trace: AnswerTrace) -> None:
+        """Accept one finished trace for storage."""
+
+
 # Kept under its historical private name; the rule lives in answer_stream so
 # the streaming gate and the JSON path apply the exact same comparison.
 _is_refusal = is_refusal
@@ -392,14 +412,81 @@ class RagService:
         answerer: Answerer | None = None,
         refusal: str = REFUSAL,
         hyde: HydeGenerator | None = None,
+        trace_sink: TraceSink | None = None,
+        trace_clock: Callable[[], float] = time.perf_counter,
     ) -> None:
+        """Wire the collaborators; every one is injectable for tests.
+
+        Args:
+            retriever: Chunk search; defaults to pgvector retrieval.
+            answerer: The model; defaults to the local Ollama answerer.
+            refusal: The exact refusal sentence.
+            hyde: HyDE passage writer, only called when ``HYDE_ENABLED``.
+            trace_sink: Receives each finished answer trace (#184); ``None``
+                turns tracing off.
+            trace_clock: Monotonic seconds for stage timings.
+        """
         self.retriever = retriever or RetrievalService()
         self.answerer = answerer or OllamaAnswerer()
         self.refusal = refusal
         # Constructed unconditionally but only *called* when HYDE_ENABLED.
         self.hyde = hyde or OllamaHyde()
+        self.trace_sink = trace_sink
+        self._trace_clock = trace_clock
 
-    async def _retrieval_query(self, question: str) -> str:
+    def _start_trace(
+        self, question: str, mode: str, top_k: int, *, streamed: bool
+    ) -> TraceRecorder:
+        """A recorder for one question; disabled when there is no sink."""
+        return TraceRecorder(
+            question,
+            mode,
+            top_k,
+            streamed=streamed,
+            enabled=self.trace_sink is not None,
+            clock=self._trace_clock,
+            cite_key=citation_path,
+        )
+
+    def _submit_trace(self, trace: TraceRecorder) -> None:
+        """Hand the finished trace to the sink; a failure is only logged."""
+        if self.trace_sink is None:
+            return
+        try:
+            self.trace_sink.submit(trace.build())
+        except Exception:
+            logger.exception("Answer trace not recorded; the answer is unaffected")
+
+    def _response(
+        self, trace: TraceRecorder, question: str, answer: str, docs: list[Document]
+    ) -> QueryResponse:
+        """An answer from ``docs``, cited (#157, #234) and noted on the trace.
+
+        Both paths call this with the finished answer text, so ``query`` and
+        ``stream`` cite the same files, and the trace marks as cited exactly
+        the passages of the files the user sees.
+        """
+        sources = citations_from_documents(docs, answer=answer, question=question)
+        trace.record_answer(sources)
+        trace_id = trace.trace_id
+        return QueryResponse(
+            answer=answer,
+            sources=sources,
+            trace_id=str(trace_id) if trace_id else None,
+        )
+
+    def _canned(self, trace: TraceRecorder, answer: str) -> QueryResponse:
+        """The greeting or the refusal: never with citations (#13)."""
+        if answer == self.refusal:
+            trace.record_refusal()
+        else:
+            trace.record_greeting()
+        trace_id = trace.trace_id
+        return QueryResponse(
+            answer=answer, sources=[], trace_id=str(trace_id) if trace_id else None
+        )
+
+    async def _retrieval_query(self, question: str, trace: TraceRecorder) -> str:
         """Return the text to embed: the question, or a HyDE passage.
 
         HyDE failures fall back to the plain question — retrieval must
@@ -408,7 +495,8 @@ class RagService:
         if not settings.hyde_enabled:
             return _build_retrieval_query(question)
         try:
-            passage = (await self.hyde.generate(question)).strip()
+            with trace.stage("hyde"):
+                passage = (await self.hyde.generate(question)).strip()
             return passage or _build_retrieval_query(question)
         except Exception:
             logger.exception("HyDE generation failed; embedding raw question")
@@ -420,20 +508,23 @@ class RagService:
         docs: list[Document],
         mode: str,
         conversation_context: str | None,
+        trace: TraceRecorder,
     ) -> QueryResponse | None:
         """Answer from ``docs``; return ``None`` if the model refused.
 
         ``None`` means "fall through to the next routing tier", which is how
         the artifact and wiki tiers hand over to raw retrieval.
         """
-        answer = await self.answerer.answer(
-            question, docs, mode=mode, conversation_context=conversation_context
-        )
+        with trace.stage("generate"):
+            answer = await self.answerer.answer(
+                question, docs, mode=mode, conversation_context=conversation_context
+            )
         if _is_refusal(answer, self.refusal):
+            trace.tier_refused()
             return None
         # Every chunk was context; only the files that clear the citation
-        # rule are shown, one card each (#157).
-        return QueryResponse(answer=answer, sources=citations_from_documents(docs))
+        # rule are shown, one card each (#157), answer-bearing ones always (#234).
+        return self._response(trace, question, answer, docs)
 
     async def _artifact_docs(
         self, retrieval_query: str, top_k: int, artifact_files: list[str]
@@ -452,33 +543,55 @@ class RagService:
         )
         return _merge_current_artifact_results(current_docs, global_docs, limit=top_k)
 
+    async def _traced_tier(
+        self,
+        trace: TraceRecorder,
+        tier: TraceTierName,
+        retrieval: Awaitable[list[Document]],
+    ) -> list[Document]:
+        """Await one tier's retrieval as the ``retrieve`` stage and record it.
+
+        The trace is active only around this one await (no ``yield`` inside),
+        so the embedding inside it is timed as ``embed`` (#184).
+        """
+        with trace.stage("retrieve"), trace.active():
+            docs = await retrieval
+        trace.add_tier(tier, docs)
+        return docs
+
     async def _context_tiers(
-        self, question: str, top_k: int, artifact_files: list[str]
+        self,
+        question: str,
+        top_k: int,
+        artifact_files: list[str],
+        trace: TraceRecorder,
     ) -> AsyncGenerator[list[Document]]:
         """Yield each routing tier's chunks, best first, retrieving lazily.
 
         Order: this chat's uploaded files (topped up with global hits), then
-        wiki pages, then raw chunks. Empty tiers are skipped. A tier is only
-        retrieved when the consumer asks for it, i.e. after the previous tier
-        refused, so ``query`` and ``stream`` both cost exactly what the old
-        if-chain did. When the generator runs dry the answer is the refusal,
-        with no model call if nothing was retrieved at all.
+        wiki pages, then raw chunks. Empty tiers are skipped (and traced as
+        ``empty``). A tier is only retrieved when the consumer asks for it,
+        i.e. after the previous tier refused, so ``query`` and ``stream``
+        both cost exactly what the old if-chain did. When the generator runs
+        dry the answer is the refusal, with no model call if nothing was
+        retrieved at all.
         """
-        retrieval_query = await self._retrieval_query(question)
+        retrieval_query = await self._retrieval_query(question, trace)
         cleaned_artifacts = _clean_artifact_files(artifact_files)
         if cleaned_artifacts and (
-            docs := await self._artifact_docs(retrieval_query, top_k, cleaned_artifacts)
+            docs := await self._traced_tier(
+                trace,
+                "artifact",
+                self._artifact_docs(retrieval_query, top_k, cleaned_artifacts),
+            )
         ):
             yield docs
         for namespace in ("wiki", "raw"):
-            if docs := await self.retriever.retrieve(
+            retrieval = self.retriever.retrieve(
                 retrieval_query, top_k=top_k, namespace=namespace
-            ):
+            )
+            if docs := await self._traced_tier(trace, namespace, retrieval):
                 yield docs
-
-    def _refusal_response(self) -> QueryResponse:
-        """The refusal, never with citations (#13): no SourceCard under it."""
-        return QueryResponse(answer=self.refusal, sources=[])
 
     async def query(
         self,
@@ -489,17 +602,37 @@ class RagService:
         artifact_files: list[str] | None = None,
     ) -> QueryResponse:
         """Answer a question with current-artifact, wiki, then raw routing."""
-        if _is_small_talk(question):
-            return QueryResponse(answer=GREETING_RESPONSE, sources=[])
+        trace = self._start_trace(question, mode, top_k, streamed=False)
+        try:
+            return await self._answer(
+                question, top_k, mode, conversation_context, artifact_files, trace
+            )
+        except Exception as exc:
+            trace.record_error(exc)
+            raise
+        finally:
+            self._submit_trace(trace)
 
-        tiers = self._context_tiers(question, top_k, artifact_files or [])
+    async def _answer(
+        self,
+        question: str,
+        top_k: int,
+        mode: str,
+        conversation_context: str | None,
+        artifact_files: list[str] | None,
+        trace: TraceRecorder,
+    ) -> QueryResponse:
+        """The body of :meth:`query`, recording onto ``trace``."""
+        if _is_small_talk(question):
+            return self._canned(trace, GREETING_RESPONSE)
+        tiers = self._context_tiers(question, top_k, artifact_files or [], trace)
         async with aclosing(tiers):
             async for docs in tiers:
                 if response := await self._try_answer(
-                    question, docs, mode, conversation_context
+                    question, docs, mode, conversation_context, trace
                 ):
                     return response
-        return self._refusal_response()
+        return self._canned(trace, self.refusal)
 
     async def stream(
         self,
@@ -513,29 +646,81 @@ class RagService:
 
         Ends with exactly one ``done`` whose payload equals what ``query``
         returns. Model errors propagate (after any tokens already yielded);
-        the route turns them into an ``error`` event.
+        the route turns them into an ``error`` event. The trace is handed
+        over after ``done`` has gone out, so it never delays the answer; a
+        stream closed early is traced as ``stopped``.
         """
+        trace = self._start_trace(question, mode, top_k, streamed=True)
+        events = self._stream_events(
+            question, top_k, mode, conversation_context, artifact_files or [], trace
+        )
+        try:
+            async with aclosing(events):
+                async for event in events:
+                    yield event
+        except Exception as exc:
+            trace.record_error(exc)
+            raise
+        except (GeneratorExit, asyncio.CancelledError):
+            trace.record_stopped()
+            raise
+        finally:
+            self._submit_trace(trace)
+
+    async def _stream_events(
+        self,
+        question: str,
+        top_k: int,
+        mode: str,
+        conversation_context: str | None,
+        artifact_files: list[str],
+        trace: TraceRecorder,
+    ) -> AsyncGenerator[StreamEvent]:
+        """The events of :meth:`stream`, recording onto ``trace``."""
         if _is_small_talk(question):
-            yield done_event(QueryResponse(answer=GREETING_RESPONSE, sources=[]))
+            yield done_event(self._canned(trace, GREETING_RESPONSE))
             return
         yield status_event("searching")
-        tiers = self._context_tiers(question, top_k, artifact_files or [])
+        tiers = self._context_tiers(question, top_k, artifact_files, trace)
         async with aclosing(tiers):
             async for docs in tiers:
                 yield status_event("answering")
-                gate = RefusalGate(self.refusal)
-                async for delta in self.answerer.stream(
-                    question, docs, mode=mode, conversation_context=conversation_context
+                answered = False
+                async for event in self._stream_tier(
+                    question, docs, mode, conversation_context, trace
                 ):
-                    if released := gate.feed(delta):
-                        yield token_event(released)
-                if not gate.opened and gate.is_refusal:
-                    continue  # refused silently: nothing was shown, try next tier
-                if tail := gate.finish():
-                    yield token_event(tail)
-                answer = gate.text.strip()
-                yield done_event(
-                    QueryResponse(answer=answer, sources=citations_from_documents(docs))
-                )
-                return
-        yield done_event(self._refusal_response())
+                    answered = answered or event.event == "done"
+                    yield event
+                if answered:
+                    return
+        yield done_event(self._canned(trace, self.refusal))
+
+    async def _stream_tier(
+        self,
+        question: str,
+        docs: list[Document],
+        mode: str,
+        conversation_context: str | None,
+        trace: TraceRecorder,
+    ) -> AsyncIterator[StreamEvent]:
+        """Stream one tier's answer, or nothing if the model refused from it.
+
+        A refusal never shows: the :class:`RefusalGate` holds text back
+        while it could still be the refusal sentence, so a tier that refused
+        yields no events and the caller tries the next tier.
+        """
+        gate = RefusalGate(self.refusal)
+        with trace.stage("generate"):
+            async for delta in self.answerer.stream(
+                question, docs, mode=mode, conversation_context=conversation_context
+            ):
+                if released := gate.feed(delta):
+                    trace.mark_first_token()
+                    yield token_event(released)
+        if not gate.opened and gate.is_refusal:
+            trace.tier_refused()  # refused silently: nothing was shown
+            return
+        if tail := gate.finish():
+            trace.mark_first_token()
+            yield token_event(tail)
+        yield done_event(self._response(trace, question, gate.text.strip(), docs))

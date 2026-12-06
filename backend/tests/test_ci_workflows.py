@@ -182,3 +182,48 @@ def test_security_scans_share_one_job() -> None:
     assert len(scans) == 3, [s.get("name") for s in job["steps"]]
     for step in scans:
         assert step.get("if") == "${{ !cancelled() }}", step["name"]
+
+
+# --- Local gate (#246) -------------------------------------------------------
+# A pull request into a phase branch gets no test workflow, so the documented
+# local gate is the only thing that runs before a promotion. It has to run
+# every script Frontend CI runs: #246 reached a promotion pull request because
+# CI ran the Playwright suite and the documented gate did not list it.
+
+REPO_ROOT = WORKFLOWS.parents[1]
+
+# Documents that spell the frontend gate out as one command line.
+LOCAL_GATE_DOCS = ("CLAUDE.md", "docs/development-guide.md")
+
+
+def _npm_scripts(text: str) -> list[str]:
+    """Names of the scripts in every ``npm run <script>`` found in ``text``."""
+    return re.findall(r"npm run ([\w:-]+)", text)
+
+
+def _frontend_ci_scripts() -> list[str]:
+    """The npm scripts Frontend CI runs, in step order."""
+    (job,) = _workflow("ci-frontend.yml")["jobs"].values()
+    return [
+        script for step in job["steps"] for script in _npm_scripts(step.get("run", ""))
+    ]
+
+
+@pytest.mark.parametrize("doc", LOCAL_GATE_DOCS)
+def test_local_frontend_gate_runs_every_script_frontend_ci_runs(doc: str) -> None:
+    """The documented one-line frontend gate covers all of Frontend CI.
+
+    The gate is the line that starts with the lint step. Scripts are compared
+    by exact name, so ``npm run test:e2e`` cannot stand in for ``npm run test``.
+    """
+    ci_scripts = _frontend_ci_scripts()
+    assert "test:e2e" in ci_scripts, "Frontend CI no longer runs the browser suite"
+
+    gates = [
+        line
+        for line in (REPO_ROOT / doc).read_text().splitlines()
+        if line.startswith("cd frontend && npm run lint")
+    ]
+    assert len(gates) == 1, f"{doc}: expected one frontend gate line, found {gates}"
+    missing = [s for s in ci_scripts if s not in _npm_scripts(gates[0])]
+    assert not missing, f"{doc}: the local gate does not run {missing}"

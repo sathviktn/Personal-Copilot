@@ -5,6 +5,7 @@ the repo's canonical pre-flight gates. Backend and frontend run separately so
 their logs never interleave in a single terminal.
 """
 
+import re
 import stat
 import subprocess
 import sys
@@ -267,11 +268,23 @@ def test_frontend_markdown_typography_plugin_is_configured() -> None:
 
 
 def test_frontend_ingest_progress_pulses_while_running() -> None:
-    """The running ingest progress bar should visibly pulse."""
+    """The running ingest progress bar should visibly pulse.
+
+    Checks behaviour, not palette: the class string chosen for the
+    ``"running"`` state must carry ``animate-pulse``. The fill colour is left
+    free because it is a design token that changes with visual refreshes
+    (#236 moved ``bg-emerald-500`` to ``bg-accent``, which broke the old
+    literal check: #242).
+    """
     ingest_panel = FRONTEND_INGEST_PANEL.read_text()
 
-    assert 'status.state === "running"' in ingest_panel
-    assert '"bg-emerald-500 animate-pulse"' in ingest_panel
+    # Matches `status.state === "running" ? "<classes>"` across line breaks
+    # and captures the class string that ternary branch selects.
+    running_branch = re.search(
+        r'status\.state === "running"\s*\?\s*"([^"]*)"', ingest_panel
+    )
+    assert running_branch is not None, "running state no longer picks a class"
+    assert "animate-pulse" in running_branch.group(1).split()
 
 
 def test_pytest_conftest_allows_test_database_url_override() -> None:

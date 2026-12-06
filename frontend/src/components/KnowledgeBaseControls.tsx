@@ -13,6 +13,10 @@
  * also where a finished compile is noticed: `onWikiFinished` fires once
  * each time a compile this panel saw running stops, and the shell uses it
  * to refresh that view (no second poll loop).
+ *
+ * Visual weight: the panel is a light block under a top border, not a
+ * filled card. Compile wiki and Start watcher are small `secondary` buttons
+ * (the sidebar's only primary action is New chat); colours are theme tokens.
  */
 import {
   BookOpenText,
@@ -27,7 +31,7 @@ import { useEffect, useRef, useState } from "react";
 import { api, ApiError } from "../api/client";
 import type { WatcherStatus, WikiStatus } from "../api/client";
 import { startSequentialPolling } from "../polling";
-import type { ThemeMode } from "./SettingsPage";
+import { badgeClass, buttonClass, cardClass, cx, iconButtonClass } from "./ui/styles";
 
 const POLL_INTERVAL_MS = 3000;
 /** Shown when the wiki/watcher status endpoints can't be reached. */
@@ -42,7 +46,6 @@ function compactStatus(error: string | null, fallback: string): string {
 
 /** Props for {@link KnowledgeBaseControls}; all optional. */
 export interface KnowledgeBaseControlsProps {
-  theme?: ThemeMode;
   /** One-line summary under the Indexed files button, e.g. "8 files, …". */
   indexedSummary?: string | null;
   /** Open the Indexed files view; the button is only shown when given. */
@@ -55,13 +58,11 @@ export interface KnowledgeBaseControlsProps {
 
 /** Sidebar widget for watcher and wiki compiler lifecycle controls. */
 export function KnowledgeBaseControls({
-  theme = "light",
   indexedSummary = null,
   onOpenIndexedFiles,
   indexedFilesActive = false,
   onWikiFinished,
 }: KnowledgeBaseControlsProps) {
-  const dark = theme === "dark";
   const [wiki, setWiki] = useState<WikiStatus | null>(null);
   const [watcher, setWatcher] = useState<WatcherStatus | null>(null);
   const [busy, setBusy] = useState<"wiki" | "watcher" | "google_drive" | null>(null);
@@ -171,19 +172,17 @@ export function KnowledgeBaseControls({
   const wikiRunning = wiki?.state === "running" || busy === "wiki";
 
   return (
-    <section className={dark ? "space-y-3 rounded-lg border border-neutral-800 bg-neutral-900 p-4 shadow-sm" : "space-y-3 rounded-lg border border-neutral-200 bg-white p-4 shadow-sm"}>
+    <section className="space-y-3">
       <div className="flex items-center justify-between">
-        <h2 className={dark ? "text-xs font-semibold uppercase text-neutral-400" : "text-xs font-semibold uppercase text-neutral-500"}>
-          Knowledge base
-        </h2>
+        <h2 className="text-xs font-medium text-text-muted">Knowledge base</h2>
         <button
           type="button"
           onClick={refresh}
           title="Refresh status"
           aria-label="Refresh status"
-          className={dark ? "rounded-md p-1 text-neutral-400 hover:bg-neutral-800" : "rounded-md p-1 text-neutral-500 hover:bg-neutral-100"}
+          className={iconButtonClass("sm")}
         >
-          <RefreshCw size={14} />
+          <RefreshCw size={14} aria-hidden="true" />
         </button>
       </div>
 
@@ -193,88 +192,81 @@ export function KnowledgeBaseControls({
             type="button"
             onClick={onOpenIndexedFiles}
             aria-current={indexedFilesActive ? "page" : undefined}
-            className={
-              dark
-                ? `flex w-full items-start gap-2 rounded-md border px-3 py-2 text-left text-xs text-neutral-100 hover:border-neutral-500 hover:bg-neutral-800 ${indexedFilesActive ? "border-neutral-500 bg-neutral-800" : "border-neutral-700"}`
-                : `flex w-full items-start gap-2 rounded-md border px-3 py-2 text-left text-xs text-neutral-800 hover:border-neutral-500 ${indexedFilesActive ? "border-neutral-500 bg-neutral-100" : "border-neutral-300"}`
-            }
+            className={cx(
+              cardClass(true),
+              "flex w-full items-start gap-2 px-3 py-2 text-left text-xs text-text",
+              // Active view: same selected look as the active nav rows.
+              indexedFilesActive && "bg-accent-soft shadow-[inset_2px_0_0_var(--color-accent)]",
+            )}
           >
-            <Database size={14} className="mt-0.5 shrink-0" />
+            <Database size={14} className="mt-0.5 shrink-0 text-text-muted" aria-hidden="true" />
             <span className="min-w-0">
               <span className="block font-medium">Indexed files</span>
               {/* A space between the blocks keeps the accessible name readable. */}{" "}
               {indexedSummary && (
-                <span className={dark ? "block text-[11px] text-neutral-400" : "block text-[11px] text-neutral-500"}>
+                <span className="tabular block text-xs text-text-muted">
                   {indexedSummary}
                 </span>
               )}
             </span>
           </button>
         )}
-        <button
-          type="button"
-          onClick={() => run("compile")}
-          disabled={wikiRunning}
-          className="flex w-full items-center justify-center gap-2 rounded-md bg-neutral-900 px-3 py-2 text-xs text-white hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-50"
-        >
-          {wikiRunning ? (
-            <Loader2 size={14} className="animate-spin" />
-          ) : (
-            <BookOpenText size={14} />
-          )}
-          {wikiRunning ? "Compiling wiki…" : "Compile wiki"}
-        </button>
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => run("compile")}
+            disabled={wikiRunning}
+            className={cx(buttonClass("secondary", "sm"), "min-w-0 flex-1")}
+          >
+            {wikiRunning ? (
+              <Loader2 size={14} className="animate-spin" aria-hidden="true" />
+            ) : (
+              <BookOpenText size={14} aria-hidden="true" />
+            )}
+            {wikiRunning ? "Compiling wiki…" : "Compile wiki"}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => run(watcherRunning ? "watch-stop" : "watch-start")}
+            disabled={busy === "watcher"}
+            className={cx(buttonClass("secondary", "sm"), "min-w-0 flex-1")}
+          >
+            {busy === "watcher" ? (
+              <Loader2 size={14} className="animate-spin" aria-hidden="true" />
+            ) : watcherRunning ? (
+              <EyeOff size={14} aria-hidden="true" />
+            ) : (
+              <Eye size={14} aria-hidden="true" />
+            )}
+            {watcherRunning ? "Stop watcher" : "Start watcher"}
+          </button>
+        </div>
         {wiki?.stale === true && !wikiRunning && (
           // #52: with auto-compile off (default), wiki-first answers can lag
           // behind the raw documents; say so right next to the fix.
-          <p role="note" className={dark ? "text-[11px] text-amber-400" : "text-[11px] text-amber-700"}>
+          <p role="note" className="text-[11px] text-warning">
             {wiki.wiki_updated_at
               ? "Wiki is out of date: documents changed since the last compile."
               : "Wiki not compiled yet: compile to use it for answers."}
           </p>
         )}
 
-        <button
-          type="button"
-          onClick={() => run(watcherRunning ? "watch-stop" : "watch-start")}
-          disabled={busy === "watcher"}
-          className={
-            dark
-              ? "flex w-full items-center justify-center gap-2 rounded-md border border-neutral-700 px-3 py-2 text-xs text-neutral-100 hover:border-neutral-500 hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-50"
-              : "flex w-full items-center justify-center gap-2 rounded-md border border-neutral-300 px-3 py-2 text-xs text-neutral-800 hover:border-neutral-500 disabled:cursor-not-allowed disabled:opacity-50"
-          }
-        >
-          {busy === "watcher" ? (
-            <Loader2 size={14} className="animate-spin" />
-          ) : watcherRunning ? (
-            <EyeOff size={14} />
-          ) : (
-            <Eye size={14} />
-          )}
-          {watcherRunning ? "Stop watcher" : "Start watcher"}
-        </button>
-
         {GOOGLE_DRIVE_ENABLED && (
-          <div className={dark ? "space-y-2 rounded-md border border-neutral-800 p-2" : "space-y-2 rounded-md border border-neutral-200 p-2"}>
+          <div className="space-y-2 rounded-md border border-border p-2">
             <div className="flex items-center justify-between">
-              <p className={dark ? "text-[11px] font-medium text-neutral-200" : "text-[11px] font-medium text-neutral-700"}>
-                Google Drive
-              </p>
+              <p className="text-[11px] font-medium text-text">Google Drive</p>
             </div>
             <button
               type="button"
               onClick={connectGoogleDrive}
               disabled={busy === "google_drive"}
-              className={
-                dark
-                  ? "flex w-full items-center justify-center gap-2 rounded-md border border-neutral-700 px-2 py-2 text-xs text-neutral-100 hover:border-neutral-500 hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-50"
-                  : "flex w-full items-center justify-center gap-2 rounded-md border border-neutral-300 px-2 py-2 text-xs text-neutral-800 hover:border-neutral-500 disabled:cursor-not-allowed disabled:opacity-50"
-              }
+              className={cx(buttonClass("secondary", "sm"), "w-full")}
             >
               {busy === "google_drive" ? (
-                <Loader2 size={14} className="animate-spin" />
+                <Loader2 size={14} className="animate-spin" aria-hidden="true" />
               ) : (
-                <Link2 size={14} />
+                <Link2 size={14} aria-hidden="true" />
               )}
               Connect Google Drive
             </button>
@@ -282,26 +274,31 @@ export function KnowledgeBaseControls({
         )}
       </div>
 
-      <div className={dark ? "space-y-1 text-[11px] text-neutral-400" : "space-y-1 text-[11px] text-neutral-500"}>
+      <div className="space-y-1 text-[11px] text-text-muted">
         <p>
-          Wiki:{" "}
-          <span className={dark ? "font-medium text-neutral-100" : "font-medium text-neutral-700"}>
-            {wiki?.state ?? "checking"}
-          </span>
-          {wiki?.state === "done" && ` · ${wiki.pages} pages`}
+          Wiki: <span className={badgeClass(statusTone(wiki?.state))}>{wiki?.state ?? "checking"}</span>
+          {wiki?.state === "done" && <span className="tabular font-mono">{` · ${wiki.pages} pages`}</span>}
         </p>
         <p>
           Watcher:{" "}
-          <span className={dark ? "font-medium text-neutral-100" : "font-medium text-neutral-700"}>
-            {watcher?.state ?? "checking"}
-          </span>
+          <span className={badgeClass(statusTone(watcher?.state))}>{watcher?.state ?? "checking"}</span>
         </p>
         {(error || wiki?.error || watcher?.error) && (
-          <p className="text-red-700">
+          <p className="text-danger">
             {compactStatus(error ?? wiki?.error ?? watcher?.error ?? null, "")}
           </p>
         )}
       </div>
     </section>
   );
+}
+
+/**
+ * Badge tone for a wiki/watcher state: done/running are healthy, a failure
+ * is an error, anything else (idle, stopped, still checking) is neutral.
+ */
+function statusTone(state: string | undefined): "success" | "danger" | "neutral" {
+  if (state === "done" || state === "running") return "success";
+  if (state === "error") return "danger";
+  return "neutral";
 }

@@ -126,6 +126,7 @@ def test_summary_of_an_empty_knowledge_base(client: TestClient) -> None:
         "files": 0,
         "passages": 0,
         "wiki": {"state": "not_compiled", "pages": 0, "compiled_at": None},
+        "contextual_retrieval": {"enabled": False, "files_with_context": 0},
     }
 
 

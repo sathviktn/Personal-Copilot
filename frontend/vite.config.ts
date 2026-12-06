@@ -34,10 +34,17 @@ export default defineConfig({
       // Read-only "Indexed files" view (#183).
       "/knowledge": backendTarget,
       "/reminders": backendTarget,
+      // System API for the owner's admin page (#185). The page itself lives
+      // at the URL fragment `#admin`, which never reaches the dev server, so
+      // this prefix only ever carries API calls.
+      "/admin": backendTarget,
     },
   },
   test: {
     environment: "jsdom",
+    // Vitest stubs CSS imports to "" by default; the design-token test reads
+    // index.css as raw text (`?raw`) to check contrast, so let that one through.
+    css: { include: [/index\.css/] },
     // `npm run test` passes --coverage so CI logs a per-file table (#34).
     // Report-only for now: no thresholds until the untested modules
     // (SettingsPage, GoogleDriveModal, ArtifactPanel, …) have tests.

@@ -22,6 +22,10 @@ Load-bearing decisions:
 * **Stable paging.** Passages are ordered by page, chunk, then time and row
   id, so ``offset``/``limit`` pages never repeat or skip a passage even when
   two sources indexed a file under the same relative path.
+* **A mixed index is visible.** Contextual retrieval (#169) applies at
+  ingest, so flipping the flag leaves files indexed the old way until their
+  source is synced; the summary reports the flag and how many documents have
+  situating lines, so "on, but 3 of 24 files" shows.
 """
 
 from datetime import datetime
@@ -30,6 +34,7 @@ from typing import Any
 from sqlalchemy import Select, func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.core.config import settings
 from app.core.database import AsyncSessionLocal
 from app.models.chunk import ChunkRecord
 from app.services.wiki_paths import WIKI_INDEX_PATH, wiki_page_path
@@ -105,19 +110,37 @@ async def _wiki_summary(session: AsyncSession) -> dict[str, Any]:
     }
 
 
+async def _contextual_summary(session: AsyncSession) -> dict[str, Any]:
+    """The flag, and how many documents have at least one situating line."""
+    stmt = select(func.count(ChunkRecord.file_path.distinct())).where(
+        ChunkRecord.namespace == RAW, ChunkRecord.context.is_not(None)
+    )
+    return {
+        "enabled": settings.contextual_retrieval_enabled,
+        "files_with_context": int(await session.scalar(stmt) or 0),
+    }
+
+
 async def summarize(
     session_factory: SessionFactory = AsyncSessionLocal,
 ) -> dict[str, Any]:
     """Document and passage counts plus the wiki's state.
 
     Returns:
-        ``{"files", "passages", "wiki": {"state", "pages", "compiled_at"}}``.
+        ``{"files", "passages", "wiki": {"state", "pages", "compiled_at"},
+        "contextual_retrieval": {"enabled", "files_with_context"}}``.
     """
     async with session_factory() as session:
         files = await count_per_namespace(session, ChunkRecord.file_path.distinct())
         passages = await count_per_namespace(session, ChunkRecord.id)
         wiki = await _wiki_summary(session)
-    return {"files": files[RAW], "passages": passages[RAW], "wiki": wiki}
+        contextual = await _contextual_summary(session)
+    return {
+        "files": files[RAW],
+        "passages": passages[RAW],
+        "wiki": wiki,
+        "contextual_retrieval": contextual,
+    }
 
 
 async def list_documents(

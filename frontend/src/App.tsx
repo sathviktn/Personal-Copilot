@@ -21,6 +21,10 @@
  * From `lg` up the sidebar can collapse to an icon rail (#186,
  * `useSidebarCollapsed`); the drawer below `lg` always shows it in full.
  *
+ * Status strip (design pass): a one-line `StatusBar` runs along the bottom
+ * of the whole window, under all three panes, with the local service state,
+ * the models in use and the index size, from data the shell already holds.
+ *
  * The shell is deliberately thin: feature state lives in the hooks under
  * `src/hooks/` (`useChat`, `useHealth`, `useSettings`, `useGoogleDrive`,
  * `useSources`, `useReminders`, `useToasts`, `useArtifactPane`,
@@ -50,7 +54,7 @@
  * composer, so the guide adds no second upload or chat path.
  */
 import { useEffect, useRef, useState } from "react";
-import { FileText, Menu } from "lucide-react";
+import { FileText, Menu, Sparkles } from "lucide-react";
 import type { IngestStatus } from "./api/client";
 import { conversationMessageCount } from "./conversationState";
 import { ArtifactPanel } from "./components/ArtifactPanel";
@@ -62,6 +66,7 @@ import type { IngestPanelHandle } from "./components/IngestPanel";
 import { SettingsPage } from "./components/SettingsPage";
 import { Sidebar } from "./components/Sidebar";
 import { SourcesPanel } from "./components/SourcesPanel";
+import { StatusBar } from "./components/StatusBar";
 import { ToastStack } from "./components/ToastStack";
 import { UpcomingPanel } from "./components/UpcomingPanel";
 import { useArtifactPane } from "./hooks/useArtifactPane";
@@ -95,7 +100,7 @@ function App() {
   const sidebar = useSidebarCollapsed();
 
   const health = useHealth();
-  const { settings, dark, saveSettings, toggleTheme } = useSettings();
+  const { settings, saveSettings, toggleTheme } = useSettings();
   const chat = useChat();
   const toasts = useToasts();
   // Read-only "what is indexed" view (#183); `refresh` is stable.
@@ -188,201 +193,185 @@ function App() {
   return (
     // h-dvh + w-full (not h-screen/w-screen): no overflow from mobile browser
     // chrome or a vertical scrollbar, so the page never scrolls sideways.
-    <div className={dark ? "flex h-dvh w-full overflow-hidden bg-neutral-950 text-neutral-100" : "flex h-dvh w-full overflow-hidden bg-neutral-100 text-neutral-900"}>
-      {navOpen && (
-        // Drawer backdrop (small screens only); clicking it closes the menu.
-        <button
-          type="button"
-          tabIndex={-1}
-          aria-label="Close menu"
-          onClick={() => setNavOpen(false)}
-          className="fixed inset-0 z-30 bg-black/40 lg:hidden"
-        />
-      )}
-      <div
-        id="app-sidebar"
-        className={
-          navOpen
-            ? "fixed inset-y-0 left-0 z-40 flex shadow-xl lg:static lg:z-auto lg:shadow-none"
-            : "hidden lg:flex"
-        }
-      >
-        <Sidebar
-          theme={settings.theme}
-          health={health}
-          conversations={chat.conversations}
-          activeId={chat.activeId}
-          view={view}
-          googleDriveEnabled={GOOGLE_DRIVE_ENABLED}
-          onToggleTheme={toggleTheme}
-          onNewChat={handleNewChat}
-          onOpenGoogleDrive={drive.openModal}
-          onSelectConversation={handleSelectConversation}
-          onDeleteConversation={(id) => void chat.deleteConversation(id)}
-          onToggleSettings={() => showView(view === "settings" ? "chat" : "settings")}
-          onToggleSources={() => showView(view === "sources" ? "chat" : "sources")}
-          onToggleUpcoming={() => showView(view === "upcoming" ? "chat" : "upcoming")}
-          onToggleIndexedFiles={toggleIndexedFiles}
-          indexedSummary={knowledge.summary ? knowledgeSummaryLine(knowledge.summary) : null}
-          onWikiFinished={() => void knowledge.refresh()}
-          attentionCount={
-            reminders.groups.due.length + reminders.groups.needsReview.length
-          }
-          upcomingEnabled={upcomingEnabled}
-          collapsed={sidebar.collapsed}
-          onToggleCollapsed={sidebar.collapsible ? sidebar.toggle : undefined}
-        />
-      </div>
-
-      <main className={dark ? "flex min-w-0 flex-1 flex-col bg-neutral-950" : "flex min-w-0 flex-1 flex-col bg-white"}>
-        <header
-          className={
-            dark
-              ? "flex items-center gap-2 border-b border-neutral-800 px-3 py-2 lg:hidden"
-              : "flex items-center gap-2 border-b border-neutral-200 px-3 py-2 lg:hidden"
-          }
-        >
+    // Column: the three panes in a row, then the status strip under them.
+    <div className="flex h-dvh w-full flex-col overflow-hidden bg-surface text-text">
+      <div className="flex min-h-0 w-full flex-1">
+        {navOpen && (
+          // Drawer backdrop (small screens only); clicking it closes the menu.
           <button
             type="button"
-            onClick={() => setNavOpen((open) => !open)}
-            aria-label="Open menu"
-            aria-expanded={navOpen}
-            aria-controls="app-sidebar"
-            className={
-              dark
-                ? "rounded-md p-1.5 text-neutral-300 hover:bg-neutral-800"
-                : "rounded-md p-1.5 text-neutral-600 hover:bg-neutral-100"
+            tabIndex={-1}
+            aria-label="Close menu"
+            onClick={() => setNavOpen(false)}
+            className="fixed inset-0 z-30 bg-surface-sunken/70 backdrop-blur-[2px] lg:hidden"
+          />
+        )}
+        <div
+          id="app-sidebar"
+          className={
+            navOpen
+              ? "fixed inset-y-0 left-0 z-40 flex animate-drawer-in shadow-overlay lg:static lg:z-auto lg:animate-none lg:shadow-none"
+              : "hidden lg:flex"
+          }
+        >
+          <Sidebar
+            theme={settings.theme}
+            health={health}
+            conversations={chat.conversations}
+            activeId={chat.activeId}
+            view={view}
+            googleDriveEnabled={GOOGLE_DRIVE_ENABLED}
+            onToggleTheme={toggleTheme}
+            onNewChat={handleNewChat}
+            onOpenGoogleDrive={drive.openModal}
+            onSelectConversation={handleSelectConversation}
+            onDeleteConversation={(id) => void chat.deleteConversation(id)}
+            onToggleSettings={() => showView(view === "settings" ? "chat" : "settings")}
+            onToggleSources={() => showView(view === "sources" ? "chat" : "sources")}
+            onToggleUpcoming={() => showView(view === "upcoming" ? "chat" : "upcoming")}
+            onToggleIndexedFiles={toggleIndexedFiles}
+            indexedSummary={knowledge.summary ? knowledgeSummaryLine(knowledge.summary) : null}
+            onWikiFinished={() => void knowledge.refresh()}
+            attentionCount={
+              reminders.groups.due.length + reminders.groups.needsReview.length
             }
-          >
-            <Menu size={18} />
-          </button>
-          {/* Not a heading: the sidebar's h1 is the page title. */}
-          <span className="text-sm font-semibold">Personal Copilot</span>
-          {!artifactPane.open && (
-            // Phones have no collapsed rail; this is the way back to the pane.
+            upcomingEnabled={upcomingEnabled}
+            collapsed={sidebar.collapsed}
+            onToggleCollapsed={sidebar.collapsible ? sidebar.toggle : undefined}
+          />
+        </div>
+
+        <main className="flex min-w-0 flex-1 flex-col bg-surface">
+          <header className="flex items-center gap-2 border-b border-border bg-surface-sunken px-3 py-2 lg:hidden">
             <button
               type="button"
-              onClick={() => artifactPane.setOpen(true)}
-              aria-label="Show artifacts"
-              aria-expanded={false}
-              className={
-                dark
-                  ? "ml-auto rounded-md p-1.5 text-neutral-300 hover:bg-neutral-800 md:hidden"
-                  : "ml-auto rounded-md p-1.5 text-neutral-600 hover:bg-neutral-100 md:hidden"
-              }
+              onClick={() => setNavOpen((open) => !open)}
+              aria-label="Open menu"
+              aria-expanded={navOpen}
+              aria-controls="app-sidebar"
+              className="rounded-md p-1.5 text-text-muted transition-colors duration-150 hover:bg-surface-hover hover:text-text"
             >
-              <FileText size={18} />
+              <Menu size={18} />
             </button>
+            {/* Not a heading: the sidebar's h1 is the page title. */}
+            <Sparkles size={16} className="text-accent-text" aria-hidden="true" />
+            <span className="-ml-1 text-sm font-semibold tracking-tight">Personal Copilot</span>
+            {!artifactPane.open && (
+              // Phones have no collapsed rail; this is the way back to the pane.
+              <button
+                type="button"
+                onClick={() => artifactPane.setOpen(true)}
+                aria-label="Show artifacts"
+                aria-expanded={false}
+                className="ml-auto rounded-md p-1.5 text-text-muted transition-colors duration-150 hover:bg-surface-hover hover:text-text md:hidden"
+              >
+                <FileText size={18} />
+              </button>
+            )}
+          </header>
+          {view === "settings" && (
+            <SettingsPage
+              settings={settings}
+              onSave={saveSettings}
+              onClose={() => setView("chat")}
+              onToast={toasts.pushToast}
+            />
           )}
-        </header>
-        {view === "settings" && (
-          <SettingsPage
-            settings={settings}
-            onSave={saveSettings}
-            onClose={() => setView("chat")}
-            onToast={toasts.pushToast}
-          />
-        )}
-        {view === "sources" && (
-          <SourcesPanel
-            sources={sources.sources}
-            loading={sources.loading}
-            error={sources.error}
-            googleDriveEnabled={GOOGLE_DRIVE_ENABLED}
-            theme={settings.theme}
-            onAdd={sources.addSource}
-            onSync={(id) => void sources.syncSource(id)}
-            onDelete={(id) => void sources.deleteSource(id)}
-            onClose={() => setView("chat")}
-          />
-        )}
-        {view === "upcoming" && upcomingEnabled && (
-          <UpcomingPanel
-            groups={reminders.groups}
-            loading={reminders.loading}
-            error={reminders.error}
-            theme={settings.theme}
-            onAct={reminders.act}
-            onClose={() => setView("chat")}
-          />
-        )}
-        {view === "knowledge" && (
-          <IndexedFilesPanel
-            knowledge={knowledge}
-            theme={settings.theme}
-            onClose={() => setView("chat")}
-          />
-        )}
-        {/* If Gmail turns off while Upcoming is open, fall back to chat. */}
-        {(view === "chat" || (view === "upcoming" && !upcomingEnabled)) && (
-          <ChatView
-            conversation={chat.activeConversation}
-            theme={settings.theme}
-            loading={chat.loading}
-            waitingStatus={chat.streamStatus}
-            input={chat.input}
-            mode={chat.mode}
-            scrollRef={chat.scrollRef}
-            ingestMenuOpen={ingestMenuOpen}
-            emptyUploadMenuOpen={emptyUploadMenuOpen}
-            googleDriveEnabled={GOOGLE_DRIVE_ENABLED}
-            ingestPanelRef={ingestPanelRef}
-            onInputChange={chat.setInput}
-            onModeChange={chat.setMode}
-            onSend={chat.sendMessage}
-            onStop={chat.stopGeneration}
-            onToggleIngestMenu={() => setIngestMenuOpen((open) => !open)}
-            onCloseIngestMenu={() => setIngestMenuOpen(false)}
-            onCloseEmptyUploadMenu={() => setEmptyUploadMenuOpen(false)}
-            onOpenLocalUploadMenu={openLocalUploadMenu}
-            onOpenGoogleDrive={drive.openModal}
-            firstRunGuide={
-              firstRun.visible ? (
-                <FirstRunGuide
-                  health={health}
-                  indexedFiles={knowledge.summary?.files ?? 0}
-                  files={knowledge.files}
-                  ingest={ingestStatus}
-                  theme={settings.theme}
-                  onChooseFolder={() => ingestPanelRef.current?.openFolderPicker()}
-                  onChooseFiles={() => ingestPanelRef.current?.openFilePicker()}
-                  onAddFolderPath={() => showView("sources")}
-                  onUsePrompt={chat.setInput}
-                  onDismiss={firstRun.dismiss}
-                />
-              ) : undefined
-            }
-          />
-        )}
-      </main>
+          {view === "sources" && (
+            <SourcesPanel
+              sources={sources.sources}
+              loading={sources.loading}
+              error={sources.error}
+              googleDriveEnabled={GOOGLE_DRIVE_ENABLED}
+              onAdd={sources.addSource}
+              onSync={(id) => void sources.syncSource(id)}
+              onDelete={(id) => void sources.deleteSource(id)}
+              onClose={() => setView("chat")}
+            />
+          )}
+          {view === "upcoming" && upcomingEnabled && (
+            <UpcomingPanel
+              groups={reminders.groups}
+              loading={reminders.loading}
+              error={reminders.error}
+              onAct={reminders.act}
+              onClose={() => setView("chat")}
+            />
+          )}
+          {view === "knowledge" && (
+            <IndexedFilesPanel
+              knowledge={knowledge}
+              onClose={() => setView("chat")}
+            />
+          )}
+          {/* If Gmail turns off while Upcoming is open, fall back to chat. */}
+          {(view === "chat" || (view === "upcoming" && !upcomingEnabled)) && (
+            <ChatView
+              conversation={chat.activeConversation}
+              loading={chat.loading}
+              waitingStatus={chat.streamStatus}
+              input={chat.input}
+              mode={chat.mode}
+              scrollRef={chat.scrollRef}
+              ingestMenuOpen={ingestMenuOpen}
+              emptyUploadMenuOpen={emptyUploadMenuOpen}
+              googleDriveEnabled={GOOGLE_DRIVE_ENABLED}
+              ingestPanelRef={ingestPanelRef}
+              onInputChange={chat.setInput}
+              onModeChange={chat.setMode}
+              onSend={chat.sendMessage}
+              onStop={chat.stopGeneration}
+              onToggleIngestMenu={() => setIngestMenuOpen((open) => !open)}
+              onCloseIngestMenu={() => setIngestMenuOpen(false)}
+              onCloseEmptyUploadMenu={() => setEmptyUploadMenuOpen(false)}
+              onOpenLocalUploadMenu={openLocalUploadMenu}
+              onOpenGoogleDrive={drive.openModal}
+              firstRunGuide={
+                firstRun.visible ? (
+                  <FirstRunGuide
+                    health={health}
+                    indexedFiles={knowledge.summary?.files ?? 0}
+                    files={knowledge.files}
+                    ingest={ingestStatus}
+                    onChooseFolder={() => ingestPanelRef.current?.openFolderPicker()}
+                    onChooseFiles={() => ingestPanelRef.current?.openFilePicker()}
+                    onAddFolderPath={() => showView("sources")}
+                    onUsePrompt={chat.setInput}
+                    onDismiss={firstRun.dismiss}
+                  />
+                ) : undefined
+              }
+            />
+          )}
+        </main>
 
-      <ArtifactPanel
-        artifacts={artifacts}
-        open={artifactPane.open}
-        onOpenChange={artifactPane.setOpen}
-        onIngestComplete={handleIngestComplete}
-        onIngestStatusChange={setIngestStatus}
-        ingestPanelRef={ingestPanelRef}
-        chunkSize={settings.chunkSize}
-        chunkOverlap={settings.chunkOverlap}
-        theme={settings.theme}
-      />
-      {GOOGLE_DRIVE_ENABLED && (
-        <GoogleDriveModal
-          open={drive.modalOpen}
-          status={drive.status}
-          folderId={drive.folderId}
-          busy={drive.busy}
-          error={drive.error}
-          onClose={drive.closeModal}
-          onFolderIdChange={drive.setFolderId}
-          onConnect={drive.connect}
-          onUpload={drive.upload}
-          onRefresh={drive.refreshStatus}
-          theme={settings.theme}
+        <ArtifactPanel
+          artifacts={artifacts}
+          open={artifactPane.open}
+          onOpenChange={artifactPane.setOpen}
+          onIngestComplete={handleIngestComplete}
+          onIngestStatusChange={setIngestStatus}
+          ingestPanelRef={ingestPanelRef}
+          chunkSize={settings.chunkSize}
+          chunkOverlap={settings.chunkOverlap}
         />
-      )}
-      <ToastStack toasts={toasts.toasts} onDismiss={toasts.dismiss} />
+        {GOOGLE_DRIVE_ENABLED && (
+          <GoogleDriveModal
+            open={drive.modalOpen}
+            status={drive.status}
+            folderId={drive.folderId}
+            busy={drive.busy}
+            error={drive.error}
+            onClose={drive.closeModal}
+            onFolderIdChange={drive.setFolderId}
+            onConnect={drive.connect}
+            onUpload={drive.upload}
+            onRefresh={drive.refreshStatus}
+          />
+        )}
+        <ToastStack toasts={toasts.toasts} onDismiss={toasts.dismiss} />
+      </div>
+      <StatusBar health={health} summary={knowledge.summary} />
     </div>
   );
 }

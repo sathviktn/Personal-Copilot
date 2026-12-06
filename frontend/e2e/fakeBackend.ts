@@ -48,12 +48,21 @@ const BACKEND_PREFIXES = [
   "/knowledge",
   "/reminders",
   "/gmail",
+  // Admin API (#185): no spec calls it, so any call fails loudly with 599.
+  "/admin",
 ];
 
 /** Canned answer + citation the fake returns for every `/query`. */
 export interface FakeAnswer {
   answer: string;
   sources: { file_path: string; score: number; namespace?: string }[];
+  /** Answer trace id (#184); defaults to `null`, i.e. tracing off. */
+  trace_id?: string | null;
+}
+
+/** The answer as the real backend shapes it: `trace_id` always present. */
+function answerBody(answer: FakeAnswer): FakeAnswer {
+  return { trace_id: null, ...answer };
 }
 
 /** Everything the fake observed, for assertions in specs. */
@@ -159,7 +168,7 @@ function streamBody(answer: FakeAnswer): string {
     sse("status", { stage: "searching" }),
     sse("status", { stage: "answering" }),
     ...tokens.map((text) => sse("token", { text })),
-    sse("done", answer),
+    sse("done", answerBody(answer)),
   ].join("");
 }
 
@@ -304,7 +313,7 @@ export async function installFakeBackend(
         case "POST /query":
           log.queries.push(request.postDataJSON() as Record<string, unknown>);
           log.queryPaths.push(pathname);
-          return json(route, answer);
+          return json(route, answerBody(answer));
         case "POST /query/stream":
           log.queries.push(request.postDataJSON() as Record<string, unknown>);
           log.queryPaths.push(pathname);

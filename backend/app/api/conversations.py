@@ -5,6 +5,9 @@ lazily on the first message, appends each user/assistant turn, and
 reloads the sidebar list + message history on startup. Deliberately
 plain CRUD over Postgres — no LLM-managed memory (see docs/research.md,
 MemGPT entry, for why that's an anti-goal on a local 14B model).
+
+Saving an assistant turn with its answer's ``trace_id`` links that answer
+trace to the message (#184); see :mod:`app.services.trace_store`.
 """
 
 import logging
@@ -23,6 +26,7 @@ from app.models.schemas import (
     MessageCreateRequest,
     MessageOut,
 )
+from app.services import trace_store
 
 logger = logging.getLogger(__name__)
 
@@ -137,8 +141,16 @@ async def get_conversation(conversation_id: str) -> ConversationDetail:
     status_code=201,
 )
 async def append_message(conversation_id: str, req: MessageCreateRequest) -> MessageOut:
-    """Append one turn, bump last-activity, and auto-title untitled chats."""
+    """Append one turn, bump last-activity, and auto-title untitled chats.
+
+    An assistant turn sent with its answer's ``trace_id`` also links that
+    trace (#184) to the new message, so deleting the chat deletes the trace.
+    """
     conversation_uuid = _parse_conversation_id(conversation_id)
+    link = req.trace_id if req.role == "assistant" else None
+    if link is not None:
+        # The trace INSERT runs in the background; give it a moment to land.
+        await trace_store.trace_writer.wait_for(link)
     async with AsyncSessionLocal() as session:
         conversation = await _get_conversation_or_404(session, conversation_uuid)
         message = MessageRecord(
@@ -153,6 +165,9 @@ async def append_message(conversation_id: str, req: MessageCreateRequest) -> Mes
         if req.role == "user" and conversation.title == DEFAULT_TITLE:
             conversation.title = req.content.strip()[:AUTO_TITLE_MAX_CHARS]
         conversation.updated_at = _utcnow()
+        if link is not None:
+            await session.flush()  # assigns message.id for the trace link
+            await trace_store.link_trace(session, link, conversation_uuid, message.id)
         await session.commit()
         await session.refresh(message)
         return MessageOut(

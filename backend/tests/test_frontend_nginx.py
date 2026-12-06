@@ -120,9 +120,9 @@ def test_vite_dev_proxy_forwards_the_stream_route() -> None:
 # --------------------------------------------------------------------------
 
 FAKE_BACKEND = FRONTEND / "e2e" / "fakeBackend.ts"
-#: Prefixes the browser never calls: FastAPI's own docs, and the admin API,
-#: which nothing in the frontend may call (#161).
-NOT_CALLED_BY_THE_UI = {"/docs", "/redoc", "/openapi.json", "/admin"}
+#: Prefixes the browser never calls: FastAPI's own docs. The admin API is
+#: called by the owner's admin page since #185, so it is proxied like the rest.
+NOT_CALLED_BY_THE_UI = {"/docs", "/redoc", "/openapi.json"}
 
 
 def _backend_route_prefixes() -> set[str]:

@@ -45,7 +45,6 @@ function renderGuide(overrides: Partial<FirstRunGuideProps> = {}) {
     indexedFiles: 0,
     files: [],
     ingest: null,
-    theme: "light",
     onChooseFolder: vi.fn(),
     onChooseFiles: vi.fn(),
     onAddFolderPath: vi.fn(),
@@ -145,10 +144,10 @@ describe("FirstRunGuide", () => {
     expect(props.onDismiss).toHaveBeenCalledTimes(1);
   });
 
-  it("renders in the dark theme", () => {
-    renderGuide({ theme: "dark" });
+  it("takes its colours from the theme tokens (one class for both themes)", () => {
+    renderGuide();
     expect(screen.getByRole("region", { name: "Get started" }).className).toContain(
-      "bg-neutral-900",
+      "bg-surface",
     );
   });
 });

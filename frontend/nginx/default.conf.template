@@ -35,6 +35,9 @@ server {
     # nothing here can buffer it. If the API is ever proxied from here, that
     # location needs `proxy_buffering off;` and no gzip for
     # text/event-stream (guarded by backend/tests/test_frontend_nginx.py).
+    # Admin page (#185): it lives at the URL fragment `/#admin`, which never
+    # reaches this server, and it calls /admin/* at the API origin like every
+    # other API call, so no location is needed here and the CSP is unchanged.
     location / {
         # SPA fallback: unknown paths serve index.html so client routing works.
         try_files $uri $uri/ /index.html;

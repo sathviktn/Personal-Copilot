@@ -25,12 +25,16 @@ Semantic Versioning on a **0.x** line until the whole product is finished.
   milestone that lands on `main` bumps the **minor** (0.6 → 0.7 → 0.8 → …), in
   the order milestones land. Minors are not capped at 9: 0.9 is followed by 0.10.
 - **Patch** (0.7.0 → 0.7.1) is for hotfixes promoted straight to `main`.
-- **1.0.0** is the final product, cut once and only when every planned phase and
-  milestone is done. No intermediate milestone is released as 1.0.0, however
-  complete the base app feels (owner decision, 2026-12-04; this replaces the
-  earlier rule that cut 1.0.0 when onboarding shipped). Milestone titles carry
-  no `v1.x` labels for the same reason. At 1.0 the public API and config are
-  promised stable.
+- **1.0.0** is the final product, cut once and only when the core product is
+  done: answer quality (M8), the open security P1s (M3) and agentic retrieval
+  with the MCP server (M9), followed by one full end-to-end round. No
+  intermediate milestone is released as 1.0.0, however complete the base app
+  feels (owner decision, 2026-12-04). The proactive layer (Gmail, Google Drive,
+  desktop notifications) is not part of that bar: it stays experimental and off
+  by default, and continues after 1.0 (owner decision, 2026-12-04: "the final
+  product is about getting the core features ready; the connectors can always
+  wait"). Milestone titles carry no `v1.x` labels. At 1.0 the public API and
+  config are promised stable.
 
 Why not reset to 0.0.1? SemVer's 0.x range already means "not stable yet", and
 the existing tag `v0.5.0` plus five CHANGELOG sections are real history; a reset

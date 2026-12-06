@@ -13,6 +13,9 @@
  * pane overlays the chat instead of squeezing it. Either way `IngestPanel`
  * stays mounted inside, because the chat's Upload menus open its hidden
  * pickers through `ingestPanelRef` while the pane is collapsed.
+ *
+ * Colours are theme tokens: the pane sits on the sunken surface and its
+ * header, upload area and result cards on the raised one.
  */
 import { useMemo } from "react";
 import type { FormEvent, RefObject } from "react";
@@ -24,10 +27,9 @@ import {
 } from "lucide-react";
 import type { IngestStatus } from "../api/client";
 import type { ConversationArtifact } from "../conversationState";
-import { isDarkTheme } from "../theme";
 import { IngestPanel } from "./IngestPanel";
 import type { IngestPanelHandle } from "./IngestPanel";
-import type { ThemeMode } from "./SettingsPage";
+import { cardClass, cx, iconButtonClass } from "./ui/styles";
 
 /** Return the basename for a relative file path. */
 function basename(path: string): string {
@@ -47,8 +49,6 @@ export interface ArtifactPanelProps {
   /** Chunk overrides forwarded to uploads; `null` = server default (#160). */
   chunkSize: number | null;
   chunkOverlap: number | null;
-  /** Active UI theme. */
-  theme: ThemeMode;
   /** Whether the full pane shows (false = slim rail / hidden on phones). */
   open: boolean;
   /**
@@ -81,12 +81,10 @@ export function ArtifactPanel({
   ingestPanelRef,
   chunkSize,
   chunkOverlap,
-  theme,
   open,
   onOpenChange,
   onIngestStatusChange,
 }: ArtifactPanelProps) {
-  const dark = isDarkTheme(theme);
   const totals = useMemo(() => {
     const files = artifacts.flatMap((artifact) => artifact.files);
     return {
@@ -95,13 +93,11 @@ export function ArtifactPanel({
     };
   }, [artifacts]);
 
-  const colours = dark
-    ? "border-neutral-800 bg-neutral-950"
-    : "border-neutral-200 bg-neutral-50";
+  const colours = "border-border bg-surface-sunken";
   // Open: a fixed overlay drawer below xl, a static column from xl up.
   // Closed: a slim rail from md up, display:none on phones.
   const layout = open
-    ? "fixed inset-y-0 right-0 z-30 flex w-full max-w-sm flex-col border-l shadow-xl xl:static xl:z-auto xl:w-86 xl:max-w-none xl:shrink-0 xl:shadow-none"
+    ? "fixed inset-y-0 right-0 z-30 flex w-full max-w-sm flex-col border-l shadow-overlay xl:static xl:z-auto xl:w-86 xl:max-w-none xl:shrink-0 xl:shadow-none"
     : "hidden w-11 shrink-0 flex-col items-center border-l py-3 md:flex";
 
   return (
@@ -113,12 +109,12 @@ export function ArtifactPanel({
           tabIndex={-1}
           aria-label="Close artifacts"
           onClick={() => onOpenChange(false)}
-          className="fixed inset-0 z-20 bg-black/30 xl:hidden"
+          className="fixed inset-0 z-20 bg-surface-sunken/70 xl:hidden"
         />
       )}
       <aside
         aria-label="Artifacts pane"
-        className={`${layout} ${colours}`}
+        className={cx(layout, colours)}
         onChangeCapture={(event) => {
           if (isFilePick(event)) onOpenChange(true);
         }}
@@ -130,15 +126,11 @@ export function ArtifactPanel({
             aria-label="Show artifacts"
             aria-expanded={false}
             title="Show artifacts"
-            className={
-              dark
-                ? "relative rounded-md p-2 text-neutral-400 hover:bg-neutral-800 hover:text-neutral-100"
-                : "relative rounded-md p-2 text-neutral-500 hover:bg-neutral-200 hover:text-neutral-900"
-            }
+            className={cx(iconButtonClass(), "relative")}
           >
-            <FileText size={18} />
+            <FileText size={16} aria-hidden="true" />
             {artifacts.length > 0 && (
-              <span className="absolute -top-1 -right-1 rounded-full bg-emerald-600 px-1.5 text-[10px] font-medium text-white">
+              <span className="tabular absolute -top-1 -right-1 rounded-full bg-success-soft px-1.5 text-[10px] font-medium text-success">
                 {artifacts.length}
               </span>
             )}
@@ -147,24 +139,16 @@ export function ArtifactPanel({
         {/* `hidden` (not unmounting) keeps IngestPanel's pickers alive. */}
         <div hidden={!open} className="flex min-h-0 w-full flex-1 flex-col">
           <div
-            className={
-              dark
-                ? "border-b border-neutral-800 bg-neutral-900 px-4 py-3"
-                : "border-b border-neutral-200 bg-white px-4 py-3"
-            }
+            className="border-b border-border bg-surface-raised px-4 py-3"
           >
             <div className="flex items-center justify-between">
               <div>
                 <h2
-                  className={
-                    dark
-                      ? "text-sm font-semibold text-neutral-100"
-                      : "text-sm font-semibold text-neutral-900"
-                  }
+                  className="text-base font-semibold text-text"
                 >
                   Artifacts
                 </h2>
-                <p className={dark ? "text-xs text-neutral-400" : "text-xs text-neutral-500"}>
+                <p className="tabular text-xs text-text-muted">
                   {totals.passed} added · {totals.failed} skipped
                 </p>
               </div>
@@ -174,23 +158,15 @@ export function ArtifactPanel({
                 aria-label="Hide artifacts"
                 aria-expanded={true}
                 title="Hide artifacts"
-                className={
-                  dark
-                    ? "rounded-md p-1.5 text-neutral-400 hover:bg-neutral-800 hover:text-neutral-100"
-                    : "rounded-md p-1.5 text-neutral-500 hover:bg-neutral-100 hover:text-neutral-900"
-                }
+                className={iconButtonClass("sm")}
               >
-                <PanelRightClose size={18} />
+                <PanelRightClose size={16} aria-hidden="true" />
               </button>
             </div>
           </div>
 
           <div
-            className={
-              dark
-                ? "border-b border-neutral-800 bg-neutral-900 p-4"
-                : "border-b border-neutral-200 bg-white p-4"
-            }
+            className="border-b border-border bg-surface-raised p-4"
           >
             <IngestPanel
               ref={ingestPanelRef}
@@ -199,18 +175,13 @@ export function ArtifactPanel({
               showButton={false}
               chunkSize={chunkSize}
               chunkOverlap={chunkOverlap}
-              theme={theme}
             />
           </div>
 
           <div className="min-h-0 flex-1 overflow-y-auto p-4">
             {artifacts.length === 0 ? (
               <div
-                className={
-                  dark
-                    ? "rounded-lg border border-dashed border-neutral-700 bg-neutral-900 p-4 text-sm text-neutral-400"
-                    : "rounded-lg border border-dashed border-neutral-300 bg-white p-4 text-sm text-neutral-500"
-                }
+                className="rounded-lg border border-dashed border-border bg-surface-raised p-4 text-sm text-text-muted"
               >
                 Add files in this chat to see successful and failed results here.
               </div>
@@ -226,23 +197,15 @@ export function ArtifactPanel({
                   return (
                     <section
                       key={artifact.id}
-                      className={
-                        dark
-                          ? "rounded-lg border border-neutral-800 bg-neutral-900 p-3"
-                          : "rounded-lg border border-neutral-200 bg-white p-3"
-                      }
+                      className={cx(cardClass(), "p-3")}
                     >
                       <div className="mb-3">
                         <h3
-                          className={
-                            dark
-                              ? "truncate text-sm font-semibold text-neutral-100"
-                              : "truncate text-sm font-semibold text-neutral-900"
-                          }
+                          className="truncate text-sm font-semibold text-text"
                         >
                           {artifact.folderLabel}
                         </h3>
-                        <p className={dark ? "text-xs text-neutral-500" : "text-xs text-neutral-400"}>
+                        <p className="tabular text-xs text-text-muted">
                           {new Date(artifact.createdAt).toLocaleString()}
                         </p>
                       </div>
@@ -254,37 +217,28 @@ export function ArtifactPanel({
                           return (
                             <div
                               key={`${artifact.id}-${file.file_path}`}
-                              className={
-                                dark
-                                  ? "flex items-start gap-2 rounded-md bg-neutral-800 px-2 py-1.5 text-xs"
-                                  : "flex items-start gap-2 rounded-md bg-neutral-50 px-2 py-1.5 text-xs"
-                              }
+                              className="flex items-start gap-2 rounded-md bg-surface-sunken px-2 py-1.5 text-xs"
                             >
                               <Icon
                                 size={14}
+                                aria-hidden="true"
                                 className={
                                   ok
-                                    ? "mt-0.5 shrink-0 text-emerald-600"
-                                    : "mt-0.5 shrink-0 text-red-600"
+                                    ? "mt-0.5 shrink-0 text-success"
+                                    : "mt-0.5 shrink-0 text-danger"
                                 }
                               />
                               <div className="min-w-0 flex-1">
                                 <div
-                                  className={
-                                    dark
-                                      ? "truncate font-medium text-neutral-100"
-                                      : "truncate font-medium text-neutral-800"
-                                  }
+                                  className="truncate font-medium text-text"
                                 >
                                   {basename(file.file_path)}
                                 </div>
                                 <div
                                   className={
                                     ok
-                                      ? dark
-                                        ? "text-[11px] text-neutral-500"
-                                        : "text-[11px] text-neutral-400"
-                                      : "truncate text-[11px] text-red-600"
+                                      ? "tabular font-mono text-[11px] text-text-muted"
+                                      : "truncate text-[11px] text-danger"
                                   }
                                 >
                                   {ok ? `${file.chunks} chunks` : file.error}

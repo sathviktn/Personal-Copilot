@@ -23,6 +23,10 @@
  *     actionable, but an annual renewal eleven months away should not push
  *     this month's bills down the page. Its rows are the same `ReminderItem`
  *     with the same buttons as Upcoming; an empty Later renders nothing.
+ *   - **Tone, not palette.** Colours are theme tokens; each group carries a
+ *     tone (Due → warning, Needs your check → accent, others neutral) shown
+ *     as a heading dot and a left bar on its cards. Amounts and dates are
+ *     `tabular` so they line up down a list.
  */
 import {
   Check,
@@ -46,8 +50,7 @@ import {
   snoozeUntil,
 } from "../reminderDisplay";
 import type { EditDraft } from "../reminderDisplay";
-import { isDarkTheme } from "../theme";
-import type { ThemeMode } from "./SettingsPage";
+import { badgeClass, buttonClass, cardClass, cx, iconButtonClass, inputClass } from "./ui/styles";
 
 /** Raise one action for one reminder; resolves `true` if the backend accepted it. */
 type ActHandler = (id: string, req: ReminderUpdateRequest) => Promise<boolean>;
@@ -60,7 +63,6 @@ export interface UpcomingPanelProps {
   loading: boolean;
   /** Load failure message, or `null`. Items already loaded are still shown. */
   error: string | null;
-  theme: ThemeMode;
   onAct: ActHandler;
   onClose: () => void;
 }
@@ -68,52 +70,43 @@ export interface UpcomingPanelProps {
 /** Which buttons an item gets — decided by its group, not re-derived per row. */
 type ItemKind = "confirmed" | "review";
 
-/** Tailwind class strings that differ between the light and dark palettes. */
-interface Palette {
-  muted: string;
-  card: string;
-  input: string;
-  button: string;
-  quote: string;
-}
+/**
+ * How a group marks itself: Due is the warning tone (money owed now), Needs
+ * your check is the accent (an action is waiting), the rest stay neutral.
+ */
+type GroupTone = "warning" | "accent" | "neutral";
 
-/** Resolve the palette once per render instead of branching in every element. */
-function paletteFor(dark: boolean): Palette {
-  return dark
-    ? {
-        muted: "text-neutral-500",
-        card: "rounded-lg border border-neutral-800 bg-neutral-900 p-3",
-        // `color-scheme: dark` makes the native date picker icon light too.
-        input:
-          "w-full rounded-md border border-neutral-700 bg-neutral-950 px-2 py-1.5 text-sm text-neutral-100 [color-scheme:dark]",
-        button:
-          "flex items-center gap-1 rounded-md border border-neutral-700 px-2 py-1 text-xs text-neutral-200 hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-50",
-        quote:
-          "mt-2 border-l-2 border-neutral-700 pl-3 text-sm italic text-neutral-300",
-      }
-    : {
-        muted: "text-neutral-400",
-        card: "rounded-lg border border-neutral-200 bg-white p-3",
-        input:
-          "w-full rounded-md border border-neutral-300 bg-white px-2 py-1.5 text-sm",
-        button:
-          "flex items-center gap-1 rounded-md border border-neutral-300 px-2 py-1 text-xs text-neutral-700 hover:bg-neutral-100 disabled:cursor-not-allowed disabled:opacity-50",
-        quote:
-          "mt-2 border-l-2 border-neutral-300 pl-3 text-sm italic text-neutral-600",
-      };
-}
+/** Heading dot colour per group tone (decorative; the heading text names the group). */
+const GROUP_DOT: Record<GroupTone, string> = {
+  warning: "bg-warning",
+  accent: "bg-accent",
+  neutral: "bg-border-strong",
+};
+
+/** Item card per group tone: a 2 px inset left bar in the tone colour, no extra border. */
+const ITEM_CARD: Record<GroupTone, string> = {
+  warning: cx(cardClass(), "p-3 shadow-[inset_2px_0_0_var(--color-warning)]"),
+  accent: cx(cardClass(), "p-3 shadow-[inset_2px_0_0_var(--color-accent)]"),
+  neutral: cx(cardClass(), "p-3"),
+};
+
+/** Secondary text (hints, field labels, source line). */
+const MUTED = "text-text-muted";
+/** Compact edit-form field; `inputClass()` is roomier than this dense card needs. */
+const FIELD_INPUT = cx(inputClass(), "px-2 py-1.5");
+/** Row action buttons (Done, Snooze, Dismiss, Confirm, Edit, Cancel). */
+const ACTION_BUTTON = buttonClass("secondary", "sm");
+/** The quoted evidence sentence from the email. */
+const QUOTE = "mt-2 border-l-2 border-border-strong pl-3 text-sm italic text-text-muted";
 
 /** Full-pane view of due, upcoming, needs-review and later bill reminders. */
 export function UpcomingPanel({
   groups,
   loading,
   error,
-  theme,
   onAct,
   onClose,
 }: UpcomingPanelProps) {
-  const dark = isDarkTheme(theme);
-  const palette = paletteFor(dark);
   // Later counts too (#146): a panel whose only reminders are far off is not
   // empty, so it must not claim "No upcoming bills".
   const total =
@@ -123,41 +116,31 @@ export function UpcomingPanel({
     groups.later.length;
 
   return (
-    <div
-      className={
-        dark
-          ? "flex h-full flex-col overflow-y-auto bg-neutral-950 p-6 text-neutral-100"
-          : "flex h-full flex-col overflow-y-auto bg-white p-6 text-neutral-900"
-      }
-    >
+    <div className="flex h-full flex-col overflow-y-auto bg-surface p-6 text-text">
       <div className="mb-4 flex items-center justify-between">
         <h1 className="text-lg font-semibold">Upcoming</h1>
         <button
           type="button"
           onClick={onClose}
           aria-label="Close upcoming"
-          className={
-            dark
-              ? "rounded-md p-1.5 text-neutral-400 hover:bg-neutral-800"
-              : "rounded-md p-1.5 text-neutral-500 hover:bg-neutral-100"
-          }
+          className={iconButtonClass()}
         >
-          <X size={18} />
+          <X size={16} aria-hidden="true" />
         </button>
       </div>
 
       {/* role="alert" so a failed poll is announced, not just painted red. */}
       {error && (
-        <p role="alert" className="mb-4 text-sm text-red-600">
+        <p role="alert" className="mb-4 text-sm text-danger">
           {error}
         </p>
       )}
       {loading && total === 0 && (
-        <p className={`text-sm ${palette.muted}`}>Loading reminders…</p>
+        <p className={`text-sm ${MUTED}`}>Loading reminders…</p>
       )}
       {/* Not shown after a failed load: "no bills" would be an unverified claim. */}
       {!loading && !error && total === 0 && (
-        <p className={`text-sm ${palette.muted}`}>
+        <p className={`text-sm ${MUTED}`}>
           No upcoming bills. Connect Gmail in Settings to get reminders.
         </p>
       )}
@@ -168,31 +151,27 @@ export function UpcomingPanel({
             title="Due"
             emptyHint="Nothing due."
             kind="confirmed"
+            tone="warning"
             reminders={groups.due}
-            palette={palette}
             onAct={onAct}
           />
           <ReminderGroup
             title="Upcoming"
             emptyHint="Nothing in the next 30 days."
             kind="confirmed"
+            tone="neutral"
             reminders={groups.upcoming}
-            palette={palette}
             onAct={onAct}
           />
           <ReminderGroup
             title="Needs your check"
             emptyHint="Nothing to check."
             kind="review"
+            tone="accent"
             reminders={groups.needsReview}
-            palette={palette}
             onAct={onAct}
           />
-          <LaterGroup
-            reminders={groups.later}
-            palette={palette}
-            onAct={onAct}
-          />
+          <LaterGroup reminders={groups.later} onAct={onAct} />
         </div>
       )}
     </div>
@@ -206,8 +185,9 @@ interface ReminderGroupProps {
   /** Shown instead of the list when the group is empty. */
   emptyHint: string;
   kind: ItemKind;
+  /** Colour cue for the heading dot and item cards. */
+  tone: GroupTone;
   reminders: Reminder[];
-  palette: Palette;
   onAct: ActHandler;
 }
 
@@ -216,17 +196,21 @@ function ReminderGroup({
   title,
   emptyHint,
   kind,
+  tone,
   reminders,
-  palette,
   onAct,
 }: ReminderGroupProps) {
   return (
     <section>
-      <h2 className="mb-2 text-sm font-semibold">
-        {title} ({reminders.length})
+      <h2 className="mb-2 flex items-center gap-2 text-sm font-semibold text-text">
+        <span aria-hidden="true" className={cx("h-2 w-2 shrink-0 rounded-full", GROUP_DOT[tone])} />
+        {/* One text node group so the heading name stays "Title (n)"; the count is tabular. */}
+        <span className="tabular">
+          {title} ({reminders.length})
+        </span>
       </h2>
       {reminders.length === 0 ? (
-        <p className={`text-sm ${palette.muted}`}>{emptyHint}</p>
+        <p className={`text-sm ${MUTED}`}>{emptyHint}</p>
       ) : (
         <ul aria-label={title} className="space-y-2">
           {reminders.map((reminder) => (
@@ -234,7 +218,7 @@ function ReminderGroup({
               key={reminder.id}
               reminder={reminder}
               kind={kind}
-              palette={palette}
+              tone={tone}
               onAct={onAct}
             />
           ))}
@@ -248,7 +232,6 @@ function ReminderGroup({
 interface LaterGroupProps {
   /** Confirmed reminders due beyond the 30-day horizon, by due date. */
   reminders: Reminder[];
-  palette: Palette;
   onAct: ActHandler;
 }
 
@@ -261,7 +244,7 @@ interface LaterGroupProps {
  * the count is announced as a heading like the other groups and the button
  * carries `aria-expanded` / `aria-controls`.
  */
-function LaterGroup({ reminders, palette, onAct }: LaterGroupProps) {
+function LaterGroup({ reminders, onAct }: LaterGroupProps) {
   // Local, not lifted: it resets to collapsed whenever the panel is reopened,
   // which is the default the issue asks for.
   const [open, setOpen] = useState(false);
@@ -271,7 +254,7 @@ function LaterGroup({ reminders, palette, onAct }: LaterGroupProps) {
   const Chevron = open ? ChevronDown : ChevronRight;
   return (
     <section>
-      <h2 className="mb-2 text-sm font-semibold">
+      <h2 className="mb-2 text-sm font-semibold text-text">
         <button
           type="button"
           aria-expanded={open}
@@ -279,9 +262,9 @@ function LaterGroup({ reminders, palette, onAct }: LaterGroupProps) {
           // aria-controls must not point at an id that is not in the page.
           aria-controls={open ? listId : undefined}
           onClick={() => setOpen((prev) => !prev)}
-          className="flex items-center gap-1 text-sm font-semibold hover:underline"
+          className="flex items-center gap-1 rounded-sm text-sm font-semibold text-text transition-colors duration-150 hover:text-accent-text"
         >
-          <Chevron size={14} aria-hidden="true" />
+          <Chevron size={14} className="text-text-muted" aria-hidden="true" />
           Later ({reminders.length})
         </button>
       </h2>
@@ -293,7 +276,7 @@ function LaterGroup({ reminders, palette, onAct }: LaterGroupProps) {
               reminder={reminder}
               // Same buttons as Upcoming: these are confirmed reminders.
               kind="confirmed"
-              palette={palette}
+              tone="neutral"
               onAct={onAct}
             />
           ))}
@@ -307,12 +290,13 @@ function LaterGroup({ reminders, palette, onAct }: LaterGroupProps) {
 interface ReminderItemProps {
   reminder: Reminder;
   kind: ItemKind;
-  palette: Palette;
+  /** The group's colour cue, drawn as the card's left bar. */
+  tone: GroupTone;
   onAct: ActHandler;
 }
 
 /** One reminder: what is owed, why we think so (evidence + source), actions. */
-function ReminderItem({ reminder, kind, palette, onAct }: ReminderItemProps) {
+function ReminderItem({ reminder, kind, tone, onAct }: ReminderItemProps) {
   // `busy` covers the PATCH round trip: buttons disable so a double click
   // can't send the same transition twice (the second would be a 409).
   const [busy, setBusy] = useState(false);
@@ -330,29 +314,21 @@ function ReminderItem({ reminder, kind, palette, onAct }: ReminderItemProps) {
   }
 
   return (
-    <li className={palette.card}>
+    <li className={ITEM_CARD[tone]}>
       <div className="flex flex-wrap items-center gap-2">
-        <span className="text-sm font-medium">
+        <span className="min-w-0 text-sm font-medium text-text">
           {reminder.payee ?? "Unknown payee"}
         </span>
-        <span className="text-sm">{formatAmount(reminder)}</span>
-        {reminder.is_autopay && (
-          <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-medium text-emerald-800">
-            autopay
-          </span>
-        )}
-        {reminder.overdue && (
-          <span className="rounded-full bg-red-100 px-2 py-0.5 text-[11px] font-medium text-red-700">
-            overdue
-          </span>
-        )}
+        <span className="text-sm text-text tabular">{formatAmount(reminder)}</span>
+        {reminder.is_autopay && <span className={badgeClass("success")}>autopay</span>}
+        {reminder.overdue && <span className={badgeClass("danger")}>overdue</span>}
       </div>
-      <p className={`text-xs ${palette.muted}`}>
-        Due <time dateTime={reminder.due_date}>{formatDueDate(reminder.due_date)}</time>
+      <p className={`text-xs ${MUTED}`}>
+        Due <time dateTime={reminder.due_date} className="tabular">{formatDueDate(reminder.due_date)}</time>
         {reminder.snooze_until && (
           <>
             {" · "}
-            <span>
+            <span className="tabular">
               snoozed until{" "}
               {new Date(reminder.snooze_until).toLocaleString(undefined, {
                 dateStyle: "medium",
@@ -364,13 +340,13 @@ function ReminderItem({ reminder, kind, palette, onAct }: ReminderItemProps) {
       </p>
 
       {/* The citation: verbatim sentence from the email + where it came from. */}
-      <blockquote className={palette.quote}>
+      <blockquote className={QUOTE}>
         <p>{reminder.evidence}</p>
       </blockquote>
-      <p className={`mt-1 text-xs ${palette.muted}`}>
+      <p className={`mt-1 min-w-0 break-words text-xs ${MUTED}`}>
         From <span>{reminder.sender}</span> · <span>{reminder.subject}</span> ·
         received{" "}
-        <time dateTime={reminder.received_at}>
+        <time dateTime={reminder.received_at} className="tabular">
           {new Date(reminder.received_at).toLocaleDateString()}
         </time>
         {" · "}
@@ -380,7 +356,7 @@ function ReminderItem({ reminder, kind, palette, onAct }: ReminderItemProps) {
           // on this window nor this app's URL.
           target="_blank"
           rel="noopener noreferrer"
-          className="inline-flex items-center gap-1 text-emerald-600 hover:underline"
+          className="inline-flex items-center gap-1 text-accent-text hover:underline"
         >
           Open in Gmail <ExternalLink size={12} aria-hidden="true" />
         </a>
@@ -390,7 +366,6 @@ function ReminderItem({ reminder, kind, palette, onAct }: ReminderItemProps) {
         <EditForm
           reminder={reminder}
           busy={busy}
-          palette={palette}
           onSave={run}
           onClose={() => setEditing(false)}
         />
@@ -403,7 +378,7 @@ function ReminderItem({ reminder, kind, palette, onAct }: ReminderItemProps) {
                 disabled={busy}
                 onClick={() => void run({ action: "confirm" })}
                 aria-label={`Confirm ${name}`}
-                className={palette.button}
+                className={ACTION_BUTTON}
               >
                 <Check size={14} aria-hidden="true" /> Confirm
               </button>
@@ -412,7 +387,7 @@ function ReminderItem({ reminder, kind, palette, onAct }: ReminderItemProps) {
                 disabled={busy}
                 onClick={() => setEditing(true)}
                 aria-label={`Edit ${name}`}
-                className={palette.button}
+                className={ACTION_BUTTON}
               >
                 <Pencil size={14} aria-hidden="true" /> Edit
               </button>
@@ -424,7 +399,7 @@ function ReminderItem({ reminder, kind, palette, onAct }: ReminderItemProps) {
                 disabled={busy}
                 onClick={() => void run({ action: "done" })}
                 aria-label={`Mark ${name} done`}
-                className={palette.button}
+                className={ACTION_BUTTON}
               >
                 <Check size={14} aria-hidden="true" /> Done
               </button>
@@ -435,7 +410,7 @@ function ReminderItem({ reminder, kind, palette, onAct }: ReminderItemProps) {
                   void run({ action: "snooze", snooze_until: snoozeUntil() })
                 }
                 aria-label={`Snooze ${name} 1 day`}
-                className={palette.button}
+                className={ACTION_BUTTON}
               >
                 <Clock size={14} aria-hidden="true" /> Snooze 1 day
               </button>
@@ -446,7 +421,7 @@ function ReminderItem({ reminder, kind, palette, onAct }: ReminderItemProps) {
             disabled={busy}
             onClick={() => void run({ action: "dismiss" })}
             aria-label={`Dismiss ${name}`}
-            className={palette.button}
+            className={ACTION_BUTTON}
           >
             <X size={14} aria-hidden="true" /> Dismiss
           </button>
@@ -461,14 +436,13 @@ interface EditFormProps {
   reminder: Reminder;
   /** True while the save is in flight. */
   busy: boolean;
-  palette: Palette;
   /** Send the edit; resolves `true` when the backend accepted it. */
   onSave: (req: ReminderUpdateRequest) => Promise<boolean>;
   onClose: () => void;
 }
 
 /** Inline correction form for a review item's payee, amount, currency, due date. */
-function EditForm({ reminder, busy, palette, onSave, onClose }: EditFormProps) {
+function EditForm({ reminder, busy, onSave, onClose }: EditFormProps) {
   const [draft, setDraft] = useState<EditDraft>(() =>
     draftFromReminder(reminder),
   );
@@ -496,41 +470,41 @@ function EditForm({ reminder, busy, palette, onSave, onClose }: EditFormProps) {
     <form onSubmit={handleSubmit} className="mt-3 space-y-2">
       <div className="grid grid-cols-2 gap-2">
         <label className="text-xs">
-          <span className={palette.muted}>Payee</span>
+          <span className={MUTED}>Payee</span>
           <input
             type="text"
             value={draft.payee}
             onChange={field("payee")}
-            className={palette.input}
+            className={FIELD_INPUT}
           />
         </label>
         <label className="text-xs">
-          <span className={palette.muted}>Amount</span>
+          <span className={MUTED}>Amount</span>
           <input
             type="text"
             inputMode="decimal"
             value={draft.amount}
             onChange={field("amount")}
-            className={palette.input}
+            className={cx(FIELD_INPUT, "tabular")}
           />
         </label>
         <label className="text-xs">
-          <span className={palette.muted}>Currency</span>
+          <span className={MUTED}>Currency</span>
           <input
             type="text"
             maxLength={3}
             value={draft.currency}
             onChange={field("currency")}
-            className={palette.input}
+            className={FIELD_INPUT}
           />
         </label>
         <label className="text-xs">
-          <span className={palette.muted}>Due date</span>
+          <span className={MUTED}>Due date</span>
           <input
             type="date"
             value={draft.dueDate}
             onChange={field("dueDate")}
-            className={palette.input}
+            className={cx(FIELD_INPUT, "tabular")}
           />
         </label>
       </div>
@@ -538,7 +512,7 @@ function EditForm({ reminder, busy, palette, onSave, onClose }: EditFormProps) {
         <button
           type="submit"
           disabled={busy}
-          className="rounded-md bg-neutral-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-50"
+          className={buttonClass("primary", "sm")}
         >
           Save changes
         </button>
@@ -546,7 +520,7 @@ function EditForm({ reminder, busy, palette, onSave, onClose }: EditFormProps) {
           type="button"
           disabled={busy}
           onClick={onClose}
-          className={palette.button}
+          className={ACTION_BUTTON}
         >
           Cancel
         </button>

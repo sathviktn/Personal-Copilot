@@ -554,6 +554,91 @@ describe("useChat streamed answers (#167)", () => {
   });
 });
 
+describe("useChat links each answer trace to its saved message (#227)", () => {
+  beforeEach(() => {
+    vi.spyOn(api, "listConversations").mockResolvedValue({ conversations: [] });
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("sends the trace_id from the stream's done event", async () => {
+    const stream = controllableStream();
+    const { sent } = await sendQuestion();
+
+    await act(async () => {
+      stream.resolve({ answer: "Sat builds.", sources: [], trace_id: "trace-1" });
+      await sent;
+    });
+
+    expect(assistantPersists()).toEqual([
+      [
+        "chat-1",
+        {
+          role: "assistant",
+          content: "Sat builds.",
+          sources: [],
+          trace_id: "trace-1",
+        },
+      ],
+    ]);
+  });
+
+  it("sends the trace_id from POST /query when the stream is unavailable", async () => {
+    vi.spyOn(api, "queryStream").mockRejectedValue(
+      new StreamUnavailableError("404"),
+    );
+    vi.spyOn(api, "query").mockResolvedValue({
+      answer: "From JSON.",
+      sources: [],
+      trace_id: "trace-2",
+    });
+    vi.spyOn(api, "createConversation").mockResolvedValue(summary({ id: "chat-1" }));
+    vi.spyOn(api, "appendMessage").mockResolvedValue(messageOut());
+    const { result } = renderHook(() => useChat());
+    await waitFor(() => expect(result.current.conversations).toHaveLength(1));
+
+    act(() => result.current.setInput("Question"));
+    await act(async () => {
+      await result.current.sendMessage();
+    });
+
+    expect(assistantPersists()[0]?.[1]).toMatchObject({ trace_id: "trace-2" });
+  });
+
+  it.each([
+    ["null (tracing off)", { trace_id: null }],
+    ["missing (older backend)", {}],
+  ])("sends no trace_id when it is %s", async (_label, extra) => {
+    const stream = controllableStream();
+    const { sent } = await sendQuestion();
+
+    await act(async () => {
+      stream.resolve({ answer: "Sat builds.", sources: [], ...extra });
+      await sent;
+    });
+
+    const [[, body]] = assistantPersists();
+    expect(body).toEqual({ role: "assistant", content: "Sat builds.", sources: [] });
+    expect("trace_id" in body).toBe(false);
+  });
+
+  it("a stopped answer has no trace_id to send", async () => {
+    const stream = controllableStream();
+    const { result, sent } = await sendQuestion();
+
+    act(() => stream.handlers.onToken?.("Partial"));
+    await act(async () => {
+      result.current.stopGeneration();
+      await sent;
+    });
+
+    const [[, body]] = assistantPersists();
+    expect("trace_id" in body).toBe(false);
+  });
+});
+
 describe("useChat hydrates whichever chat becomes active (#188)", () => {
   /** History the fake backend returns for `backend-2`. */
   const secondHistory = [

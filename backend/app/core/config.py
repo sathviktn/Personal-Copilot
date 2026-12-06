@@ -97,6 +97,28 @@ class Settings(BaseSettings):
         validation_alias=AliasChoices("MAX_UPLOAD_FILE_MB", "max_upload_file_mb"),
     )
 
+    # Caps on one ``POST /ingest/upload`` request as a whole (#101, S4): the
+    # per-file cap above alone let one request stage any number of files.
+    # The browser's folder picker sends *every* file in the folder (images
+    # and hidden files included; unsupported ones become "skipped" rows), so
+    # the defaults leave room for a real notes folder: 1,000 files is what
+    # the form parser allowed before (its own default limit), and 200 MB is
+    # twenty files at the per-file cap. The total is the whole request body,
+    # form overhead included. Both answer 413 before anything is staged
+    # (``app.core.request_guards`` and ``app.api.ingest``). For a bigger
+    # folder, add it as a Source by path instead: that path is not uploaded.
+    max_upload_files: int = Field(
+        default=1000,
+        ge=1,
+        le=10_000,
+        validation_alias=AliasChoices("MAX_UPLOAD_FILES", "max_upload_files"),
+    )
+    max_upload_total_mb: int = Field(
+        default=200,
+        gt=0,
+        validation_alias=AliasChoices("MAX_UPLOAD_TOTAL_MB", "max_upload_total_mb"),
+    )
+
     # Minimum cosine similarity required for a retrieved chunk to reach
     # the LLM context. Keeps irrelevant nearest-neighbour rows from
     # making the "no results" path unreachable on non-empty databases.
@@ -143,6 +165,19 @@ class Settings(BaseSettings):
     hyde_enabled: bool = Field(
         default=False,
         validation_alias=AliasChoices("HYDE_ENABLED", "hyde_enabled"),
+    )
+
+    # Contextual retrieval (#169): at ingest, the chat model writes one line
+    # situating each raw chunk in its document; the line is embedded and
+    # searched with the chunk, never shown. Off by default: it costs one model
+    # call per document (batched) at ingest, and it applies to files indexed
+    # while it is on, so after flipping it, sync each source to rebuild
+    # (GET /knowledge/summary reports how many files carry context).
+    contextual_retrieval_enabled: bool = Field(
+        default=False,
+        validation_alias=AliasChoices(
+            "CONTEXTUAL_RETRIEVAL_ENABLED", "contextual_retrieval_enabled"
+        ),
     )
 
     # Maximum number of files embedded at the same time during folder
@@ -365,6 +400,25 @@ class Settings(BaseSettings):
         ),
     )
 
+    # Answer traces (#184): one row per question recording why the answer
+    # came out the way it did (tier, passage references, stage timings).
+    # Kept this many days; ``0`` turns tracing off and the next prune
+    # removes every stored trace. The prune runs at startup and then every
+    # ``TRACE_PRUNE_INTERVAL_MINUTES``.
+    trace_retention_days: int = Field(
+        default=30,
+        ge=0,
+        le=3650,
+        validation_alias=AliasChoices("TRACE_RETENTION_DAYS", "trace_retention_days"),
+    )
+    trace_prune_interval_minutes: int = Field(
+        default=60,
+        ge=1,
+        validation_alias=AliasChoices(
+            "TRACE_PRUNE_INTERVAL_MINUTES", "trace_prune_interval_minutes"
+        ),
+    )
+
     # System/admin API (#161): inspect, clear and reset routes under
     # ``/admin/*`` for testing and operations. Off by default: every admin
     # route 404s, exactly like the Gmail and Drive routes. Turning it on
@@ -398,6 +452,17 @@ class Settings(BaseSettings):
             "http://127.0.0.1:3000",
         ],
         validation_alias=AliasChoices("CORS_ORIGINS", "cors_origins"),
+    )
+
+    # Host names the API answers to (#99, S2: DNS rebinding). A page that
+    # rebinds its own hostname to 127.0.0.1 still sends that hostname as
+    # ``Host``, so anything outside this list gets 400. Compared without the
+    # port and case-insensitively (``localhost:8000`` passes). ``backend`` is
+    # the Compose service name, for container-to-container calls. ``["*"]``
+    # switches the check off. Enforced in ``app.core.request_guards``.
+    allowed_hosts: list[str] = Field(
+        default=["localhost", "127.0.0.1", "[::1]", "backend"],
+        validation_alias=AliasChoices("ALLOWED_HOSTS", "allowed_hosts"),
     )
 
     @field_validator("reminder_timezone")

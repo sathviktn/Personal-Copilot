@@ -13,7 +13,7 @@ When adding a field, also update:
 
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from pydantic import (
@@ -133,6 +133,12 @@ class QueryResponse(BaseModel):
 
     # Cited files in retrieval order; one entry per file (#157).
     sources: list[QuerySource]
+
+    # Id of this answer's trace (#184), or ``None`` when tracing is off
+    # (``TRACE_RETENTION_DAYS=0``). Sending it back with the saved assistant
+    # message links the trace to that message. A string, not a UUID, so the
+    # streamed ``done`` event can JSON-encode ``model_dump()`` as is.
+    trace_id: str | None = None
 
 
 class BackgroundErrorInfo(BaseModel):
@@ -256,6 +262,10 @@ class MessageCreateRequest(BaseModel):
     role: Literal["user", "assistant"]
     content: str = Field(min_length=1)
     sources: list[QuerySource] = Field(default_factory=list)
+    # The ``trace_id`` the answer came back with (#184). On an assistant
+    # message it links that trace to this message and its conversation, so
+    # deleting the chat deletes the trace. Unknown ids are ignored.
+    trace_id: UUID | None = None
 
 
 class MessageOut(BaseModel):
@@ -588,6 +598,16 @@ class KnowledgeWikiSummary(BaseModel):
     compiled_at: datetime | None = None
 
 
+class KnowledgeContextualSummary(BaseModel):
+    """Contextual retrieval (#169) as indexed: the flag and its coverage."""
+
+    # ``CONTEXTUAL_RETRIEVAL_ENABLED`` now; applies to the next ingest.
+    enabled: bool
+    # Documents with at least one situating line. Below ``files`` while the
+    # flag is on means some files were indexed before it (sync to rebuild).
+    files_with_context: int
+
+
 class KnowledgeSummaryResponse(BaseModel):
     """Body of ``GET /knowledge/summary``: one line of "what is indexed"."""
 
@@ -595,6 +615,7 @@ class KnowledgeSummaryResponse(BaseModel):
     files: int
     passages: int
     wiki: KnowledgeWikiSummary
+    contextual_retrieval: KnowledgeContextualSummary
 
 
 class KnowledgeFile(BaseModel):
@@ -656,6 +677,8 @@ class AdminStatsResponse(BaseModel):
     files: dict[str, int]
     email_facts: int
     reminders: int
+    # Stored answer traces (#184).
+    traces: int
     # Live state of the background jobs: ``ingest``, ``wiki``, ``watcher``.
     jobs: dict[str, str]
 
@@ -697,6 +720,8 @@ class AdminClearConversationsResponse(BaseModel):
 
     conversations: int
     messages: int
+    # Every answer trace goes too, linked to a chat or not (#184).
+    traces: int
 
 
 class AdminClearIndexResponse(BaseModel):
@@ -722,3 +747,179 @@ class AdminResetResponse(BaseModel):
     sources: int
     email_facts: int
     reminders: int
+    traces: int
+
+
+# ---------------------------------------------------------------------------
+# Answer traces (#184)
+# ---------------------------------------------------------------------------
+
+#: How an answer ended. ``greeting`` is the canned small-talk reply (no
+#: retrieval); ``stopped`` is a stream the client closed before ``done``.
+TraceOutcome = Literal["answered", "refused", "greeting", "error", "stopped"]
+#: Routing tiers in the order they are tried (``RagService._context_tiers``):
+#: this chat's uploaded files, compiled wiki pages, then raw documents.
+TraceTierName = Literal["artifact", "wiki", "raw"]
+#: What happened in one tier: ``empty`` (nothing retrieved, no model call),
+#: ``refused`` (the model said the refusal sentence; the next tier was
+#: tried), ``answered``, or ``unfinished`` (the answer failed or the stream
+#: was closed while the model was still writing from this tier).
+TraceTierResult = Literal["empty", "refused", "answered", "unfinished"]
+
+
+class TraceTier(BaseModel):
+    """One routing tier that was retrieved for a question, and what it did."""
+
+    tier: TraceTierName
+    # Passages it retrieved; 0 means the tier was empty and skipped.
+    passages: int
+    result: TraceTierResult
+
+
+class TracePassage(BaseModel):
+    """A *reference* to one retrieved passage; its text is never stored.
+
+    Enough to find the chunk again (``namespace``, ``file_path``,
+    ``page_number``, ``chunk_index``) while it is still indexed; once the
+    file is deleted from its source the reference simply stops resolving.
+    """
+
+    tier: TraceTierName
+    namespace: str
+    file_path: str
+    page_number: int | None = None
+    chunk_index: int | None = None
+    # Cosine similarity of the passage (higher is better); ``None`` if the
+    # retriever gave none.
+    score: float | None = None
+    # 1-based position in the tier's context list: the RRF-fused rank when
+    # hybrid search is on, the cosine rank when it is off.
+    rank: int
+    # Whether the passage's file is among the answer's citations.
+    cited: bool
+
+
+class TraceTimings(BaseModel):
+    """Milliseconds per stage of one answer.
+
+    ``hyde_ms``, ``embed_ms``, ``retrieve_ms`` and ``generate_ms`` are
+    exclusive (embedding inside retrieval is counted once, as ``embed_ms``)
+    so they add up to ``total_ms`` apart from a little bookkeeping time.
+    ``first_token_ms`` is a point in time, not a stage: how long the user
+    waited for the first visible token of a streamed answer.
+    """
+
+    hyde_ms: float | None = None
+    embed_ms: float = 0.0
+    retrieve_ms: float = 0.0
+    generate_ms: float = 0.0
+    first_token_ms: float | None = None
+    total_ms: float = 0.0
+
+
+class AnswerTrace(BaseModel):
+    """Why one answer came out the way it did: the full trace record."""
+
+    id: UUID
+    created_at: datetime
+    question: str
+    mode: str
+    top_k: int
+    # ``True`` for ``POST /query/stream``, ``False`` for ``POST /query``.
+    streamed: bool
+    outcome: TraceOutcome
+    # Tier whose context produced the answer; ``None`` unless answered.
+    answer_tier: TraceTierName | None = None
+    refused: bool
+    # The wiki tier was tried and the model refused from it.
+    wiki_refused: bool
+    # Exception type name when ``outcome`` is ``error`` (never its message).
+    error: str | None = None
+    tiers: list[TraceTier] = Field(default_factory=list)
+    passages: list[TracePassage] = Field(default_factory=list)
+    timings: TraceTimings
+    # Retrieval switches and models in force, e.g. ``hybrid_search``, ``hyde``.
+    config: dict[str, Any] = Field(default_factory=dict)
+
+
+class AdminTrace(AnswerTrace):
+    """Body of ``GET /admin/traces/{id}``: the trace plus its chat links."""
+
+    # Set once the answer was saved to a conversation with its ``trace_id``.
+    conversation_id: UUID | None = None
+    message_id: UUID | None = None
+
+
+class AdminTraceSummary(BaseModel):
+    """One row of ``GET /admin/traces``: enough to pick a trace to open."""
+
+    id: UUID
+    created_at: datetime
+    question: str
+    mode: str
+    streamed: bool
+    outcome: TraceOutcome
+    answer_tier: TraceTierName | None = None
+    refused: bool
+    wiki_refused: bool
+    total_ms: float
+    first_token_ms: float | None = None
+    # Passages retrieved across all tiers, and how many of them were cited.
+    passages: int
+    cited: int
+    conversation_id: UUID | None = None
+    message_id: UUID | None = None
+
+
+class AdminTracesResponse(BaseModel):
+    """Body of ``GET /admin/traces``, newest first."""
+
+    traces: list[AdminTraceSummary]
+
+
+# ---------------------------------------------------------------------------
+# Admin page: conversations (#185)
+# ---------------------------------------------------------------------------
+
+
+class AdminConversationSummary(BaseModel):
+    """One row of ``GET /admin/conversations``."""
+
+    id: UUID
+    title: str
+    created_at: datetime
+    # Bumped by every saved turn; the list is ordered by it, newest first.
+    updated_at: datetime
+    message_count: int
+    # When the newest message was saved; ``None`` for an empty chat.
+    last_message_at: datetime | None = None
+
+
+class AdminConversationsResponse(BaseModel):
+    """Body of ``GET /admin/conversations``: one page plus the overall count."""
+
+    conversations: list[AdminConversationSummary]
+    # Every conversation, not just this page, so the page can offer "more".
+    total: int
+
+
+class AdminMessage(BaseModel):
+    """One stored turn, with the citations saved in ``messages.sources``."""
+
+    id: UUID
+    role: str
+    content: str
+    sources: list[QuerySource] = Field(default_factory=list)
+    created_at: datetime
+    # The answer trace linked to this message (#184, #227), if there is one.
+    trace_id: UUID | None = None
+
+
+class AdminConversationDetail(BaseModel):
+    """Body of ``GET /admin/conversations/{id}``: every turn, oldest first."""
+
+    id: UUID
+    title: str
+    created_at: datetime
+    updated_at: datetime
+    messages: list[AdminMessage]

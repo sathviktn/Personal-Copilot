@@ -26,10 +26,26 @@ The rule, in order:
    score). Every other file is dropped when its best score is below
    ``RETRIEVAL_MIN_SCORE`` *or* more than ``CITATION_SCORE_MARGIN`` under
    the best score among the cited files. Unscored files are kept: there is
-   no evidence to drop them on.
+   no evidence to drop them on. **Answer-bearing files are exempt** (#234):
+   when the answer is given, a file with a passage containing one of the
+   answer's *anchors* is kept whatever its score, because the answer
+   demonstrably used it. A multi-document answer's second file routinely
+   scores well under the first (the question is mostly about one of them),
+   and the margin alone dropped it.
+
+An anchor is a specific token of the answer that the question did not
+already contain: a number of two or more characters (``400``, ``15.1``,
+``N4``), a joined identifier (``restart-worker``, ``api_v2``), or a
+capitalised word of three or more letters that does not start a sentence
+(``Narita``). A month or weekday counts only together with its number
+(``3 April``, ``May 2027``): alone it heads too many notes. Filler words
+are never anchors, so a bystander that merely shares vocabulary with the
+answer is still held to the score rule, and nothing here calls the model
+or lets it name a source.
 """
 
-from dataclasses import dataclass
+import re
+from dataclasses import dataclass, field
 
 from langchain_core.documents import Document
 
@@ -44,6 +60,7 @@ class _FileCitation:
 
     source: QuerySource
     has_origin: bool
+    texts: list[str] = field(default_factory=list)
 
 
 def _passage_source(doc: Document) -> tuple[QuerySource, bool]:
@@ -75,6 +92,14 @@ def _passage_source(doc: Document) -> tuple[QuerySource, bool]:
     return source, origin is not None
 
 
+def citation_path(doc: Document) -> str:
+    """The file path a citation of ``doc`` would carry (rule step 1).
+
+    Answer traces (#184) use it to mark which retrieved passages were cited.
+    """
+    return _passage_source(doc)[0].file_path
+
+
 def _is_better(candidate: QuerySource, current: QuerySource) -> bool:
     """True when ``candidate`` should replace ``current`` as the best passage."""
     if candidate.score is None:
@@ -89,8 +114,11 @@ def _group_by_file(docs: list[Document]) -> list[_FileCitation]:
         source, has_origin = _passage_source(doc)
         existing = by_path.get(source.file_path)
         if existing is None:
-            by_path[source.file_path] = _FileCitation(source, has_origin)
+            by_path[source.file_path] = _FileCitation(
+                source, has_origin, [doc.page_content]
+            )
             continue
+        existing.texts.append(doc.page_content)
         passages = existing.source.passages + 1
         if _is_better(source, existing.source):
             existing.source = source
@@ -108,13 +136,117 @@ def _is_strong_enough(score: float | None, best_score: float | None) -> bool:
     return score >= floor
 
 
-def citations_from_documents(docs: list[Document]) -> list[QuerySource]:
+# A word-ish token: letters/digits, with inner joiners (15.1, 1,200,
+# restart-worker, 3/4, api_v2) but never a leading or trailing one.
+_TOKEN = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9._,:/'-]*[A-Za-z0-9])?")
+# Characters that may sit between a sentence break and its first word.
+_OPENERS = " \t\"'([*`#>_"
+_SENTENCE_BREAKS = ".!?:;|\n"
+# Months and weekdays (and their short forms) anchor only beside a number.
+_CALENDAR_WORDS = frozenset(
+    "january february march april may june july august september october "
+    "november december jan feb mar apr jun jul aug sep sept oct nov dec "
+    "monday tuesday wednesday thursday friday saturday sunday "
+    "mon tue tues wed thu thur thurs fri sat sun".split()
+)
+_BULLET = re.compile(r"(?:^|\n)\s*(?:[-+]|\d+[.)])$")
+
+
+@dataclass(frozen=True)
+class _Anchor:
+    """A specific answer token and whether its case must match."""
+
+    text: str
+    case_sensitive: bool
+
+
+def _starts_sentence(answer: str, start: int) -> bool:
+    """True when the token at ``start`` opens a sentence, line or bullet."""
+    prefix = answer[:start].rstrip(_OPENERS)
+    return not prefix or prefix[-1] in _SENTENCE_BREAKS or bool(_BULLET.search(prefix))
+
+
+def _anchor_for(token: str, answer: str, start: int) -> _Anchor | None:
+    """Classify one answer token (module docstring); ``None`` if not specific."""
+    if any(ch.isdigit() for ch in token):
+        return _Anchor(token, False) if len(token) >= 2 else None
+    if any(ch in "-_/" for ch in token):
+        return _Anchor(token, False)
+    if token.lower() in _CALENDAR_WORDS:
+        return None  # only with its number; see _date_anchor
+    if len(token) >= 3 and token[0].isupper() and token.isalpha():
+        return None if _starts_sentence(answer, start) else _Anchor(token, True)
+    return None
+
+
+def _date_anchor(
+    matches: list[re.Match[str]], index: int, answer: str
+) -> _Anchor | None:
+    """``3 April``, ``April 3`` or ``May 2027``: a calendar word with its number.
+
+    A month or weekday on its own is in too many notes ("August 2026" heads
+    meeting notes) to show that the answer used a file.
+    """
+    word = matches[index]
+    if word.group().lower() not in _CALENDAR_WORDS:
+        return None
+    for other in (index - 1, index + 1):
+        if 0 <= other < len(matches) and matches[other].group().isdigit():
+            near = matches[other]
+            first, last = sorted((word, near), key=lambda m: m.start())
+            if answer[first.end() : last.start()] == " ":
+                return _Anchor(answer[first.start() : last.end()], False)
+    return None
+
+
+def _occurs(anchor: str, text: str, case_sensitive: bool = False) -> bool:
+    """Whole-token match: ``400`` is in ``$400/month``, not in ``1.400.2``.
+
+    Zero cents are the same amount (``912`` matches ``912.00``); any other
+    decimal is a different number (``400`` does not match ``400.5``).
+    """
+    # Not glued to a letter/digit, nor part of a longer number on either side.
+    before, after = r"(?<![A-Za-z0-9])(?<!\d[.,:])", r"(?:\.0+)?(?![A-Za-z0-9]|[.,:]\d)"
+    pattern = before + re.escape(anchor) + after
+    return re.search(pattern, text, 0 if case_sensitive else re.IGNORECASE) is not None
+
+
+def answer_anchors(answer: str, question: str = "") -> list[_Anchor]:
+    """The answer's specific tokens that the question did not already contain."""
+    clean = answer.replace("**", "").replace("`", "")
+    matches = list(_TOKEN.finditer(clean))
+    anchors: dict[str, _Anchor] = {}
+    for index, match in enumerate(matches):
+        anchor = _anchor_for(match.group(), clean, match.start()) or _date_anchor(
+            matches, index, clean
+        )
+        if anchor and anchor.text not in anchors and not _occurs(anchor.text, question):
+            anchors[anchor.text] = anchor
+    return list(anchors.values())
+
+
+def _bears_answer(citation: _FileCitation, anchors: list[_Anchor]) -> bool:
+    """True when one of the file's passages contains an answer anchor."""
+    return any(
+        _occurs(a.text, text, a.case_sensitive)
+        for a in anchors
+        for text in citation.texts
+    )
+
+
+def citations_from_documents(
+    docs: list[Document], answer: str | None = None, question: str = ""
+) -> list[QuerySource]:
     """Build the deduplicated, filtered citation list for an answer.
 
     Args:
         docs: The chunks the answer was generated from, in retrieval order,
             each carrying ``file_path``, ``namespace`` and usually ``score``,
             ``page_number`` and ``chunk_index`` metadata.
+        answer: The answer shown to the user. When given, files holding one
+            of its anchors are exempt from the score rule (#234); ``None``
+            applies the score rule alone.
+        question: The question asked; its own words are never anchors.
 
     Returns:
         One :class:`QuerySource` per cited file, in retrieval order, following the
@@ -127,6 +259,11 @@ def citations_from_documents(docs: list[Document]) -> list[QuerySource]:
         return []
     scores = [c.source.score for c in citations if c.source.score is not None]
     best_score = max(scores, default=None)
+    anchors = answer_anchors(answer, question) if answer else []
     first, *rest = citations
-    kept = [c for c in rest if _is_strong_enough(c.source.score, best_score)]
+    kept = [
+        c
+        for c in rest
+        if _is_strong_enough(c.source.score, best_score) or _bears_answer(c, anchors)
+    ]
     return [first.source, *(c.source for c in kept)]
