@@ -5,6 +5,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
+### Added
+- **MCP server: use the knowledge base from Claude Desktop, Claude Code or any MCP client** (#172). `python -m app.mcp_server` (or `make mcp-server`) serves three read-only tools over stdio: `search_documents` (best passages with file path, page, passage number, score and text, from the same hybrid retriever as the chat, raw namespace), `ask_documents` (the `POST /query` answer path unchanged: wiki-first routing, fenced prompt, strict refusal sentence, one citation per file, answer trace; plus a `refused` flag) and `list_sources` (what `GET /sources` returns). Off by default: unless `MCP_SERVER_ENABLED=true` the entry point exits with status 2 before serving anything. stdio only, no network listener; same Pydantic settings and database as the API. No write, ingest, delete, admin or file-reading tool, and a test pins exactly three. Results are structured and say they are untrusted document content; size caps `MCP_SEARCH_TOP_K` (5), `MCP_SEARCH_MAX_TOP_K` (10) and `MCP_PASSAGE_MAX_CHARS` (1000). Tool errors carry the same fixed message as `POST /query`, never exception text. Built on the official MCP Python SDK, `mcp` 2.3.0 (new dependency). The privacy trade-off is documented in `docs/mcp.md` and the threat model (`docs/security.md` section 10): a cloud assistant as the client receives the passages it asks for.
 
 ## [0.9.0] - 2026-12-04
 
