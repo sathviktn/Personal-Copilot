@@ -33,6 +33,7 @@ Point Personal Copilot at a folder of documents — Markdown, plain text, PDFs, 
 - **Stays current automatically** — a folder watcher re-indexes changed files; the wiki can rebuild after edits settle (opt-in via `WIKI_AUTO_COMPILE_ENABLED`) or on demand.
 - **Chats persist** — conversations are stored in Postgres and survive a page refresh.
 - **Reminds you before bills are due (experimental, opt-in)** — connect Gmail read-only and the local model spots bills in your inbox, then surfaces each one the day before it is due, with the quoted line from the email as its citation. Off by default; see [Proactive bill reminders](#-proactive-bill-reminders).
+- **Use your documents from other assistants (opt-in)** — a read-only [MCP](https://modelcontextprotocol.io) server lets Claude Desktop, Claude Code or any MCP client search your documents, ask grounded questions and list your sources, over stdio with no network port. Off by default: a cloud assistant you connect receives the passages it asks for. See [docs/mcp.md](docs/mcp.md).
 - **Multiple sources dashboard** — connect several folders (and, when enabled, Google Drive) independently, each syncing in the background with its own progress and a toast when it finishes; disconnect or refresh any of them without touching the others.
 
 ## 🔍 How it works
@@ -294,6 +295,7 @@ cd frontend && npm run lint && npm run typecheck
 | `MAX_UPLOAD_FILE_MB` / `MAX_UPLOAD_FILES` / `MAX_UPLOAD_TOTAL_MB` | `10` / `1000` / `200` | Per file, files per upload, and whole upload request; over the last two is `413`. Bigger folders: add them as a source by path |
 | `GOOGLE_DRIVE_ENABLED` | `false` | Drive routes 404 until you supply your own OAuth app credentials |
 | `GMAIL_ENABLED` | `false` | Gmail bill reminders (experimental); routes 404 until enabled. Reuses the Google OAuth client; see [Proactive bill reminders](#-proactive-bill-reminders) |
+| `MCP_SERVER_ENABLED` | `false` | Read-only MCP server for other assistants (`make mcp-server`); caps: `MCP_SEARCH_TOP_K` / `MCP_SEARCH_MAX_TOP_K` / `MCP_PASSAGE_MAX_CHARS` = `5` / `10` / `1000`. See [docs/mcp.md](docs/mcp.md) |
 | `REMINDER_LEAD_DAYS` / `REMINDER_TIME_OF_DAY` / `REMINDER_TIMEZONE` | `1` / `09:00` / `Australia/Melbourne` | When a bill reminder surfaces relative to its due date |
 | `LOG_LEVEL` | `INFO` | |
 
@@ -365,6 +367,7 @@ The architecture is grounded in the RAG literature — full annotated bibliograp
 | [Proactive assistant](docs/proactive-assistant.md) | Design of the Gmail → facts → reminders layer, failure modes, evaluation results |
 | [Gmail reminders demo](docs/demo-gmail-reminders.md) | Step-by-step manual walkthrough against a test inbox |
 | [Development guide](docs/development-guide.md) | `make setup`, model tiers, env vars, `uv` workflow, `make` targets |
+| [MCP server](docs/mcp.md) | Read-only tools for Claude Desktop / Claude Code: setup, privacy trade-off, how to turn it off |
 | [Security & threat model](docs/security.md) | Local single-user assumptions, attack surface, controls, open findings |
 | [Evaluation](docs/evaluation.md) | RAG golden set: tiers, retrieval metrics, comparing a flag on vs off, recorded baseline |
 | [Research & citations](docs/research.md) | Annotated bibliography behind the design |

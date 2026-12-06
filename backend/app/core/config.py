@@ -480,6 +480,39 @@ class Settings(BaseSettings):
         validation_alias=AliasChoices("ADMIN_API_TOKEN", "admin_api_token"),
     )
 
+    # MCP server (#172): read-only search / ask / list-sources tools for MCP
+    # clients such as Claude Desktop and Claude Code, over stdio only (the
+    # client starts ``python -m app.mcp_server``; nothing listens on the
+    # network). Off by default because whatever client the user connects
+    # receives passages of their documents, and a cloud assistant as the
+    # client takes them off the machine (docs/mcp.md, docs/security.md).
+    # While off, the entry point exits before serving anything.
+    mcp_server_enabled: bool = Field(
+        default=False,
+        validation_alias=AliasChoices("MCP_SERVER_ENABLED", "mcp_server_enabled"),
+    )
+    # Size caps on what one tool call can return to the client's model:
+    # the search hit count when the client asks for none, the most it may
+    # ask for, and the longest passage text per hit (characters; longer
+    # passages are cut and flagged ``truncated``). Chunks are CHUNK_SIZE
+    # characters, so the passage cap only bites on unusually long chunks.
+    mcp_search_top_k: int = Field(
+        default=5,
+        ge=1,
+        validation_alias=AliasChoices("MCP_SEARCH_TOP_K", "mcp_search_top_k"),
+    )
+    mcp_search_max_top_k: int = Field(
+        default=10,
+        ge=1,
+        le=50,  # the same ceiling POST /query puts on top_k
+        validation_alias=AliasChoices("MCP_SEARCH_MAX_TOP_K", "mcp_search_max_top_k"),
+    )
+    mcp_passage_max_chars: int = Field(
+        default=1000,
+        ge=100,
+        validation_alias=AliasChoices("MCP_PASSAGE_MAX_CHARS", "mcp_passage_max_chars"),
+    )
+
     # CORS origins allowed to call the local API. The default covers
     # Vite's common dev ports and the Docker Compose nginx frontend (:3000,
     # see infra/docker/docker-compose.yml) on localhost and loopback;

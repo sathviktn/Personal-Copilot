@@ -39,6 +39,22 @@ The proactive layer (Phase 3, M5) reuses the same primitives: three
 `SingletonTask`s own the Gmail poll loop, the manual sync and the reminder
 scheduler. It is described in its own section below.
 
+The MCP server (#172, opt-in) is a second front door to the same services,
+not a second pipeline: `app/mcp_server.py` runs as its own stdio process,
+started by the MCP client, and registers three read-only tools from
+`app/services/mcp_tools.py`, which call `RetrievalService.retrieve` (search),
+`RagService.query` (ask, so routing, the refusal contract and answer traces
+are those of `POST /query`) and the `GET /sources` route function (list
+sources). It reads the same settings and database as the API.
+
+```text
+MCP client (Claude Desktop / Claude Code)
+  -> stdin/stdout (no port)
+  -> app.mcp_server (MCPServer, off unless MCP_SERVER_ENABLED)
+  -> KnowledgeTools: search_documents | ask_documents | list_sources
+  -> RetrievalService | RagService | GET /sources route  -> Postgres / Ollama
+```
+
 ## Proactive Layer (Phase 3 / M5)
 
 The RAG and wiki layers are *reactive*: they answer when asked. The proactive
@@ -119,6 +135,7 @@ manual end-to-end walkthrough is [demo-gmail-reminders.md](demo-gmail-reminders.
 - **Namespace separation:** raw and wiki chunks share one table but are separated by `namespace`, which keeps retrieval reusable and migration to a future vector store simple.
 - **Every answer leaves a trace (#184):** `RagService` records one `answer_traces` row per question in the code path `/query` and `/query/stream` share: tiers tried, passage *references* (never text) with score, fused rank and cited, the outcome, and stage timings. It is written in the background so it can never fail or delay an answer, pruned after `TRACE_RETENTION_DAYS`, and read only through `/admin/traces`. It is the instrument for the answer-quality work (#168–#170).
 - **Agentic retrieval is bounded and off by default (#171):** with `AGENTIC_RETRIEVAL_ENABLED`, before a tier's passages go to the answer model the chat model judges them in one JSON-schema call (`app/services/agentic_retrieval.py`: sufficient, what is missing, a search query). If they fall short, the same tier is searched with that query and the new passages are added; the answer is then written as before, so the refusal sentence and the citation rule are untouched. Hard caps: `AGENTIC_MAX_ROUNDS` searches per question (default 2) and `AGENTIC_TIME_BUDGET_SECONDS` (default 30) for checks and searches together, one budget shared across tiers; a tier's context never grows past twice the mode's top-k, so it fits `LLM_NUM_CTX`; a failed, late or useless check just ends the loop. It runs in Medium and High only (`AGENTIC_RETRIEVAL_MODES`), lives in the tier walk `/query` and `/query/stream` share, streams a `searching_again` status, and records every check as a round on its tier in the answer trace. The check sees passages through the same fences as the answer (`app/services/prompt_fence.py`) and uses the chat model's settings, so Ollama never reloads. Measured in `docs/evaluation.md`.
+- **Other assistants get a read-only, opt-in door (#172):** the MCP server is stdio only (no listener, so no new network surface), off by default, and exposes exactly three read-only tools that reuse the existing retrieval and answer services. Its one privacy cost is stated where it is enabled: a cloud assistant as the client receives the passages it asks for ([mcp.md](mcp.md), [security.md](security.md#10-mcp-server-172)).
 - **Chats persist, memory doesn't get clever:** conversations are plain CRUD rows in Postgres, not LLM-managed memory — see docs/research.md's MemGPT entry for why that restraint matters on a local 14B model.
 
 ## Tech Stack — ADR Summary Table
