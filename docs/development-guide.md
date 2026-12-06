@@ -140,19 +140,23 @@ uvx pre-commit install
 # Frontend checks (same as CI). `npm run test` runs Vitest with v8
 # coverage and prints a per-file table + summary (report-only, no
 # threshold yet). Tests are colocated as src/**/*.test.ts(x); they stub
-# `api.*` with vi.spyOn, so no backend is needed.
-cd frontend && npm run lint && npm run typecheck && npm run test && npm run build
+# `api.*` with vi.spyOn, so no backend is needed. The last step is the
+# Playwright browser suite (below). It is part of the gate for every
+# frontend change: a PR into a phase branch gets no Frontend CI run, so a
+# check that is not run locally is first run on the promotion PR (#246).
+cd frontend && npm run lint && npm run typecheck && npm run test && npm run build && npm run test:e2e
 
 # Single frontend test file, or watch mode while iterating
 cd frontend && npx vitest run src/components/Sidebar.test.tsx
 cd frontend && npx vitest
 
-# Browser e2e smoke (Playwright, Chromium only): ingest → ask → cited answer.
+# Browser e2e (Playwright, Chromium only): ingest → ask → cited answer, the
+# first-run guide, Indexed files, narrow viewports, the sidebar and its menus.
 # The backend is faked in-browser with page.route (frontend/e2e/fakeBackend.ts),
-# so it needs no backend, Postgres, or Ollama and runs in ~10 s on its own
+# so it needs no backend, Postgres, or Ollama and runs in ~15 s on its own
 # Vite port (5185). Also runs in Frontend CI. See frontend/README.md.
 cd frontend && npm run test:e2e:install   # once: download Chromium
-cd frontend && npm run test:e2e
+cd frontend && npm run test:e2e           # on its own, e.g. while iterating
 
 # Backend API
 cd backend && uv run uvicorn app.main:app --reload
