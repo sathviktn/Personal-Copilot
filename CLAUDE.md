@@ -78,7 +78,7 @@ personal-copilot/
 ├── .env.example                     ← Commit this (no real values)
 ├── .github/workflows/
 │   ├── ci-backend.yml               ← ruff + mypy + pytest (pgvector service; Ollama tests skip)
-│   ├── ci-frontend.yml              ← lint + typecheck + vitest + build
+│   ├── ci-frontend.yml              ← lint + typecheck + vitest + build + Playwright e2e
 │   └── security.yml                 ← pip-audit (uv.lock) + npm audit (high) + gitleaks (full history), one job; every PR + weekly
 │                                       (pr-review.yml is a local-only experiment and is gitignored)
 ├── scripts/
@@ -148,7 +148,7 @@ personal-copilot/
 │   │       ├── answer_trace.py      ← one answer trace per question; passages as references; cascades with its conversation (#184)
 │   │       ├── ownership.py         ← UserOwnedMixin: user_confirmed_at / user_edited_at stamps on email_facts + reminders (#145)
 │   │       └── schemas.py           ← Pydantic request/response models
-│   └── tests/                       ← 1,368 tests (+ 45 `-m eval`); require_db / require_ollama skip-gates;
+│   └── tests/                       ← 1,370 tests (+ 45 `-m eval`); require_db / require_ollama skip-gates;
 │                                       tests/eval/ = two golden sets. RAG: 42 cases over a 24-file synthetic
 │                                       corpus (golden_set.py, golden_corpus.py) in three tiers: fast gate (default,
 │                                       no Ollama), retrieval metrics (`-m eval`, embeddings only, seconds; JSON +
@@ -464,8 +464,9 @@ cd backend && uv run pytest tests/test_parser.py -v   # single file
 cd backend && uv run pytest -m eval -v       # all eval tiers — RAG answers ~20–45 min, needs Ollama + Postgres (docs/evaluation.md)
 make eval-retrieval-compare FLAG=HYBRID_SEARCH_ENABLED   # retrieval metrics off vs on, seconds, embeddings only
 
-# Frontend checks (same as CI)
-cd frontend && npm run lint && npm run typecheck && npm run test && npm run build
+# Frontend checks (same as CI). The last one is the Playwright browser suite: ~15 s, fake backend,
+# its own port 5185; download Chromium once with `npm run test:e2e:install` (#246)
+cd frontend && npm run lint && npm run typecheck && npm run test && npm run build && npm run test:e2e
 
 # Schema: Alembic migrations in backend/app/migrations run on startup (ADR-008).
 # After a model change: add a revision, review it, and keep tests/test_migrations.py green
@@ -501,8 +502,11 @@ issue branch ──PR──▶ phase-N ──PR──▶ develop ──PR──�
   closes the issue when the PR merges into any other branch.
 - **CI and the local gate (#215):** the repo is private until 1.0.0, so Actions minutes are metered. A PR into a
   phase branch gets only the Security scan from CI. Before merging one, run the full local checks (backend:
-  `ruff check`, `ruff format --check`, `mypy`, the whole `pytest` suite; frontend: lint, typecheck, test, build)
-  and state the results in the PR body. Push once per PR, never work-in-progress. The full test workflows run on
+  `ruff check`, `ruff format --check`, `mypy`, the whole `pytest` suite; frontend: lint, typecheck, test, build,
+  `test:e2e`) and state the results in the PR body. The local gate must run every check the promotion run does:
+  #242 and #246 both reached a promotion PR because CI ran a check that the local gate left out
+  (`tests/test_ci_workflows.py` now fails if the documented frontend gate misses a Frontend CI script).
+  Push once per PR, never work-in-progress. The full test workflows run on
   promotion PRs (`phase-N` → `develop` → `main`), once each: nothing re-runs after the merge (#220). Batch
   promotions to one per milestone. A release is those two PRs plus a tag: the version bump is the last change on
   the phase branch (`docs/releasing.md`).

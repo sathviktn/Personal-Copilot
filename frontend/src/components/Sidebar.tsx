@@ -22,6 +22,8 @@
  * wiki/watcher status polling, and it fetches fresh status when expanded.
  * The width change is a CSS transition (off under `prefers-reduced-motion`);
  * each layout's content has a fixed width so text never reflows mid-animation.
+ * The box clips that content with `overflow: clip`, so it is never a scroll
+ * container: nothing can scroll the sidebar sideways (#246).
  *
  * Indexed files (#183): the Knowledge base panel's first button opens the
  * read-only Indexed files view with the one-line summary under it; the rail
@@ -146,9 +148,15 @@ export function Sidebar(props: SidebarProps) {
   const asideId = useId();
 
   return (
+    // `overflow-clip`, not `overflow-hidden` (#246). Both cut off the content
+    // while the width animates, but `hidden` leaves the box a scroll
+    // container, and the fixed-width layout inside is one pixel wider than
+    // the box (the right border comes out of the box's width). Any
+    // `scrollIntoView` on a child could then shift the sidebar by that pixel,
+    // and the scroll event closed an open row menu. `clip` cannot scroll.
     <aside
       id={asideId}
-      className={`flex h-full shrink-0 flex-col overflow-hidden border-r border-border bg-surface-sunken transition-[width] duration-200 ease-out motion-reduce:transition-none ${collapsed ? "w-14" : "w-72"}`}
+      className={`flex h-full shrink-0 flex-col overflow-clip border-r border-border bg-surface-sunken transition-[width] duration-200 ease-out motion-reduce:transition-none ${collapsed ? "w-14" : "w-72"}`}
     >
       {collapsed ? (
         <SidebarRail {...props} dark={dark} asideId={asideId} />

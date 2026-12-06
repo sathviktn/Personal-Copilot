@@ -9,7 +9,7 @@
  * - **Controlled.** `open` / `onOpenChange` come from the parent, which is how
  *   the sidebar keeps only one row's menu open at a time.
  * - **Portal + `position: fixed`.** The chat list scrolls (`overflow-y-auto`)
- *   and the collapsible sidebar clips (`overflow-hidden`), so an absolutely
+ *   and the collapsible sidebar clips (`overflow-clip`), so an absolutely
  *   positioned menu under the last row would be cut off. The menu is rendered
  *   into `document.body` and placed from the trigger's bounding box: directly
  *   below it, right edges aligned, flipped above when there is no room below.
