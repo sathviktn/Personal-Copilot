@@ -1,9 +1,9 @@
 /**
  * Citation card for one cited file.
  *
- * Renders the file's basename prominently with the full relative path
- * underneath, an optional "N% match" badge derived from the best
- * passage's cosine similarity, and "N passages" when the answer drew on
+ * Renders a file-type tag and the file's basename on the top row with a
+ * five-step relevance meter and the "N% match" text derived from the best
+ * passage's cosine similarity, the full relative path underneath in mono, and "N passages" when the answer drew on
  * more than one passage of the file (#157: one card per file, not per
  * chunk). The card is shown under assistant messages by
  * `ChatMessage` so the user can trace every answer back to the
@@ -17,7 +17,8 @@
  *     don't accidentally end up in the tab order.
  */
 import type { QuerySource } from "../api/client";
-import type { ThemeMode } from "./SettingsPage";
+import { RelevanceMeter } from "./ui/Badge";
+import { cardClass, cx } from "./ui/styles";
 
 /** Props for {@link SourceCard}. */
 interface SourceCardProps {
@@ -28,8 +29,6 @@ interface SourceCardProps {
    * interactive `<button>` and shows hover affordances.
    */
   onClick?: () => void;
-  /** Active app theme. */
-  theme?: ThemeMode;
 }
 
 /**
@@ -47,20 +46,23 @@ function basename(path: string): string {
   return idx === -1 ? stripped : stripped.slice(idx + 1);
 }
 
+/** Short upper-case file-type tag ("MD", "PDF"), or null when there is no extension. */
+function extensionTag(name: string): string | null {
+  const dot = name.lastIndexOf(".");
+  if (dot <= 0 || dot === name.length - 1) return null;
+  return name.slice(dot + 1, dot + 5).toUpperCase();
+}
+
 /**
  * Render one citation card.
  *
- * Layout: file name + score badge on top row, relative path
- * truncated underneath. Tailwind utility classes keep the styling
- * self-contained — no external CSS module.
+ * Layout: type tag, file name, relevance meter and "N% match" on the top
+ * row; the relative path in mono underneath; the passage count last. The
+ * accent left edge marks it as evidence for the answer above.
  */
-export function SourceCard({
-  source,
-  onClick,
-  theme = "light",
-}: SourceCardProps) {
-  const dark = theme === "dark";
+export function SourceCard({ source, onClick }: SourceCardProps) {
   const name = basename(source.file_path);
+  const tag = extensionTag(name);
   // Round to whole-percent for human-readable display. Cosine
   // similarity is in [-1, 1] but ingested-corpus scores are
   // overwhelmingly positive, so multiplying by 100 reads naturally.
@@ -75,37 +77,32 @@ export function SourceCard({
       : null;
 
   const interactive = typeof onClick === "function";
-  // Base style applied to both button and div variants.
-  const base = dark
-    ? "block w-full rounded-lg border border-neutral-800 bg-neutral-900 px-3 py-2 text-left shadow-sm transition"
-    : "block w-full rounded-lg border border-neutral-200 bg-white px-3 py-2 text-left shadow-sm transition";
-  // Hover affordances only when the card is actually clickable.
-  const hover = interactive
-    ? "cursor-pointer hover:border-neutral-400 hover:shadow"
-    : "cursor-default";
+  const className = cx(
+    cardClass(interactive),
+    "block w-full min-w-0 border-l-[3px] border-l-accent px-3 py-2 text-left",
+    interactive ? "cursor-pointer" : "cursor-default",
+  );
 
   // Card body is identical between the two render variants — extract
   // it so we don't duplicate JSX.
   const content = (
     <>
-      <div className="flex items-center justify-between gap-2">
-        <span className={dark ? "truncate text-sm font-medium text-neutral-100" : "truncate text-sm font-medium text-neutral-900"}>
-          {name}
-        </span>
-        {pct && (
-          <span className={dark ? "shrink-0 rounded-full bg-neutral-800 px-2 py-0.5 text-xs text-neutral-400" : "shrink-0 rounded-full bg-neutral-100 px-2 py-0.5 text-xs text-neutral-500"}>
-            {pct}
+      <div className="flex min-w-0 items-center gap-2">
+        {tag && (
+          // The extension is already in the name; the tag is a visual cue only.
+          <span
+            aria-hidden="true"
+            className="shrink-0 rounded-sm border border-border bg-surface-sunken px-1 font-mono text-[10px] leading-4 text-text-muted"
+          >
+            {tag}
           </span>
         )}
+        <span className="min-w-0 flex-1 truncate text-sm font-medium text-text">{name}</span>
+        {typeof source.score === "number" && <RelevanceMeter score={source.score} />}
+        {pct && <span className="tabular shrink-0 font-mono text-xs text-text">{pct}</span>}
       </div>
-      <div className={dark ? "mt-0.5 truncate text-xs text-neutral-400" : "mt-0.5 truncate text-xs text-neutral-500"}>
-        {source.file_path}
-      </div>
-      {passages && (
-        <div className={dark ? "mt-0.5 text-xs text-neutral-500" : "mt-0.5 text-xs text-neutral-400"}>
-          {passages}
-        </div>
-      )}
+      <div className="mt-0.5 truncate font-mono text-xs text-text-muted">{source.file_path}</div>
+      {passages && <div className="mt-0.5 text-xs text-text-muted">{passages}</div>}
     </>
   );
 
@@ -114,10 +111,10 @@ export function SourceCard({
   // inside a form (which IngestPanel happens to be).
   if (interactive) {
     return (
-      <button type="button" onClick={onClick} className={`${base} ${hover}`}>
+      <button type="button" onClick={onClick} className={className}>
         {content}
       </button>
     );
   }
-  return <div className={`${base} ${hover}`}>{content}</div>;
+  return <div className={className}>{content}</div>;
 }

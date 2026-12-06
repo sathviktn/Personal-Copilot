@@ -230,6 +230,12 @@ export interface QueryResponse {
   answer: string;
   /** Citations in retrieval order (most relevant first). */
   sources: QuerySource[];
+  /**
+   * Id of this answer's trace (#184), or `null` when tracing is off
+   * (`TRACE_RETENTION_DAYS=0`). Optional because older backends omit it.
+   * Sent back with the saved assistant message to link the two (#227).
+   */
+  trace_id?: string | null;
 }
 
 /**
@@ -389,6 +395,11 @@ export interface MessageCreateRequest {
   role: "user" | "assistant";
   content: string;
   sources?: QuerySource[];
+  /**
+   * The answer's `trace_id` (assistant turns only, #227). Links the trace
+   * to this message so deleting the chat deletes it; omitted when absent.
+   */
+  trace_id?: string;
 }
 
 /**
@@ -435,11 +446,15 @@ function parseResponseBody(text: string): unknown {
  * Internal fetch wrapper. Returns the parsed JSON body on 2xx,
  * throws `ApiError` otherwise.
  *
+ * Exported for `./admin.ts` (#185), the one module that calls `/admin/*`
+ * and adds its `X-Admin-Token` header through `init.headers`; everything
+ * else goes through the `api` objects below.
+ *
  * @typeParam T - Expected shape of the response body.
  * @param path - Request path *relative to* `BASE_URL` (e.g. "/health").
  * @param init - Optional `fetch` init (method, body, …).
  */
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${BASE_URL}${path}`, {
     ...init,
     // Default to JSON; callers that need a different content type can

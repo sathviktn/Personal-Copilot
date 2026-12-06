@@ -40,7 +40,9 @@ and [`docs/development-guide.md`](../docs/development-guide.md).
   Playwright starts its own Vite server on port **5185**, so it doesn't
   collide with `npm run dev` on 5175. Set `E2E_PORT` to change it. Locally,
   Playwright reuses a server that is already running on that port. CI runs
-  the smoke test on every frontend change.
+  the browser tests only on promotion pull requests (into `develop` or
+  `main`), so run them locally before merging any frontend change: they are
+  the last step of the local gate in `docs/development-guide.md` (#246).
 
   ```bash
   npm run test:e2e:install   # once

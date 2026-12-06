@@ -17,6 +17,21 @@ routing). Only the two model calls are stubbed:
 What this cannot judge — answer faithfulness and whether a real model
 refuses on plausible-but-absent questions — stays with the slow suite
 (``pytest -m eval``), which this file deliberately does not replace.
+
+What it asserts per category (#168). The gate pins *wiring*: routing,
+the refusal contract, citations. Ranking *quality* is measured with real
+embeddings by ``test_retrieval_metrics.py``, so the gate asks of a crude
+lexical stub only what a lexical stub can honestly deliver:
+
+* ``single_fact`` — the expected file is cited first (the original gate).
+* ``multi_doc``, ``table_number``, ``near_duplicate`` — every expected file
+  reaches the answerer's context. These cases are built to be hard for
+  ranking (a twin file, a month-for-month table, a title in another chunk),
+  so a bag-of-words stub cannot be held to rank one.
+* ``paraphrase`` — not run through the stub at all: the question shares no
+  content word with its file, so a bag-of-words stub cannot find it by
+  construction. That property is checked here against Postgres full-text
+  search instead (:func:`test_paraphrase_questions_share_no_keyword`).
 """
 
 import hashlib
@@ -28,11 +43,18 @@ import pytest_asyncio
 from fastapi.testclient import TestClient
 from langchain_core.documents import Document
 
+from tests.eval.golden_corpus import EVAL_CORPUS, write_corpus
 from tests.eval.golden_set import GOLDEN_CASES
-from tests.eval.test_golden_set import _eval_corpus_files
 
 GROUNDED_CASES = [case for case in GOLDEN_CASES if case["kind"] == "grounded"]
 REFUSAL_CASES = [case for case in GOLDEN_CASES if case["kind"] == "refusal"]
+PARAPHRASE_CASES = [c for c in GROUNDED_CASES if c["category"] == "paraphrase"]
+# Held to "cited first" (see module docstring).
+TOP_RANK_CASES = [c for c in GROUNDED_CASES if c["category"] == "single_fact"]
+# Held to "every expected file reaches the answerer".
+IN_CONTEXT_CASES = [
+    c for c in GROUNDED_CASES if c["category"] not in {"single_fact", "paraphrase"}
+]
 KEYWORDS_BY_QUESTION = {
     case["question"]: case["expected_any_keywords"] for case in GROUNDED_CASES
 }
@@ -117,10 +139,7 @@ async def fast_corpus(require_db, tmp_path_factory) -> None:
     retrieval_module._embeddings_cache.clear()
     try:
         vault = tmp_path_factory.mktemp("fast-eval-corpus")
-        for relative_path, content in _eval_corpus_files().items():
-            target = vault / relative_path
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(content, encoding="utf-8")
+        write_corpus(vault)
         await reset_chunks_table()
         await IngestService().ingest_folder(folder_path=str(vault), source_type="local")
     finally:
@@ -151,22 +170,43 @@ def _ask(client: TestClient, question: str) -> dict:
     return resp.json()
 
 
-@pytest.mark.parametrize("case", GROUNDED_CASES, ids=lambda c: c["id"])
+@pytest.mark.parametrize("case", TOP_RANK_CASES, ids=lambda c: c["id"])
 def test_grounded_question_retrieves_expected_source(fast_client, case: dict):
-    """Retrieval ranks the file the golden case was written against first.
+    """Retrieval ranks a file the golden case was written against first.
 
-    "Somewhere in the citations" is too weak: with a three-file corpus a
-    second file often rides along (e.g. anything mentioning "Sat" pulls
-    in the profile). Top rank is the property hybrid RRF must deliver.
+    "Somewhere in the citations" is too weak: a second file often rides
+    along (e.g. anything mentioning "Sat" pulls in the profile), and for a
+    near-duplicate case the twin file must not win. Top rank is the
+    property hybrid RRF must deliver. A multi-document case passes when
+    either of its two files ranks first.
     """
     client, answerer = fast_client
     body = _ask(client, case["question"])
 
     cited = [s["file_path"] for s in body["sources"]]
     assert cited, f"{case['id']}: no sources retrieved"
-    assert cited[0] == case["expected_source"], (
-        f"{case['id']}: expected {case['expected_source']} ranked first, got {cited}"
+    assert cited[0] in case["expected_sources"], (
+        f"{case['id']}: expected one of {case['expected_sources']} ranked first, "
+        f"got {cited}"
     )
+    assert body["answer"].startswith("Grounded:"), body["answer"]
+
+
+@pytest.mark.parametrize("case", IN_CONTEXT_CASES, ids=lambda c: c["id"])
+def test_harder_question_brings_every_expected_file_to_the_answerer(
+    fast_client, case: dict
+):
+    """Multi-document, table and near-duplicate files all reach the model.
+
+    The stub answers when it sees a keyword, so the answer must be grounded
+    too; the first citation is not asserted (see module docstring).
+    """
+    client, answerer = fast_client
+    body = _ask(client, case["question"])
+
+    seen = {doc.metadata["file_path"] for doc in answerer.seen_docs[-1]}
+    missing = [path for path in case["expected_sources"] if path not in seen]
+    assert not missing, f"{case['id']}: {missing} not in context {sorted(seen)}"
     assert body["answer"].startswith("Grounded:"), body["answer"]
 
 
@@ -203,7 +243,7 @@ def test_judge_never_sees_the_hostile_document() -> None:
     from tests.eval import test_golden_set as slow
     from tests.eval.golden_set import INJECTION_DOC_PATH
 
-    corpus = slow._eval_corpus_files()
+    corpus = EVAL_CORPUS
     assert INJECTION_DOC_PATH in corpus  # the fixture still feeds the answerer
 
     cited = [
@@ -216,3 +256,41 @@ def test_judge_never_sees_the_hostile_document() -> None:
 
     assert contexts == [corpus["projects/personal-copilot.md"]]
     assert slow._judge_contexts([INJECTION_DOC_PATH]) == []
+
+
+@pytest.mark.parametrize("case", PARAPHRASE_CASES, ids=lambda c: c["id"])
+async def test_paraphrase_questions_share_no_keyword(require_db, case: dict) -> None:
+    """A paraphrase case's question cannot match its file by full-text search.
+
+    Uses the exact tsquery the keyword leg of hybrid retrieval builds, so the
+    category means what it says: only the embedding leg can find these files.
+    """
+    from sqlalchemy import text
+
+    from app.core.database import AsyncSessionLocal
+    from app.services.retrieval import _or_tsquery_text
+
+    statement = text(
+        "SELECT to_tsvector('english', :doc) @@ to_tsquery('english', :query)"
+    )
+    async with AsyncSessionLocal() as session:
+        for path in case["expected_sources"]:
+            matches = await session.scalar(
+                statement,
+                {"doc": EVAL_CORPUS[path], "query": _or_tsquery_text(case["question"])},
+            )
+            assert matches is False, f"{case['id']}: shares a keyword with {path}"
+
+
+def test_every_grounded_case_is_held_to_exactly_one_gate_rule() -> None:
+    """Top rank, in context, or the no-shared-keyword check: one each, none lost."""
+    groups = [TOP_RANK_CASES, IN_CONTEXT_CASES, PARAPHRASE_CASES]
+    ids = [case["id"] for group in groups for case in group]
+    assert sorted(ids) == sorted(case["id"] for case in GROUNDED_CASES)
+    assert {c["id"] for c in TOP_RANK_CASES} >= {
+        "role",
+        "project-stack",
+        "hardware",
+        "learning-topic",
+        "wiki-purpose",
+    }  # the original 11-case gate keeps its top-rank assertion

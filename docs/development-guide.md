@@ -86,6 +86,7 @@ the Ollama library listing.
 | `hybrid_search_enabled` | `true` | Fuse pgvector + Postgres full-text rankings with RRF |
 | `rrf_k` | `60` | RRF constant (Cormack et al., SIGIR 2009) |
 | `hyde_enabled` | `false` | Embed an LLM-written hypothetical answer instead of the question |
+| `contextual_retrieval_enabled` | `false` | At ingest, the chat model writes a situating line per raw chunk, used for retrieval only (#169); sync each source after flipping ([ingestion-pipeline.md](ingestion-pipeline.md#contextual-retrieval-169-off-by-default)) |
 
 Pydantic Settings is **case-insensitive** and uses `AliasChoices` for repo-friendly env names, so `EMBEDDING_MODEL`, `DATABASE_URL`, `CHUNK_SIZE`, and `CHUNK_OVERLAP` from `.env.example` bind to the internal field names.
 
@@ -103,18 +104,21 @@ make compose-up   # mkdir -p workspace + docker compose ... up --build
 # DB tests auto-skip if Postgres isn't up)
 cd backend && uv run pytest tests/ -v
 
-# Fast golden-set gate: same cases, same Postgres retrieval, embeddings +
-# LLM stubbed deterministically. Runs by default (incl. CI), ~10 s, no Ollama.
+# Fast golden-set gate: same 42 cases, same Postgres retrieval, embeddings +
+# LLM stubbed deterministically. Runs by default (incl. CI), ~3 s, no Ollama.
 cd backend && uv run pytest tests/eval/test_golden_set_fast.py -v
 
-# Golden-set RAG evaluation (slow; needs Ollama + Postgres running)
+# Retrieval metrics (needs Postgres + Ollama embeddings, no chat model, seconds):
+# top-1/top-5/MRR by file, chunk@1/chunk@5 by chunk, per category.
+make eval-retrieval                                   # one run -> .local/retrieval-metrics.json
+make eval-retrieval-compare FLAG=HYBRID_SEARCH_ENABLED # off vs on, with the diff
+
+# Golden-set RAG answers (slow; needs Ollama + Postgres running)
 # Scores the refusal contract deterministically and grounded-answer
-# faithfulness with a local Ollama judge via DeepEval. Each grounded
-# case makes 3 qwen3:14b calls (answer + 2 judge extractions), so the
-# full 9-case suite typically takes 20-45+ minutes on a MacBook — the
-# per-attempt timeout is generously set to 600s for this reason; this
-# is a real hardware-speed cost of local-only judging, not a bug.
-cd backend && uv run pytest -m eval -v
+# faithfulness with the local model as judge (thinking off, the app's
+# context size), about 20–45 minutes for 42 cases on the reference machine.
+# Method and recorded baseline: docs/evaluation.md.
+cd backend && uv run pytest -m eval tests/eval/test_golden_set.py -v --no-cov
 
 # Bill-extraction golden set (proactive layer, 30 synthetic emails).
 # Fast gates run by default with the rest of tests/eval (~4 s, no Ollama);
@@ -136,19 +140,23 @@ uvx pre-commit install
 # Frontend checks (same as CI). `npm run test` runs Vitest with v8
 # coverage and prints a per-file table + summary (report-only, no
 # threshold yet). Tests are colocated as src/**/*.test.ts(x); they stub
-# `api.*` with vi.spyOn, so no backend is needed.
-cd frontend && npm run lint && npm run typecheck && npm run test && npm run build
+# `api.*` with vi.spyOn, so no backend is needed. The last step is the
+# Playwright browser suite (below). It is part of the gate for every
+# frontend change: a PR into a phase branch gets no Frontend CI run, so a
+# check that is not run locally is first run on the promotion PR (#246).
+cd frontend && npm run lint && npm run typecheck && npm run test && npm run build && npm run test:e2e
 
 # Single frontend test file, or watch mode while iterating
 cd frontend && npx vitest run src/components/Sidebar.test.tsx
 cd frontend && npx vitest
 
-# Browser e2e smoke (Playwright, Chromium only): ingest → ask → cited answer.
+# Browser e2e (Playwright, Chromium only): ingest → ask → cited answer, the
+# first-run guide, Indexed files, narrow viewports, the sidebar and its menus.
 # The backend is faked in-browser with page.route (frontend/e2e/fakeBackend.ts),
-# so it needs no backend, Postgres, or Ollama and runs in ~10 s on its own
+# so it needs no backend, Postgres, or Ollama and runs in ~15 s on its own
 # Vite port (5185). Also runs in Frontend CI. See frontend/README.md.
 cd frontend && npm run test:e2e:install   # once: download Chromium
-cd frontend && npm run test:e2e
+cd frontend && npm run test:e2e           # on its own, e.g. while iterating
 
 # Backend API
 cd backend && uv run uvicorn app.main:app --reload

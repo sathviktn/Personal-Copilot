@@ -41,6 +41,7 @@ from app.services.rag_service import (
     RagService,
 )
 from app.services.retrieval import RetrievalService
+from app.services.trace_store import trace_sink
 
 logger = logging.getLogger(__name__)
 
@@ -88,11 +89,15 @@ def _effective_top_k(req: QueryRequest) -> int:
 
 
 def _rag_service() -> RagService:
-    """The production wiring: pgvector retrieval + the local Ollama model."""
+    """The production wiring: pgvector retrieval + the local Ollama model.
+
+    Answers are traced (#184) unless ``TRACE_RETENTION_DAYS`` is 0.
+    """
     return RagService(
         retriever=RetrievalService(),
         answerer=OllamaAnswerer(chat_model=ChatOllama),
         refusal=REFUSAL,
+        trace_sink=trace_sink(),
     )
 
 

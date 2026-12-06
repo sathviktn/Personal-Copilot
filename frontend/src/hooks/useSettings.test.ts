@@ -7,8 +7,9 @@
  * (800 / 150 "tokens"); those are read as "unset", not as a user choice.
  */
 import { act, renderHook } from "@testing-library/react";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { THEME_SWITCHING_ATTR } from "../theme";
 import { useSettings } from "./useSettings";
 
 const KEY = "copilot_settings";
@@ -107,5 +108,21 @@ describe("useSettings", () => {
       chunkOverlap: null,
       theme: "dark",
     });
+  });
+
+  it("switches the theme with colour transitions held off for that frame (#239)", () => {
+    const root = document.documentElement;
+    const { result } = renderHook(() => useSettings());
+    const seen: boolean[] = [];
+    const spy = vi.spyOn(window, "getComputedStyle").mockImplementation(() => {
+      if (root.dataset.theme === "dark") seen.push(root.hasAttribute(THEME_SWITCHING_ATTR));
+      return { color: "" } as CSSStyleDeclaration;
+    });
+
+    act(() => result.current.toggleTheme());
+
+    expect(root.dataset.theme).toBe("dark");
+    expect(seen).toContain(true);
+    spy.mockRestore();
   });
 });

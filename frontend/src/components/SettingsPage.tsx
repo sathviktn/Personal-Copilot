@@ -25,6 +25,10 @@
  * keeps following the server if `CHUNK_SIZE` changes. The overrides apply
  * only to files added in a chat (`POST /ingest/upload`); folders added under
  * Sources and the watcher always use the server defaults, and the copy says so.
+ *
+ * Styling uses theme tokens and the shared recipes in `ui/styles.ts`, so the
+ * page never branches on the theme for colour; the Sun/Moon icons are fixed
+ * labels for the two options, not a reflection of the current theme.
  */
 import { useId, useState } from "react";
 import { ArrowLeft, Moon, Settings, Sun } from "lucide-react";
@@ -32,6 +36,7 @@ import type { GmailToast } from "../hooks/useGmail";
 import { useIngestDefaults } from "../hooks/useIngestDefaults";
 import type { ChunkDefaults } from "../hooks/useIngestDefaults";
 import { GmailCard } from "./GmailCard";
+import { buttonClass, cardClass, cx, inputClass } from "./ui/styles";
 
 /** Supported UI theme modes. */
 export type ThemeMode = "light" | "dark";
@@ -70,7 +75,6 @@ function NumberField({
   value,
   placeholder,
   onChange,
-  dark = false,
 }: {
   label: string;
   hint: string;
@@ -78,7 +82,6 @@ function NumberField({
   /** Shown while the field is blank, i.e. while the server default applies. */
   placeholder: string;
   onChange: (v: string) => void;
-  dark?: boolean;
 }) {
   const inputId = useId();
   const hintId = useId();
@@ -89,10 +92,10 @@ function NumberField({
 
   return (
     <div className="space-y-1">
-      <label htmlFor={inputId} className={dark ? "block text-sm font-medium text-neutral-100" : "block text-sm font-medium text-neutral-800"}>
+      <label htmlFor={inputId} className="block text-sm font-medium text-text">
         {label}
       </label>
-      <p id={hintId} className={dark ? "text-xs text-neutral-400" : "text-xs text-neutral-500"}>{hint}</p>
+      <p id={hintId} className="text-xs text-text-muted">{hint}</p>
       <input
         id={inputId}
         type="number"
@@ -100,13 +103,18 @@ function NumberField({
         placeholder={placeholder}
         aria-describedby={hintId}
         onChange={handleChange}
-        className={
-          dark
-            ? "w-40 rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100 placeholder:text-neutral-500 focus:border-neutral-500 focus:outline-none"
-            : "w-40 rounded-lg border border-neutral-300 px-3 py-2 text-sm placeholder:text-neutral-400 focus:border-neutral-500 focus:outline-none"
-        }
+        // inputClass() is full width; these fields hold a few digits, so cap at w-40.
+        className={cx(inputClass(), "max-w-40 font-mono tabular")}
       />
     </div>
+  );
+}
+
+/** Classes for one segment of the Light/Dark switch. */
+function segmentClass(selected: boolean): string {
+  return cx(
+    "flex items-center gap-2 rounded-sm px-3 py-1.5 text-sm transition-colors duration-150",
+    selected ? "bg-surface-raised text-text shadow-sm" : "text-text-muted hover:text-text",
   );
 }
 
@@ -114,49 +122,36 @@ function NumberField({
 function ThemeField({
   value,
   onChange,
-  dark = false,
 }: {
   value: ThemeMode;
   onChange: (value: ThemeMode) => void;
-  dark?: boolean;
 }) {
   return (
     <div className="space-y-3">
       <div>
-        <label className={dark ? "block text-sm font-medium text-neutral-100" : "block text-sm font-medium text-neutral-800"}>
+        <label className="block text-sm font-medium text-text">
           Theme
         </label>
-        <p className={dark ? "text-xs text-neutral-400" : "text-xs text-neutral-500"}>
+        <p className="text-xs text-text-muted">
           Choose the UI theme used across the chat, sidebar, and settings pages.
         </p>
       </div>
-      <div className={dark ? "inline-flex rounded-lg border border-neutral-700 bg-neutral-950 p-1" : "inline-flex rounded-lg border border-neutral-300 bg-white p-1"}>
+      {/* Segmented control: sunken track, the selected option lifted onto the raised surface. */}
+      <div className="inline-flex rounded-md bg-surface-sunken p-0.5">
         <button
           type="button"
           onClick={() => onChange("light")}
-          className={
-            value === "light"
-              ? "flex items-center gap-2 rounded-md bg-neutral-900 px-3 py-2 text-sm text-white"
-              : dark
-                ? "flex items-center gap-2 rounded-md px-3 py-2 text-sm text-neutral-300 hover:bg-neutral-800"
-                : "flex items-center gap-2 rounded-md px-3 py-2 text-sm text-neutral-700 hover:bg-neutral-100"
-          }
+          className={segmentClass(value === "light")}
         >
-          <Sun size={16} />
+          <Sun size={16} aria-hidden="true" />
           Light
         </button>
         <button
           type="button"
           onClick={() => onChange("dark")}
-          className={
-            value === "dark"
-              ? "flex items-center gap-2 rounded-md bg-neutral-900 px-3 py-2 text-sm text-white"
-              : dark
-                ? "flex items-center gap-2 rounded-md px-3 py-2 text-sm text-neutral-300 hover:bg-neutral-800"
-                : "flex items-center gap-2 rounded-md px-3 py-2 text-sm text-neutral-700 hover:bg-neutral-100"
-          }
+          className={segmentClass(value === "dark")}
         >
-          <Moon size={16} />
+          <Moon size={16} aria-hidden="true" />
           Dark
         </button>
       </div>
@@ -213,16 +208,11 @@ function defaultPlaceholder(value: number | undefined): string {
   return value === undefined ? "Server default" : `${value} (default)`;
 }
 
-/** Shared heading style for the page's section titles. */
-function sectionHeadingClass(dark: boolean): string {
-  return dark
-    ? "text-sm font-semibold uppercase tracking-wide text-neutral-400"
-    : "text-sm font-semibold uppercase tracking-wide text-neutral-500";
-}
+/** Shared style for the page's section labels (sentence case, muted). */
+const SECTION_HEADING = "text-xs font-medium text-text-muted";
 
 /** Settings page shell with section layout and Save / Back controls. */
 export function SettingsPage({ settings, onSave, onClose, onToast }: SettingsPageProps) {
-  const dark = settings.theme === "dark";
   const defaults = useIngestDefaults();
   const appearanceHeadingId = useId();
   const ingestionHeadingId = useId();
@@ -253,24 +243,20 @@ export function SettingsPage({ settings, onSave, onClose, onToast }: SettingsPag
     draft.chunkOverlap !== fieldText(settings.chunkOverlap);
 
   return (
-    <div className={dark ? "flex h-full flex-col bg-neutral-950" : "flex h-full flex-col bg-white"}>
+    <div className="flex h-full flex-col bg-surface text-text">
       {/* Header */}
-      <div className={dark ? "flex items-center gap-3 border-b border-neutral-800 px-6 py-4" : "flex items-center gap-3 border-b border-neutral-200 px-6 py-4"}>
+      <div className="flex items-center gap-3 border-b border-border px-6 py-4">
         <button
           type="button"
           onClick={onClose}
-          className={
-            dark
-              ? "flex items-center gap-1.5 rounded-md px-2 py-1 text-sm text-neutral-300 hover:bg-neutral-800 hover:text-neutral-100"
-              : "flex items-center gap-1.5 rounded-md px-2 py-1 text-sm text-neutral-600 hover:bg-neutral-100 hover:text-neutral-900"
-          }
+          className={buttonClass("ghost", "sm")}
         >
-          <ArrowLeft size={16} />
+          <ArrowLeft size={14} aria-hidden="true" />
           Back
         </button>
         <div className="flex items-center gap-2">
-          <Settings size={18} className={dark ? "text-neutral-400" : "text-neutral-500"} />
-          <h1 className={dark ? "text-base font-semibold text-neutral-100" : "text-base font-semibold text-neutral-900"}>Settings</h1>
+          <Settings size={16} className="text-text-muted" aria-hidden="true" />
+          <h1 className="text-lg font-semibold text-text">Settings</h1>
         </div>
       </div>
 
@@ -279,26 +265,25 @@ export function SettingsPage({ settings, onSave, onClose, onToast }: SettingsPag
         <div className="mx-auto max-w-lg space-y-10">
 
           {/* Appearance section: local display preference (#160). */}
-          <section aria-labelledby={appearanceHeadingId} className="space-y-6">
-            <h2 id={appearanceHeadingId} className={sectionHeadingClass(dark)}>
+          <section aria-labelledby={appearanceHeadingId} className="space-y-3">
+            <h2 id={appearanceHeadingId} className={SECTION_HEADING}>
               Appearance
             </h2>
-            <div className={dark ? "rounded-xl border border-neutral-800 bg-neutral-900 p-5" : "rounded-xl border border-neutral-200 bg-neutral-50 p-5"}>
+            <div className={cx(cardClass(), "p-5")}>
               <ThemeField
                 value={draft.theme}
-                dark={dark}
                 onChange={(value) => setDraft((d) => ({ ...d, theme: value }))}
               />
             </div>
           </section>
 
           {/* Ingestion section: optional chunk overrides for chat uploads (#160). */}
-          <section aria-labelledby={ingestionHeadingId} className="space-y-6">
+          <section aria-labelledby={ingestionHeadingId} className="space-y-3">
             <div>
-              <h2 id={ingestionHeadingId} className={sectionHeadingClass(dark)}>
+              <h2 id={ingestionHeadingId} className={SECTION_HEADING}>
                 Ingestion
               </h2>
-              <p className={dark ? "mt-1 text-xs text-neutral-500" : "mt-1 text-xs text-neutral-400"}>
+              <p className="mt-1 text-xs text-text-muted">
                 These apply to files you add in a chat. Folders added under Sources
                 and the folder watcher always use the server defaults. Leave a field
                 blank to use the server default; existing chunks change only when
@@ -306,13 +291,12 @@ export function SettingsPage({ settings, onSave, onClose, onToast }: SettingsPag
               </p>
             </div>
 
-            <div className={dark ? "rounded-xl border border-neutral-800 bg-neutral-900 p-5 space-y-6" : "rounded-xl border border-neutral-200 bg-neutral-50 p-5 space-y-6"}>
+            <div className={cx(cardClass(), "space-y-6 p-5")}>
               <NumberField
                 label="Chunk size (characters)"
                 hint="Characters per chunk. Smaller chunks give sharper citations; larger ones carry more context into each answer. Recommended: 300–800."
                 value={draft.chunkSize}
                 placeholder={defaultPlaceholder(defaults?.chunkSize)}
-                dark={dark}
                 onChange={(v) => setDraft((d) => ({ ...d, chunkSize: v }))}
               />
               <NumberField
@@ -320,44 +304,43 @@ export function SettingsPage({ settings, onSave, onClose, onToast }: SettingsPag
                 hint="Characters repeated between neighbouring chunks, so a sentence cut at a boundary keeps its context. Recommended: 10–15% of the chunk size."
                 value={draft.chunkOverlap}
                 placeholder={defaultPlaceholder(defaults?.chunkOverlap)}
-                dark={dark}
                 onChange={(v) => setDraft((d) => ({ ...d, chunkOverlap: v }))}
               />
             </div>
           </section>
 
           {/* Integrations section (#82): acts immediately, not via Save. */}
-          <section className="space-y-6">
+          <section className="space-y-3">
             <div>
-              <h2 className={sectionHeadingClass(dark)}>
+              <h2 className={SECTION_HEADING}>
                 Integrations
               </h2>
-              <p className={dark ? "mt-1 text-xs text-neutral-500" : "mt-1 text-xs text-neutral-400"}>
+              <p className="mt-1 text-xs text-text-muted">
                 Actions here apply right away.
               </p>
             </div>
-            <GmailCard dark={dark} onToast={onToast} />
+            <GmailCard onToast={onToast} />
           </section>
 
         </div>
       </div>
 
       {/* Footer */}
-      <div className={dark ? "border-t border-neutral-800 bg-neutral-950 px-6 py-4" : "border-t border-neutral-200 bg-white px-6 py-4"}>
+      <div className="border-t border-border bg-surface-raised px-6 py-4">
         <div className="mx-auto flex max-w-lg items-center gap-3">
           <button
             type="button"
             onClick={handleSave}
             disabled={!dirty}
-            className="rounded-lg bg-neutral-900 px-5 py-2 text-sm font-medium text-white hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-40"
+            className={buttonClass("primary")}
           >
             Save
           </button>
           {saved && (
-            <span className="text-sm text-emerald-600">Saved</span>
+            <span className="text-sm text-success">Saved</span>
           )}
           {!saved && dirty && (
-            <span className="text-xs text-neutral-400">Unsaved changes</span>
+            <span className="text-xs text-text-muted">Unsaved changes</span>
           )}
         </div>
       </div>

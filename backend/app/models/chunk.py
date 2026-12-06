@@ -17,6 +17,8 @@ because they're queried directly during ingest and retrieval:
 * ``embedding`` is the vector we actually rank by. The ``vector(768)``
   width must match the embedding model's output (see ADR-001 and
   ``settings.embed_model``).
+* ``context`` is the contextual-retrieval line (#169), retrieval input only:
+  it is embedded and full-text searched with ``content`` but never shown.
 """
 
 from datetime import datetime
@@ -28,6 +30,15 @@ from sqlalchemy.dialects.postgresql import UUID as PGUUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
+
+# The full-text search input: the contextual-retrieval line (#169), when
+# there is one, then the chunk. Rows without a line search exactly as before.
+# Migration 0005 builds the GIN index on this expression; keep them in step.
+# Parenthesised the way SQLAlchemy reflects it, so Alembic's drift check (which
+# strips casts, quotes and spaces but not inner parentheses) sees no change.
+SEARCH_TSVECTOR_SQL = (
+    "to_tsvector('english', (coalesce(context, '') || ' ') || content)"
+)
 
 
 class ChunkRecord(Base):
@@ -43,13 +54,13 @@ class ChunkRecord(Base):
     __tablename__ = "chunks"
 
     # GIN index for the hybrid-search full-text leg. Declared on the model
-    # (not only in the baseline migration) so Alembic autogenerate and the
-    # drift test in tests/test_migrations.py see it. The expression must
-    # match services/retrieval.py's ``to_tsvector('english', content)``.
+    # (not only in a migration) so Alembic autogenerate and the drift test in
+    # tests/test_migrations.py see it. The expression is SEARCH_TSVECTOR_SQL,
+    # which services/retrieval.py queries verbatim so Postgres can use it.
     __table_args__ = (
         Index(
             "ix_chunks_content_fts",
-            text("to_tsvector('english', content)"),
+            text(SEARCH_TSVECTOR_SQL),
             postgresql_using="gin",
         ),
     )
@@ -110,6 +121,13 @@ class ChunkRecord(Base):
     # size is a *target*, not a hard ceiling — a paragraph that the
     # splitter declines to break can be larger than ``settings.chunk_size``.
     content: Mapped[str] = mapped_column(Text, nullable=False)
+
+    # Contextual-retrieval line (#169): one sentence situating this chunk in
+    # its document, written at ingest by the chat model when
+    # CONTEXTUAL_RETRIEVAL_ENABLED is on. NULL for plain chunks, wiki rows and
+    # any document whose model call failed. Retrieval input only: citations
+    # and the answer model use ``content``.
+    context: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     # 768-dim embedding. Must match the embedding model's output dimension;
     # changing models requires a schema migration AND a corpus re-ingest.

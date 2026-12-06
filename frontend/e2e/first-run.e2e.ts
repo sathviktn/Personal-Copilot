@@ -47,7 +47,13 @@ for (const viewport of [
       // 1. Readiness, from /health.
       const guide = page.getByRole("region", { name: "Get started" });
       await expect(guide).toBeVisible();
-      await expect(guide).toHaveClass(theme === "dark" ? /bg-neutral-900/ : /bg-white/);
+      // Colours come from theme tokens (one class, two palettes): check the
+      // class and that it resolves to this theme's surface colour.
+      await expect(guide).toHaveClass(/\bbg-surface\b/);
+      await expect(guide).toHaveCSS(
+        "background-color",
+        theme === "dark" ? "rgb(13, 19, 20)" : "rgb(244, 246, 246)",
+      );
       await expect(guide.getByText(/Nothing leaves this machine/)).toBeVisible();
       await expect(guide.getByText("Ready", { exact: true })).toBeVisible();
       expect(await pageOverflow(page)).toBe(0);

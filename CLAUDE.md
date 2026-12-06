@@ -73,12 +73,12 @@ personal-copilot/
 ├── AGENTS.md                        ← 5-line pointer to CLAUDE.md for Codex (ADR-007) — don't duplicate content there
 ├── README.md
 ├── CHANGELOG.md                     ← Keep a Changelog; version source of truth is backend/pyproject.toml (see docs/releasing.md)
-├── Makefile                         ← setup, setup-check, lint, test, reset-db, dev-be, dev-fe, dev-postgres, compose-up
+├── Makefile                         ← setup, setup-check, lint, test, eval-retrieval(-compare), reset-db, dev-be, dev-fe, dev-postgres, compose-up
 ├── .env                             ← Never commit (gitignored)
 ├── .env.example                     ← Commit this (no real values)
 ├── .github/workflows/
 │   ├── ci-backend.yml               ← ruff + mypy + pytest (pgvector service; Ollama tests skip)
-│   ├── ci-frontend.yml              ← lint + typecheck + vitest + build
+│   ├── ci-frontend.yml              ← lint + typecheck + vitest + build + Playwright e2e
 │   └── security.yml                 ← pip-audit (uv.lock) + npm audit (high) + gitleaks (full history), one job; every PR + weekly
 │                                       (pr-review.yml is a local-only experiment and is gitignored)
 ├── scripts/
@@ -98,22 +98,26 @@ personal-copilot/
 │   │   │   ├── gmail.py             ← OAuth, status, POST sync, DELETE disconnect & delete; owns the poll-loop tasks (#72, #73, #82)
 │   │   │   ├── reminders.py         ← GET list + PATCH confirm/edit/done/dismiss/snooze (#79)
 │   │   │   ├── knowledge.py         ← /knowledge/*: read-only summary, indexed files, paged passages; no token, user documents only (#183)
-│   │   │   └── admin.py             ← /admin/*: stats, config, files, chunks, clear, reset; 404 unless enabled, X-Admin-Token (#161)
+│   │   │   └── admin.py             ← /admin/*: stats, config, files, chunks, traces, conversations, clear, reset; 404 unless enabled, X-Admin-Token (#161, #184, #185)
 │   │   ├── core/
 │   │   │   ├── config.py            ← Pydantic Settings (loads .env)
 │   │   │   ├── database.py          ← async SQLAlchemy + pgvector bootstrap
 │   │   │   ├── jobs.py              ← shared background-task state pattern
 │   │   │   ├── health_state.py      ← degraded-state registry behind /health (#32)
 │   │   │   ├── path_policy.py       ← ingest folder allowlist (ALLOWED_INGEST_ROOTS, symlink-safe)
+│   │   │   ├── request_guards.py    ← pure-ASGI Host (400), Origin (403) and upload-size (413) guards; order set in main.py (#98, #99, #101)
 │   │   │   └── reset_db.py          ← `make reset-db` helper (drop all + re-migrate)
-│   │   ├── migrations/              ← Alembic env + versions 0001_baseline … 0003_user_ownership_stamps (inside app/ so Docker ships it; ADR-008)
+│   │   ├── migrations/              ← Alembic env + versions 0001_baseline … 0005_chunk_context (inside app/ so Docker ships it; ADR-008)
 │   │   ├── services/
 │   │   │   ├── ingestion.py         ← chunk → embed → transactional store (rows scoped by source_id)
+│   │   │   ├── chunk_context.py     ← contextual retrieval: one fenced model call per document batch → situating line per raw chunk; plain on failure (#169)
 │   │   │   ├── reconcile.py         ← forget files gone from a source folder + orphan wiki pages; strict listing (#175)
 │   │   │   ├── wiki_paths.py        ← wiki/<raw path> page paths ↔ originals (shared, cycle-free)
 │   │   │   ├── retrieval.py         ← namespace-aware pgvector cosine search
-│   │   │   ├── citations.py         ← chunks → one citation per file, weak files dropped, wiki → original path (#157)
-│   │   │   ├── rag_service.py       ← wiki-first routing + refusal contract; query() and stream() share one tier walk
+│   │   │   ├── citations.py         ← chunks → one citation per file, weak files dropped unless the answer used them, wiki → original path (#157, #234)
+│   │   │   ├── rag_service.py       ← wiki-first routing + refusal contract; query() and stream() share one tier walk (and one trace, #184)
+│   │   │   ├── answer_trace.py      ← in-memory TraceRecorder: exclusive stage timings, tiers, passage references, outcome (#184)
+│   │   │   ├── trace_store.py       ← background TraceWriter, link to saved message, retention prune loop (#184)
 │   │   │   ├── answer_stream.py     ← SSE event type + RefusalGate: a refusal is never streamed in part (#167)
 │   │   │   ├── wiki_compiler.py     ← LLM Wiki compile/store
 │   │   │   ├── watcher.py           ← polling watcher (mtime snapshots)
@@ -128,30 +132,35 @@ personal-copilot/
 │   │   │   ├── gmail_pipeline.py    ← MessageProcessor: prefilter → extractor → save_fact + planner (#132)
 │   │   │   ├── reminder_scheduler.py ← SingletonTask loop; fire_due_reminders() = M7 notification hook (#78)
 │   │   │   ├── knowledge_index.py   ← read-only summary/files/passages SQL for /knowledge; namespace counts shared with admin_data (#183)
-│   │   │   └── admin_data.py        ← count/list/clear SQL behind the admin API; data only, never schema (#161)
+│   │   │   └── admin_data.py        ← count/list/clear SQL behind the admin API (traces #184, conversations #185); data only, never schema (#161)
 │   │   ├── connectors/
 │   │   │   ├── base.py              ← SourceConnector Protocols + factory
 │   │   │   ├── local_folder.py      ← .md/.txt/.pdf/.docx/.pptx loader
 │   │   │   ├── google_drive.py      ← Drive BFS connector (experimental)
 │   │   │   └── gmail.py             ← read-only Gmail REST connector (GmailConnector Protocol; bodies in memory only; #73)
 │   │   └── models/
-│   │       ├── chunk.py             ← ChunkRecord ORM (vector(768), namespace, file_hash)
+│   │       ├── chunk.py             ← ChunkRecord ORM (vector(768), namespace, file_hash, nullable context #169)
 │   │       ├── conversation.py      ← conversation + message ORM
 │   │       ├── source.py            ← durable `sources` rows (local folder / Drive) for the Sources panel
 │   │       ├── gmail_sync_state.py  ← singleton sync-cursor row (#71)
 │   │       ├── email_fact.py        ← one validated bill fact per message, with its evidence quote (#71)
 │   │       ├── reminder.py          ← reminder state machine row; ON DELETE CASCADE from its fact (#71)
+│   │       ├── answer_trace.py      ← one answer trace per question; passages as references; cascades with its conversation (#184)
 │   │       ├── ownership.py         ← UserOwnedMixin: user_confirmed_at / user_edited_at stamps on email_facts + reminders (#145)
 │   │       └── schemas.py           ← Pydantic request/response models
-│   └── tests/                       ← 1,099 tests + 12 eval cases; require_db / require_ollama skip-gates;
-│                                       tests/eval/ = two golden sets, each with a fast gate (default, no Ollama)
-│                                       and a slow local-model tier (`-m eval`): RAG answers (DeepEval judge)
-│                                       and bill extraction (30 synthetic emails in fixtures/emails/)
+│   └── tests/                       ← 1,370 tests (+ 45 `-m eval`); require_db / require_ollama skip-gates;
+│                                       tests/eval/ = two golden sets. RAG: 42 cases over a 24-file synthetic
+│                                       corpus (golden_set.py, golden_corpus.py) in three tiers: fast gate (default,
+│                                       no Ollama), retrieval metrics (`-m eval`, embeddings only, seconds; JSON +
+│                                       `retrieval_metrics diff`), answers + thinking-off DeepEval judge (`-m eval`,
+│                                       ollama_judge.py). Bill extraction: 30 synthetic emails in fixtures/emails/
+│                                       (docs/evaluation.md)
 ├── frontend/
 │   ├── Dockerfile                   ← node build → nginx (ARM64); served on :3000 by compose
 │   ├── nginx/default.conf.template  ← SPA fallback + security headers (strict CSP, nosniff, no-referrer, frame-ancestors 'none')
 │   ├── vite.config.ts               ← dev server :5175 (strictPort) + proxy list for every backend route prefix
 │   └── src/
+│       ├── Root.tsx                 ← the app, or the admin page while the URL fragment is #admin (lazy import; #185)
 │       ├── App.tsx                  ← thin shell
 │       ├── hooks/                   ← useChat, useSources, useGoogleDrive, useHealth, useSettings, useToasts,
 │       │                               useReminders (60 s poll + pure groupReminders; #80),
@@ -161,21 +170,25 @@ personal-copilot/
 │       │                               useSidebarCollapsed (wide-screen icon rail, persisted; drawer below lg always full; #186)
 │       │                               useKnowledge (Indexed files: summary, list, paged passages; no polling, the shell refreshes it; #183)
 │       │                               useFirstRun (first-run guide visibility from the knowledge summary + chats; dismissal persisted like useSidebarCollapsed; #207)
+│       │                               useAdmin (admin page unlock: probes /admin/stats with the typed token, held in state only; #185), useAdminQuery (one read per admin section)
 │       ├── components/              ← ChatView, ChatMessage, Sidebar (collapsible rail + row menus, #186), ActionMenu, SourcesPanel, IngestPanel,
 │       │                               KnowledgeBaseControls (wiki + watcher + Indexed files entry; was Phase2Controls, #159, #183), SettingsPage, GoogleDriveModal, ToastStack,
 │       │                               UpcomingPanel (due / upcoming / needs your check / later; #80, #146),
 │       │                               GmailCard (Settings → Integrations; #82),
 │       │                               IndexedFilesPanel (read-only "what is indexed" view, opened from Knowledge base; #183),
-│       │                               FirstRunGuide (readiness → add documents → first question, in the empty chat area; never a modal; #207), …
+│       │                               FirstRunGuide (readiness → add documents → first question, in the empty chat area; never a modal; #207),
+│       │                               AdminPage + AdminSections + AdminActions (owner's admin page at #admin: overview, conversations, knowledge, sources, traces, typed-confirm actions; #185), …
 │       ├── reminderDisplay.ts       ← pure helpers for UpcomingPanel (due-date format, Gmail link, edit diff)
 │       ├── knowledgeDisplay.ts      ← pure helpers for IndexedFilesPanel (summary line, passage label, indexed time)
 │       ├── firstRunDisplay.ts       ← pure helpers for FirstRunGuide (readiness rows + fix commands from /health, example prompts)
+│       ├── adminDisplay.ts          ← pure helpers for the admin page (probe wording, action copy, raw↔wiki pairing, tier walk)
 │       ├── *.test.ts(x)             ← Vitest + Testing Library, colocated with source
-│       └── api/client.ts            ← typed fetch wrapper
+│       └── api/client.ts            ← typed fetch wrapper; api/admin.ts is the only module that may name an /admin route (#185)
 ├── infra/docker/                    ← docker-compose.yml (+ docker-compose.dev.yml: Postgres on 127.0.0.1 for host dev); Dockerfiles live in backend/ and frontend/
 ├── docs/
 │   ├── architecture.md, api.md, connectors.md, development-guide.md,
 │   ├── ingestion-pipeline.md, wiki-compiler.md, research.md, releasing.md,
+│   ├── evaluation.md                ← RAG golden set: tiers, metrics, flag on/off comparison, recorded baseline (#168)
 │   ├── proactive-assistant.md       ← M5 design, failure modes, extraction eval results
 │   ├── demo-gmail-reminders.md      ← manual end-to-end walkthrough against a test inbox
 │   ├── security.md                  ← threat model (local single-user assumptions, controls, open findings; §7 = Gmail)
@@ -207,16 +220,20 @@ ALLOWED_INGEST_ROOTS=[]      # JSON list; empty = DOCS_FOLDER + $HOME. /ingest +
 CHUNK_SIZE=400
 CHUNK_OVERLAP=50
 MAX_UPLOAD_FILE_MB=10
+MAX_UPLOAD_FILES=1000          # files per POST /ingest/upload; more → 413 before staging (#101)
+MAX_UPLOAD_TOTAL_MB=200        # whole upload request body; more → 413 before it is read (#101)
 INGEST_CONCURRENCY=4
 WIKI_COMPILE_CONCURRENCY=2
 WIKI_AUTO_COMPILE_ENABLED=false  # off by default: auto-recompile would queue chat behind a local LLM job
 
 # Retrieval
 RETRIEVAL_MIN_SCORE=0.5
-CITATION_SCORE_MARGIN=0.15   # citations only (#157): drop files scoring > margin under the best cited file
+CITATION_SCORE_MARGIN=0.15   # citations only (#157): drop files scoring > margin under the best cited file,
+                             # unless a passage holds a fact the answer states (#234)
 HYBRID_SEARCH_ENABLED=true   # pgvector + Postgres full-text, RRF-fused
 RRF_K=60
 HYDE_ENABLED=false           # hypothetical-answer embedding; costs one LLM call
+CONTEXTUAL_RETRIEVAL_ENABLED=false  # chat model writes a situating line per raw chunk at ingest (#169); sync sources after flipping
 
 # Embeddings (Ollama local)
 EMBEDDING_MODEL=nomic-embed-text
@@ -260,8 +277,15 @@ REMINDER_SCHEDULER_INTERVAL_SECONDS=60
 ADMIN_API_ENABLED=false
 ADMIN_API_TOKEN=
 
+# Answer traces (#184): one row per question (tier, passage references, stage
+# timings), read via /admin/traces. Kept this many days; 0 = tracing off and the
+# next prune clears stored traces. Pruned at startup and on this interval.
+TRACE_RETENTION_DAYS=30
+TRACE_PRUNE_INTERVAL_MINUTES=60
+
 # App (config.py default also allows :5173/:5174 and the compose frontend on :3000)
-CORS_ORIGINS=["http://localhost:5175","http://127.0.0.1:5175"]
+CORS_ORIGINS=["http://localhost:5175","http://127.0.0.1:5175"]   # also gates writes: POST/PUT/PATCH/DELETE from any other Origin → 403 (#98)
+ALLOWED_HOSTS=["localhost","127.0.0.1","[::1]","backend"]       # Host names the API answers to, any port; others → 400 (DNS rebinding, #99)
 LOG_LEVEL=INFO
 ```
 
@@ -390,10 +414,18 @@ ADR-009 extends Phase 3 with a second, proactive track (one new external source:
 Cut deliberately (ADR-007): Terraform, Qdrant/BGE-M3 swap, ElevenLabs TTS
 (cloud TTS contradicts local-first; any future voice must be local-only).
 Kubernetes is not a phase — at most a small optional portfolio demo later.
-Shipped in v0.8.0: M6 onboarding (#41: Compose path #204, `make setup` #205, hardware tiers #206, first-run guide #207,
-indexed files view #183, README quickstart #208). Then M7 desktop notifications (#42, hooks into `fire_due_reminders`).
-Versioning: every milestone release is 0.x; **1.0.0 is reserved for the final product, once all
-phases are done** (`docs/releasing.md`). Never tag an intermediate milestone 1.0.0.
+Current: M8 answer quality and the M3 security P1s shipped in v0.9.0; next is M9, agentic retrieval and MCP
+(#171, #172). M8 built the instruments first (answer traces #184, a 42-case golden set #168), then contextual
+retrieval (#169) behind a flag that stays off until a measured gain, the admin page (#185) and the citation fix
+the baseline exposed (#234). Cross-encoder reranking (#170) was closed as not needed: the 42-case baseline puts
+every answer chunk in the top five (`docs/evaluation.md`); reopen only if a larger corpus shows otherwise.
+M6 onboarding shipped in v0.8.0 (#41).
+Road to 1.0.0 (owner decision, 2026-12-04: core product first): M8 answer quality, then the M3 security
+P1s (#98, #99), then M9 agentic retrieval and MCP (#171, #172), then one full end-to-end round. Paused until
+after 1.0: the Gmail/Google leftovers of M5 (#153, #142, #147, #131, #144, #84) and M7 desktop notifications
+(#42). They stay experimental and off by default; do not start them without the owner's word.
+Versioning: every milestone release is 0.x; **1.0.0 is reserved for the final product: the core product
+complete as listed above** (`docs/releasing.md`). Never tag an intermediate milestone 1.0.0.
 
 ***
 
@@ -429,10 +461,12 @@ cd backend && uv run ruff format --check .   # CI fails on unformatted code (#30
 cd backend && uv run mypy app/ --ignore-missing-imports
 cd backend && uv run pytest tests/ -v        # ~2 min; eval excluded by default; needs Postgres; Ollama tests skip if it's down; 90% coverage gate
 cd backend && uv run pytest tests/test_parser.py -v   # single file
-cd backend && uv run pytest -m eval -v       # golden-set eval — slow (20–45+ min), needs Ollama + Postgres
+cd backend && uv run pytest -m eval -v       # all eval tiers — RAG answers ~20–45 min, needs Ollama + Postgres (docs/evaluation.md)
+make eval-retrieval-compare FLAG=HYBRID_SEARCH_ENABLED   # retrieval metrics off vs on, seconds, embeddings only
 
-# Frontend checks (same as CI)
-cd frontend && npm run lint && npm run typecheck && npm run test && npm run build
+# Frontend checks (same as CI). The last one is the Playwright browser suite: ~15 s, fake backend,
+# its own port 5185; download Chromium once with `npm run test:e2e:install` (#246)
+cd frontend && npm run lint && npm run typecheck && npm run test && npm run build && npm run test:e2e
 
 # Schema: Alembic migrations in backend/app/migrations run on startup (ADR-008).
 # After a model change: add a revision, review it, and keep tests/test_migrations.py green
@@ -454,11 +488,10 @@ issue branch ──PR──▶ phase-N ──PR──▶ develop ──PR──�
  (one issue)        (current phase)   (integration)   (released)
 ```
 
-- **Branches:** `main` = released code only (tags `vX.Y.Z`, latest `v0.8.0`). `develop` = integration
+- **Branches:** `main` = released code only (tags `vX.Y.Z`, latest `v0.9.0`). `develop` = integration
   of finished phases. `phase-N` = the current phase. `phase-1` is a frozen snapshot.
-- **Current phase branch: `phase-5`** (milestone M6: onboarding, epic #41; cut from `develop` after v0.7.0, shipped as v0.8.0;
-  the next milestone gets `phase-6`, cut from `develop`).
-  `phase-4` (M5.5: core polish, shipped as v0.7.0),
+- **Current phase branch: `phase-6`** (milestone M8: answer quality; cut from `develop` after v0.8.0).
+  `phase-5` (M6: onboarding, shipped as v0.8.0), `phase-4` (M5.5: core polish, shipped as v0.7.0),
   `phase-3` (M5: proactive assistant) and `phase-2` (M2–M4) are finished and merged into `develop`.
 - **Dependabot** version updates target `develop`, never a phase branch (#173); after merging one,
   merge `develop` down into the current phase branch (back-merge rule below).
@@ -469,8 +502,11 @@ issue branch ──PR──▶ phase-N ──PR──▶ develop ──PR──�
   closes the issue when the PR merges into any other branch.
 - **CI and the local gate (#215):** the repo is private until 1.0.0, so Actions minutes are metered. A PR into a
   phase branch gets only the Security scan from CI. Before merging one, run the full local checks (backend:
-  `ruff check`, `ruff format --check`, `mypy`, the whole `pytest` suite; frontend: lint, typecheck, test, build)
-  and state the results in the PR body. Push once per PR, never work-in-progress. The full test workflows run on
+  `ruff check`, `ruff format --check`, `mypy`, the whole `pytest` suite; frontend: lint, typecheck, test, build,
+  `test:e2e`) and state the results in the PR body. The local gate must run every check the promotion run does:
+  #242 and #246 both reached a promotion PR because CI ran a check that the local gate left out
+  (`tests/test_ci_workflows.py` now fails if the documented frontend gate misses a Frontend CI script).
+  Push once per PR, never work-in-progress. The full test workflows run on
   promotion PRs (`phase-N` → `develop` → `main`), once each: nothing re-runs after the merge (#220). Batch
   promotions to one per milestone. A release is those two PRs plus a tag: the version bump is the last change on
   the phase branch (`docs/releasing.md`).
@@ -488,6 +524,15 @@ issue branch ──PR──▶ phase-N ──PR──▶ develop ──PR──�
 ## Current Status
 
 **Phase 1 — Foundation: shipped.** Full RAG path works end-to-end (Ollama + pgvector + FastAPI + React); Docker Compose single-command start; CI green. Historical detail lives in CHANGELOG.md and git history — do not duplicate it here.
+
+**M8 — Answer quality + M3 security P1s: shipped (v0.9.0, 2026-12-04).** Every answer records a trace (tier
+walk, passage references, stage timings) readable through the token-gated admin page (#184, #227, #185, #230);
+a 42-case golden set with a seconds-fast retrieval tier and a flag on/off compare is the regression gate
+(#168, #235); a multi-document answer cites every file it used (#234); contextual retrieval ships behind a flag
+that stays off (#169); reranking was closed as not needed on the measured baseline (#170). The local API refuses
+cross-origin writes, foreign Host headers and oversized uploads (#98, #99, #101). Visual refresh on design
+tokens with a WCAG AA contrast test in both themes (#236, #239). One end-to-end round on the Compose stack
+passed. 1,368 backend tests (96.0% coverage) and 512 frontend tests green at release.
 
 **M6 — Onboarding: shipped (v0.8.0, 2026-12-04).** `make setup` checks and prepares a new machine and
 recommends a model tier (#205, #206); the Compose path works from a fresh clone with a non-root backend

@@ -52,7 +52,7 @@ const disconnected: GmailDisconnectResponse = {
 
 function renderCard() {
   const onToast = vi.fn();
-  render(<GmailCard dark={false} onToast={onToast} />);
+  render(<GmailCard onToast={onToast} />);
   return { onToast };
 }
 

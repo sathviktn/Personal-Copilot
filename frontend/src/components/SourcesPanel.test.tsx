@@ -41,7 +41,6 @@ function renderPanel(overrides: Partial<SourcesPanelProps> = {}) {
     loading: false,
     error: null,
     googleDriveEnabled: false,
-    theme: "light",
     onAdd: vi.fn().mockResolvedValue(undefined),
     onSync: vi.fn(),
     onDelete: vi.fn(),
@@ -139,7 +138,7 @@ describe("SourcesPanel", () => {
   });
 
   it("adds a Google Drive source, defaulting a blank folder id to 'root'", async () => {
-    const props = renderPanel({ googleDriveEnabled: true, theme: "dark" });
+    const props = renderPanel({ googleDriveEnabled: true });
 
     await userEvent.selectOptions(screen.getByRole("combobox"), "google_drive");
     await userEvent.type(screen.getByPlaceholderText("Name (e.g. Work notes)"), "Drive");

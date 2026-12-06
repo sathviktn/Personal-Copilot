@@ -38,6 +38,16 @@ os.environ.setdefault(
     json.dumps([tempfile.gettempdir(), "/tmp", str(Path.home()), "./workspace"]),
 )
 
+# Host validation (#99): the app answers 400 to any Host outside
+# ALLOWED_HOSTS. Starlette's TestClient sends ``Host: testserver`` and a few
+# tests use ``httpx`` with ``base_url="http://api"``; allow both for the
+# suite on top of the shipped default, so no test hostname ever ships in
+# ``config.py``. ``tests/test_request_guards.py`` checks the real default.
+os.environ.setdefault(
+    "ALLOWED_HOSTS",
+    json.dumps(["localhost", "127.0.0.1", "[::1]", "backend", "testserver", "api"]),
+)
+
 # Local-first applies to the test suite too: DeepEval (golden-set judge)
 # sends anonymous usage telemetry unless opted out, and must read this
 # before it is first imported (its pytest plugin is disabled in addopts for
@@ -134,3 +144,17 @@ async def reset_chunks_table() -> None:
     async with AsyncSessionLocal() as session:
         async with session.begin():
             await session.execute(delete(ChunkRecord))
+
+
+@pytest.fixture(autouse=True)
+def _answer_tracing_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Answer tracing (#184) is off unless a test turns it on.
+
+    Tracing is on by default in the app, and it writes each trace from a
+    background task. Most route tests drive ``/query`` through a short-lived
+    ``TestClient`` loop and do not want a stray write against the test
+    database; the trace tests set ``trace_retention_days`` themselves.
+    """
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "trace_retention_days", 0)

@@ -23,7 +23,7 @@ APP = Path(__file__).resolve().parents[1] / "app"
 KNOWN_LONG: dict[str, int] = {
     "connectors/google_drive.py::_alist_documents_with_client": 55,
     "connectors/google_drive.py::_load_file": 52,
-    "services/retrieval.py::retrieve": 51,
+    "services/retrieval.py::retrieve": 49,
     "services/wiki_compiler.py::generate_pages": 48,
     "services/retrieval.py::_keyword_rows": 47,
 }

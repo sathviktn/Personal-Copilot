@@ -17,7 +17,8 @@ assumed. Header values are built at runtime so nothing here resembles a
 credential to a secret scanner.
 """
 
-from collections.abc import AsyncIterator, Iterator
+import re
+from collections.abc import AsyncIterator, Callable, Iterator
 from datetime import datetime, timezone
 from typing import Any
 from uuid import uuid4
@@ -27,6 +28,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import delete, func, select
 
 from app.core.config import settings
+from app.models.answer_trace import AnswerTraceRecord
 from app.models.chunk import ChunkRecord
 from app.models.conversation import ConversationRecord, MessageRecord
 from app.models.email_fact import EmailFactRecord
@@ -52,6 +54,10 @@ ADMIN_ROUTES: list[tuple[str, str]] = [
     ("DELETE", "/admin/index"),
     ("DELETE", "/admin/reminders"),
     ("POST", "/admin/reset"),
+    ("GET", "/admin/traces"),
+    ("GET", "/admin/traces/00000000-0000-4000-8000-000000000184"),
+    ("GET", "/admin/conversations"),
+    ("GET", "/admin/conversations/00000000-0000-4000-8000-000000000185"),
 ]
 
 
@@ -82,6 +88,7 @@ async def _wipe_everything() -> None:
 
     async with AsyncSessionLocal() as session, session.begin():
         for model in (
+            AnswerTraceRecord,
             ConversationRecord,
             ChunkRecord,
             SourceRecord,
@@ -117,8 +124,53 @@ def _chunk(file_path: str, namespace: str, index: int, text: str) -> ChunkRecord
     )
 
 
+def _trace(
+    conversation_id: Any,
+    message_id: Any,
+    created_at: datetime = datetime(2026, 12, 2, tzinfo=UTC),
+    question: str = "Where?",
+) -> AnswerTraceRecord:
+    """One answer trace; linked to a chat's answer or (both ``None``) not."""
+    return AnswerTraceRecord(
+        id=uuid4(),
+        created_at=created_at,
+        conversation_id=conversation_id,
+        message_id=message_id,
+        question=question,
+        mode="medium",
+        top_k=10,
+        streamed=True,
+        outcome="answered",
+        answer_tier="raw",
+        refused=False,
+        wiki_refused=True,
+        tiers=[{"tier": "raw", "passages": 1, "result": "answered"}],
+        passages=[
+            {
+                "tier": "raw",
+                "namespace": "raw",
+                "file_path": "notes/a.md",
+                "page_number": 1,
+                "chunk_index": 0,
+                "score": 0.7,
+                "rank": 1,
+                "cited": True,
+            }
+        ],
+        config={"hybrid_search": True},
+        embed_ms=10.0,
+        retrieve_ms=5.0,
+        generate_ms=100.0,
+        first_token_ms=40.0,
+        total_ms=115.0,
+    )
+
+
 async def seed_all() -> None:
-    """One of everything: 2 chats, 3 raw + 2 wiki chunks, a source, a bill."""
+    """One of everything: 2 chats, 3 raw + 2 wiki chunks, a source, a bill.
+
+    Plus two answer traces: one linked to the second chat's answer, one not.
+    """
     from app.core.database import AsyncSessionLocal
 
     async with AsyncSessionLocal() as session, session.begin():
@@ -129,6 +181,9 @@ async def seed_all() -> None:
                 MessageRecord(role="assistant", content="a"),
             ]
             session.add(chat)
+        await session.flush()
+        session.add(_trace(chat.id, chat.messages[1].id))
+        session.add(_trace(None, None))
         session.add(SourceRecord(type="local_folder", label="Notes", folder_path="/n"))
         session.add_all(
             [
@@ -249,6 +304,7 @@ async def test_stats_counts_everything(
     assert body["files"] == {"raw": 2, "wiki": 2}
     assert body["email_facts"] == 1
     assert body["reminders"] == 1
+    assert body["traces"] == 2
     assert set(body["jobs"]) == {"ingest", "wiki", "watcher"}
 
 
@@ -335,8 +391,9 @@ async def test_clear_conversations_only(
 
     body = client.delete("/admin/conversations", headers=admin_on).json()
 
-    assert body == {"conversations": 2, "messages": 4}
+    assert body == {"conversations": 2, "messages": 4, "traces": 2}
     assert await count(ConversationRecord) == 0
+    assert await count(AnswerTraceRecord) == 0
     assert await count(MessageRecord) == 0
     assert await count(ChunkRecord) == 5
     assert await count(ReminderRecord) == 1
@@ -395,6 +452,7 @@ async def test_clear_reminders_only(
     assert await count(ReminderRecord) == 0
     assert await count(ChunkRecord) == 5
     assert await count(ConversationRecord) == 2
+    assert await count(AnswerTraceRecord) == 2
 
 
 async def test_reset_clears_everything_and_reports_counts(
@@ -413,8 +471,15 @@ async def test_reset_clears_everything_and_reports_counts(
         "sources": 1,
         "email_facts": 1,
         "reminders": 1,
+        "traces": 2,
     }
-    for model in (ConversationRecord, ChunkRecord, SourceRecord, EmailFactRecord):
+    for model in (
+        ConversationRecord,
+        ChunkRecord,
+        SourceRecord,
+        EmailFactRecord,
+        AnswerTraceRecord,
+    ):
         assert await count(model) == 0
 
 
@@ -451,6 +516,354 @@ async def test_reset_refuses_while_a_job_is_running(
     assert response.status_code == 409
     assert "ingest" in response.json()["detail"]
     assert await count(ChunkRecord) == 5
+
+
+# ---------------------------------------------------------------------------
+# Answer traces (#184): read-only, newest first
+# ---------------------------------------------------------------------------
+
+
+async def _seed_traces() -> tuple[ConversationRecord, list[AnswerTraceRecord]]:
+    """Three traces: two in one chat (one older), one unlinked."""
+    from app.core.database import AsyncSessionLocal
+
+    async with AsyncSessionLocal() as session, session.begin():
+        chat = ConversationRecord(title="Traced chat")
+        chat.messages = [MessageRecord(role="assistant", content="a")]
+        session.add(chat)
+        await session.flush()
+        traces = [
+            _trace(chat.id, None, datetime(2026, 12, 1, tzinfo=UTC), "Oldest?"),
+            _trace(None, None, datetime(2026, 12, 2, tzinfo=UTC), "Unlinked?"),
+            _trace(
+                chat.id,
+                chat.messages[0].id,
+                datetime(2026, 12, 3, tzinfo=UTC),
+                "Newest?",
+            ),
+        ]
+        session.add_all(traces)
+    return chat, traces
+
+
+async def test_traces_are_listed_newest_first_as_summaries(
+    client: TestClient, admin_on: dict[str, str]
+) -> None:
+    await _seed_traces()
+
+    body = client.get("/admin/traces", headers=admin_on).json()
+
+    assert [t["question"] for t in body["traces"]] == [
+        "Newest?",
+        "Unlinked?",
+        "Oldest?",
+    ]
+    newest = body["traces"][0]
+    assert newest["outcome"] == "answered"
+    assert newest["answer_tier"] == "raw"
+    assert newest["total_ms"] == 115.0
+    assert (newest["passages"], newest["cited"]) == (1, 1)
+    assert "tiers" not in newest  # detail lives at /admin/traces/{id}
+
+
+async def test_traces_filter_by_conversation_and_limit(
+    client: TestClient, admin_on: dict[str, str]
+) -> None:
+    chat, _ = await _seed_traces()
+
+    in_chat = client.get(
+        "/admin/traces", params={"conversation_id": str(chat.id)}, headers=admin_on
+    ).json()["traces"]
+    limited = client.get("/admin/traces", params={"limit": 1}, headers=admin_on).json()[
+        "traces"
+    ]
+
+    assert [t["question"] for t in in_chat] == ["Newest?", "Oldest?"]
+    assert {t["conversation_id"] for t in in_chat} == {str(chat.id)}
+    assert [t["question"] for t in limited] == ["Newest?"]
+
+
+def test_trace_list_limit_is_bounded(
+    client: TestClient, admin_on: dict[str, str]
+) -> None:
+    for bad in (0, 501):
+        response = client.get("/admin/traces", params={"limit": bad}, headers=admin_on)
+        assert response.status_code == 422
+
+
+async def test_one_trace_returns_the_full_record(
+    client: TestClient, admin_on: dict[str, str]
+) -> None:
+    chat, traces = await _seed_traces()
+    newest = traces[2]
+
+    body = client.get(f"/admin/traces/{newest.id}", headers=admin_on).json()
+
+    assert body["id"] == str(newest.id)
+    assert body["conversation_id"] == str(chat.id)
+    assert body["message_id"] == str(chat.messages[0].id)
+    assert body["tiers"] == [{"tier": "raw", "passages": 1, "result": "answered"}]
+    assert body["passages"][0]["file_path"] == "notes/a.md"
+    assert body["timings"] == {
+        "hyde_ms": None,
+        "embed_ms": 10.0,
+        "retrieve_ms": 5.0,
+        "generate_ms": 100.0,
+        "first_token_ms": 40.0,
+        "total_ms": 115.0,
+    }
+    assert body["wiki_refused"] is True
+
+
+def test_unknown_trace_is_404(client: TestClient, admin_on: dict[str, str]) -> None:
+    response = client.get(f"/admin/traces/{uuid4()}", headers=admin_on)
+
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Trace not found"}
+
+
+# ---------------------------------------------------------------------------
+# Clear routes refuse while a conflicting job is writing (#230)
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def job_running(monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[[str], None]]:
+    """Mark one background job as running; everything returns to idle after.
+
+    ``ingest`` and ``wiki`` use their status stores, ``source sync`` a live
+    per-source progress store, ``Gmail sync`` the manual-sync task.
+    """
+    from app.api import gmail, ingest, sources, wiki
+    from app.core.jobs import StatusStore
+
+    def start(job: str) -> None:
+        if job == "ingest":
+            ingest._ingest_status.update(state="running")
+        elif job == "wiki":
+            wiki._wiki_status.update(state="running")
+        elif job == "source sync":
+            sources._source_progress["src-230"] = StatusStore({"state": "running"})
+        elif job == "Gmail sync":
+            monkeypatch.setattr(gmail._manual_task, "is_running", lambda: True)
+        else:
+            raise AssertionError(f"unknown job {job}")
+
+    yield start
+    ingest._ingest_status.update(state="idle")
+    wiki._wiki_status.update(state="idle")
+    sources._source_progress.pop("src-230", None)
+
+
+@pytest.mark.parametrize("job", ["ingest", "wiki", "source sync"])
+@pytest.mark.parametrize("namespace", ["raw", "wiki", "all"])
+async def test_clear_index_refuses_while_the_index_is_written(
+    client: TestClient,
+    admin_on: dict[str, str],
+    job_running: Callable[[str], None],
+    namespace: str,
+    job: str,
+) -> None:
+    """Ingest, wiki compile and source sync all write chunks (sync also sources)."""
+    await seed_all()
+    job_running(job)
+
+    response = client.delete(
+        "/admin/index", params={"namespace": namespace}, headers=admin_on
+    )
+
+    assert response.status_code == 409
+    assert response.json() == {
+        "detail": f"Cannot clear the index while a job is running: {job}"
+    }
+    assert await count(ChunkRecord) == 5
+    assert await count(SourceRecord) == 1
+
+
+async def test_clear_reminders_refuses_while_gmail_syncs(
+    client: TestClient,
+    admin_on: dict[str, str],
+    job_running: Callable[[str], None],
+) -> None:
+    """A Gmail sync writes facts, reminders and its cursor."""
+    await seed_all()
+    job_running("Gmail sync")
+
+    response = client.delete("/admin/reminders", headers=admin_on)
+
+    assert response.status_code == 409
+    assert response.json() == {
+        "detail": "Cannot clear reminders while a job is running: Gmail sync"
+    }
+    assert await count(EmailFactRecord) == 1
+    assert await count(ReminderRecord) == 1
+
+
+async def test_reset_also_refuses_while_gmail_syncs(
+    client: TestClient,
+    admin_on: dict[str, str],
+    job_running: Callable[[str], None],
+) -> None:
+    """Reset clears the reminder tables too, so a Gmail sync conflicts."""
+    await seed_all()
+    job_running("Gmail sync")
+
+    response = client.post("/admin/reset", headers=admin_on)
+
+    assert response.status_code == 409
+    assert response.json() == {
+        "detail": "Cannot reset while a job is running: Gmail sync"
+    }
+    assert await count(ConversationRecord) == 2
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "job"),
+    [
+        # No background job writes chats, messages or traces.
+        ("DELETE", "/admin/conversations", "ingest"),
+        ("DELETE", "/admin/conversations", "wiki"),
+        ("DELETE", "/admin/conversations", "source sync"),
+        ("DELETE", "/admin/conversations", "Gmail sync"),
+        # Document jobs never touch bill facts or reminders.
+        ("DELETE", "/admin/reminders", "ingest"),
+        ("DELETE", "/admin/reminders", "wiki"),
+        ("DELETE", "/admin/reminders", "source sync"),
+        # A Gmail sync never writes chunks or sources.
+        ("DELETE", "/admin/index?namespace=all", "Gmail sync"),
+    ],
+)
+async def test_clear_runs_under_jobs_that_do_not_conflict(
+    client: TestClient,
+    admin_on: dict[str, str],
+    job_running: Callable[[str], None],
+    method: str,
+    path: str,
+    job: str,
+) -> None:
+    await seed_all()
+    job_running(job)
+
+    response = client.request(method, path, headers=admin_on)
+
+    assert response.status_code == 200
+
+
+# ---------------------------------------------------------------------------
+# Conversations (#185): the owner reads every chat with its citations
+# ---------------------------------------------------------------------------
+
+#: A stored citation, as ``messages.sources`` holds it.
+_CITATION = {
+    "file_path": "notes/a.md",
+    "namespace": "raw",
+    "page_number": 1,
+    "chunk_index": 0,
+    "score": 0.81,
+    "passages": 2,
+}
+
+
+async def _seed_chats() -> tuple[ConversationRecord, ConversationRecord, Any]:
+    """Two chats: an older empty one and a newer one with a traced answer."""
+    from app.core.database import AsyncSessionLocal
+
+    async with AsyncSessionLocal() as session, session.begin():
+        old = ConversationRecord(
+            title="Old chat", updated_at=datetime(2026, 12, 1, tzinfo=UTC)
+        )
+        new = ConversationRecord(
+            title="New chat", updated_at=datetime(2026, 12, 3, tzinfo=UTC)
+        )
+        new.messages = [
+            MessageRecord(
+                role="user",
+                content="Where is alpha?",
+                created_at=datetime(2026, 12, 3, 9, 0, tzinfo=UTC),
+            ),
+            MessageRecord(
+                role="assistant",
+                content="In notes/a.md.",
+                sources=[_CITATION],
+                created_at=datetime(2026, 12, 3, 9, 1, tzinfo=UTC),
+            ),
+        ]
+        session.add_all([old, new])
+        await session.flush()
+        trace = _trace(new.id, new.messages[1].id)
+        session.add(trace)
+    return old, new, trace.id
+
+
+async def test_conversations_are_listed_newest_first_with_counts(
+    client: TestClient, admin_on: dict[str, str]
+) -> None:
+    old, new, _ = await _seed_chats()
+
+    body = client.get("/admin/conversations", headers=admin_on).json()
+
+    assert body["total"] == 2
+    assert [c["title"] for c in body["conversations"]] == ["New chat", "Old chat"]
+    newest, oldest = body["conversations"]
+    assert newest["id"] == str(new.id)
+    assert newest["message_count"] == 2
+    assert newest["last_message_at"].startswith("2026-12-03T09:01")
+    assert (oldest["message_count"], oldest["last_message_at"]) == (0, None)
+
+
+async def test_conversation_list_pages_with_limit_and_offset(
+    client: TestClient, admin_on: dict[str, str]
+) -> None:
+    await _seed_chats()
+
+    first = client.get(
+        "/admin/conversations", params={"limit": 1}, headers=admin_on
+    ).json()
+    second = client.get(
+        "/admin/conversations", params={"limit": 1, "offset": 1}, headers=admin_on
+    ).json()
+
+    assert [c["title"] for c in first["conversations"]] == ["New chat"]
+    assert [c["title"] for c in second["conversations"]] == ["Old chat"]
+    assert first["total"] == second["total"] == 2
+
+
+def test_conversation_list_limit_is_bounded(
+    client: TestClient, admin_on: dict[str, str]
+) -> None:
+    for params in ({"limit": 0}, {"limit": 501}, {"offset": -1}):
+        response = client.get("/admin/conversations", params=params, headers=admin_on)
+        assert response.status_code == 422
+
+
+async def test_one_conversation_shows_turns_citations_and_trace_links(
+    client: TestClient, admin_on: dict[str, str]
+) -> None:
+    _, new, trace_id = await _seed_chats()
+
+    body = client.get(f"/admin/conversations/{new.id}", headers=admin_on).json()
+
+    assert (body["id"], body["title"]) == (str(new.id), "New chat")
+    user, answer = body["messages"]
+    assert (user["role"], user["content"], user["trace_id"]) == (
+        "user",
+        "Where is alpha?",
+        None,
+    )
+    assert user["sources"] == []
+    assert answer["role"] == "assistant"
+    assert answer["trace_id"] == str(trace_id)
+    assert answer["sources"][0]["file_path"] == "notes/a.md"
+    assert answer["sources"][0]["score"] == 0.81
+
+
+def test_unknown_conversation_is_404(
+    client: TestClient, admin_on: dict[str, str]
+) -> None:
+    response = client.get(f"/admin/conversations/{uuid4()}", headers=admin_on)
+
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Conversation not found"}
 
 
 # ---------------------------------------------------------------------------
@@ -495,15 +908,45 @@ def test_only_admin_operations_require_the_token_scheme(client: TestClient) -> N
             assert operation["tags"] == ["admin"]
 
 
-def test_frontend_never_calls_the_admin_api() -> None:
-    """The system API is for operators and tests; the UI must not depend on it."""
+#: The one frontend module allowed to name the admin routes (#185).
+ADMIN_MODULE = "api/admin.ts"
+#: Block and line comments; ``(?<!:)`` keeps ``http://`` inside strings.
+_TS_COMMENTS = re.compile(r"/\*.*?\*/|(?<!:)//[^\n]*", re.S)
+#: A string or template literal containing an ``/admin`` route. Imports of
+#: the admin module (``"../api/admin"``) are not route references.
+_ADMIN_ROUTE = re.compile(r"[\"'`][^\"'`\n]*(?<!/api)/admin\b")
+
+
+def _references_admin_route(source: str) -> bool:
+    """Whether TypeScript source names an ``/admin`` route outside comments."""
+    return bool(_ADMIN_ROUTE.search(_TS_COMMENTS.sub("", source)))
+
+
+def test_admin_route_detector() -> None:
+    """The guard below sees route literals, not imports or comments."""
+    assert _references_admin_route('fetch("/admin/stats")')
+    assert _references_admin_route("request(`/admin${path}`)")
+    assert _references_admin_route("const u = `${BASE}/admin/reset`;")
+    assert not _references_admin_route('import { adminApi } from "../api/admin";')
+    assert not _references_admin_route("// calls /admin/stats\n/** `/admin/*` */")
+
+
+def test_only_the_admin_module_calls_the_admin_api() -> None:
+    """Only ``src/api/admin.ts`` may name an ``/admin`` route (#185).
+
+    The owner's admin page reaches the system API through that one module,
+    so "what in the UI can reset the install?" is one file to read. Tests
+    may name the routes (to assert they are *not* called); shipped code
+    elsewhere may not. Before #185 no frontend file could reference it.
+    """
     from pathlib import Path
 
     src = Path(__file__).resolve().parents[2] / "frontend" / "src"
-    offenders = [
-        str(path.relative_to(src))
+    shipped = {
+        path.relative_to(src).as_posix()
         for path in src.rglob("*.ts*")
-        if "/admin" in path.read_text(encoding="utf-8")
-    ]
+        if ".test." not in path.name
+        and _references_admin_route(path.read_text(encoding="utf-8"))
+    }
 
-    assert offenders == []
+    assert shipped == {ADMIN_MODULE}

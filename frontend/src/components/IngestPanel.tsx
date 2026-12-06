@@ -26,7 +26,7 @@ import {
 } from "lucide-react";
 import { api, ApiError, TERMINAL_INGEST_STATES } from "../api/client";
 import type { IngestFileResult, IngestStatus } from "../api/client";
-import type { ThemeMode } from "./SettingsPage";
+import { badgeClass, buttonClass, cx } from "./ui/styles";
 
 /** Props for {@link IngestPanel}. */
 interface IngestPanelProps {
@@ -41,8 +41,6 @@ interface IngestPanelProps {
   chunkSize?: number | null;
   /** Characters of overlap; `null`/undefined is not sent, so the server default applies. */
   chunkOverlap?: number | null;
-  /** Active app theme so the panel matches the surrounding shell. */
-  theme?: ThemeMode;
   /**
    * Fired with every status change, including the initial idle one, so the
    * first-run guide (#207) can mirror progress without a second poller.
@@ -129,36 +127,36 @@ function FileResultList({
   tone: "success" | "danger";
 }) {
   const Icon = tone === "success" ? CheckCircle2 : XCircle;
-  const iconClass = tone === "success" ? "text-emerald-600" : "text-red-600";
+  const iconClass = tone === "success" ? "text-success" : "text-danger";
 
   return (
     <section className="min-h-0">
       <div className="mb-2 flex items-center justify-between">
-        <h3 className="text-xs font-semibold text-neutral-700">{title}</h3>
-        <span className="rounded-full bg-neutral-100 px-2 py-0.5 text-[11px] text-neutral-500">
+        <h3 className="text-xs font-medium text-text-muted">{title}</h3>
+        <span className={cx(badgeClass("neutral"), "tabular")}>
           {files.length}
         </span>
       </div>
-      <div className="max-h-36 space-y-1 overflow-y-auto rounded-md border border-neutral-200 bg-neutral-50 p-2">
+      <div className="max-h-36 space-y-1 overflow-y-auto rounded-md border border-border bg-surface-sunken p-2">
         {files.length === 0 ? (
-          <p className="text-xs text-neutral-400">No files</p>
+          <p className="text-xs text-text-muted">No files</p>
         ) : (
           files.map((file) => (
             <div
               key={`${file.status}-${file.file_path}`}
-              className="flex items-start gap-2 rounded bg-white px-2 py-1.5 text-xs"
+              className="flex items-start gap-2 rounded-sm bg-surface-raised px-2 py-1.5 text-xs"
             >
-              <Icon size={14} className={`mt-0.5 shrink-0 ${iconClass}`} />
+              <Icon size={14} aria-hidden="true" className={`mt-0.5 shrink-0 ${iconClass}`} />
               <div className="min-w-0 flex-1">
-                <div className="truncate font-medium text-neutral-800">
+                <div className="truncate font-mono font-medium text-text">
                   {file.file_path}
                 </div>
                 {file.error ? (
-                  <div className="truncate text-[11px] text-red-600">
+                  <div className="truncate text-[11px] text-danger">
                     {file.error}
                   </div>
                 ) : (
-                  <div className="text-[11px] text-neutral-400">
+                  <div className="tabular font-mono text-[11px] text-text-muted">
                     {file.chunks} chunks
                   </div>
                 )}
@@ -179,8 +177,7 @@ function FileResultList({
  * still fires `onChange`.
  */
 export const IngestPanel = forwardRef<IngestPanelHandle, IngestPanelProps>(
-  function IngestPanel({ onIngestComplete, showButton = true, chunkSize, chunkOverlap, theme = "light", onStatusChange }, ref) {
-  const dark = theme === "dark";
+  function IngestPanel({ onIngestComplete, showButton = true, chunkSize, chunkOverlap, onStatusChange }, ref) {
   const folderInputRef = useRef<DirectoryInput | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const pollRef = useRef<number | null>(null);
@@ -366,13 +363,13 @@ export const IngestPanel = forwardRef<IngestPanelHandle, IngestPanelProps>(
   const { added, failed } = grouped(status.files);
   const fillColour =
     status.state === "error"
-      ? "bg-red-500"
+      ? "bg-danger"
       : status.state === "partial"
-        ? "bg-amber-500"
+        ? "bg-warning"
         : status.state === "done"
-        ? "bg-emerald-500"
+        ? "bg-success"
         : status.state === "running"
-          ? "bg-emerald-500 animate-pulse"
+          ? "bg-accent animate-pulse"
           : "bg-transparent";
 
   return (
@@ -403,7 +400,7 @@ export const IngestPanel = forwardRef<IngestPanelHandle, IngestPanelProps>(
             type="button"
             onClick={openPicker}
             disabled={running}
-            className="flex w-full items-center justify-center gap-2 rounded-md bg-neutral-900 px-3 py-2 text-sm font-medium text-white hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-50"
+            className={cx(buttonClass("primary"), "w-full")}
           >
             {running ? (
               <Loader2 size={16} className="animate-spin" />
@@ -416,7 +413,7 @@ export const IngestPanel = forwardRef<IngestPanelHandle, IngestPanelProps>(
             type="button"
             onClick={openFilePicker}
             disabled={running}
-            className="flex w-full items-center justify-center gap-2 rounded-md border border-neutral-300 bg-white px-3 py-2 text-sm font-medium text-neutral-800 hover:border-neutral-500 hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-50"
+            className={cx(buttonClass("secondary"), "w-full")}
           >
             {running ? (
               <Loader2 size={16} className="animate-spin" />
@@ -428,30 +425,30 @@ export const IngestPanel = forwardRef<IngestPanelHandle, IngestPanelProps>(
         </div>
       )}
 
-      {submitError && <p className="text-xs text-red-700">{submitError}</p>}
+      {submitError && <p className="text-xs text-danger">{submitError}</p>}
 
       {status.state !== "idle" && (
-        <div className={dark ? "space-y-3 rounded-lg border border-neutral-800 bg-neutral-900 p-3" : "space-y-3 rounded-lg border border-neutral-200 bg-white p-3"}>
-          <div className={dark ? "flex items-center gap-2 text-xs text-neutral-300" : "flex items-center gap-2 text-xs text-neutral-600"}>
-            <UploadCloud size={14} />
+        <div className="space-y-3 rounded-lg border border-border bg-surface-raised p-3">
+          <div className="flex items-center gap-2 text-xs text-text-muted">
+            <UploadCloud size={14} aria-hidden="true" />
             <span className="min-w-0 truncate">
               {status.folder_label ?? "Selected folder"}
             </span>
           </div>
 
-          <div className={dark ? "h-2 w-full overflow-hidden rounded-full bg-neutral-800" : "h-2 w-full overflow-hidden rounded-full bg-neutral-200"}>
+          <div className="h-2 w-full overflow-hidden rounded-full bg-surface-sunken">
             <div
               className={`h-full rounded-full transition-all duration-300 ${fillColour}`}
               style={{ width: `${Math.min(100, Math.max(0, status.progress))}%` }}
             />
           </div>
 
-          <div className={dark ? "text-xs text-neutral-400" : "text-xs text-neutral-500"}>
+          <div className="tabular text-xs text-text-muted">
             {summaryLine(status)}
           </div>
           {/* Job-level error from polling; a start-up error already shows above. */}
           {status.state === "error" && status.error && status.error !== submitError && (
-            <p className="text-xs text-red-700">{status.error}</p>
+            <p className="text-xs text-danger">{status.error}</p>
           )}
 
           <FileResultList title="Added" files={added} tone="success" />

@@ -5,7 +5,9 @@ builds the FastAPI instance, owns process-wide resources through the
 lifespan handler (DB bootstrap, shared HTTP client), and wires the
 feature routers from :mod:`app.api`. All endpoint logic and background
 state live in their feature modules — see ``app/api/__init__.py`` for
-the map.
+the map. It also fixes the middleware order: the request guards from
+:mod:`app.core.request_guards` (Host, Origin, upload size) around CORS,
+explained where they are added.
 """
 
 import logging
@@ -32,7 +34,12 @@ from app.api import (
 from app.api.ingest import _cleanup_orphan_upload_dirs
 from app.core.config import APP_VERSION, settings
 from app.core.database import engine, init_db
-from app.services import reminder_scheduler
+from app.core.request_guards import (
+    HostGuardMiddleware,
+    OriginGuardMiddleware,
+    UploadLimitMiddleware,
+)
+from app.services import reminder_scheduler, trace_store
 
 logger = logging.getLogger(__name__)
 
@@ -53,6 +60,10 @@ async def lifespan(app: FastAPI):
         logger.error("Database initialization failed on startup: %s", exc)
     app.state.http_client = httpx.AsyncClient(timeout=2)
     admin.warn_if_misconfigured()
+    # Answer traces (#184): prune past TRACE_RETENTION_DAYS now, then every
+    # TRACE_PRUNE_INTERVAL_MINUTES. Runs with tracing off too (0 days), which
+    # clears the traces stored before it was switched off.
+    trace_store.start_prune_loop()
     # Gmail poll loop (#73): only when the user opted in; every /gmail/*
     # route 404s otherwise, and no Google call is ever made.
     if settings.gmail_enabled:
@@ -65,6 +76,7 @@ async def lifespan(app: FastAPI):
     finally:
         reminder_scheduler.stop_scheduler_loop()
         await gmail.stop_sync_loop()
+        await trace_store.stop()  # also flushes pending trace writes
         await app.state.http_client.aclose()
         await engine.dispose()
 
@@ -110,6 +122,21 @@ app = FastAPI(
     openapi_tags=OPENAPI_TAGS,
 )
 
+# Middleware order (#98, #99, #101). Starlette runs the LAST one added
+# FIRST, so they are added innermost-first below. A request meets them as:
+#
+#   1. HostGuardMiddleware   400 unless Host is in ALLOWED_HOSTS. First,
+#      because a request for a name we do not own (DNS rebinding) is not
+#      for this app at all: nothing else, not even CORS, should answer it.
+#   2. OriginGuardMiddleware 403 for POST/PUT/PATCH/DELETE from an Origin
+#      outside CORS_ORIGINS. Before CORS and every route, so a refused write
+#      never starts a job; OPTIONS preflights pass through to CORS.
+#   3. CORSMiddleware        answers preflights, adds the CORS headers.
+#   4. UploadLimitMiddleware 413 for POST /ingest/upload over
+#      MAX_UPLOAD_TOTAL_MB. Inside CORS so the cross-origin Compose UI can
+#      read the 413's sentence; after the Origin guard so a foreign page
+#      learns nothing from it.
+app.add_middleware(UploadLimitMiddleware)
 # CORS for the configured frontend origins. Defaults cover the Vite dev
 # server; deployments can override via ``CORS_ORIGINS``.
 app.add_middleware(
@@ -118,6 +145,8 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.add_middleware(OriginGuardMiddleware)
+app.add_middleware(HostGuardMiddleware)
 
 app.include_router(health.router, tags=["system"])
 app.include_router(ingest.router, tags=["ingest"])
