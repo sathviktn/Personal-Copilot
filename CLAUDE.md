@@ -153,7 +153,7 @@ personal-copilot/
 │   │       ├── answer_trace.py      ← one answer trace per question; passages as references; cascades with its conversation (#184)
 │   │       ├── ownership.py         ← UserOwnedMixin: user_confirmed_at / user_edited_at stamps on email_facts + reminders (#145)
 │   │       └── schemas.py           ← Pydantic request/response models
-│   └── tests/                       ← 1,383 tests (+ 45 `-m eval`); require_db / require_ollama skip-gates;
+│   └── tests/                       ← 1,441 tests (+ 45 `-m eval`); require_db / require_ollama skip-gates;
 │                                       tests/eval/ = two golden sets. RAG: 42 cases over a 24-file synthetic
 │                                       corpus (golden_set.py, golden_corpus.py) in three tiers: fast gate (default,
 │                                       no Ollama), retrieval metrics (`-m eval`, embeddings only, seconds; JSON +
@@ -447,8 +447,9 @@ ADR-009 extends Phase 3 with a second, proactive track (one new external source:
 Cut deliberately (ADR-007): Terraform, Qdrant/BGE-M3 swap, ElevenLabs TTS
 (cloud TTS contradicts local-first; any future voice must be local-only).
 Kubernetes is not a phase — at most a small optional portfolio demo later.
-Current: M8 answer quality and the M3 security P1s shipped in v0.9.0; next is M9, agentic retrieval and MCP
-(#171, #172). M8 built the instruments first (answer traces #184, a 42-case golden set #168), then contextual
+Current: M8 answer quality and the M3 security P1s shipped in v0.9.0; M9 is in progress on `phase-7`: the MCP
+server (#172) and agentic retrieval (#171, off by default: +1 of 42 answers, median answer time 8.5 s → 17.9 s in
+Medium; `docs/evaluation.md`) have landed. M8 built the instruments first (answer traces #184, a 42-case golden set #168), then contextual
 retrieval (#169) behind a flag that stays off until a measured gain, the admin page (#185) and the citation fix
 the baseline exposed (#234). Cross-encoder reranking (#170) was closed as not needed: the 42-case baseline puts
 every answer chunk in the top five (`docs/evaluation.md`); reopen only if a larger corpus shows otherwise.
