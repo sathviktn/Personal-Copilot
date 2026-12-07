@@ -46,6 +46,10 @@ from langchain_core.documents import Document
 from tests.eval.golden_corpus import EVAL_CORPUS, write_corpus
 from tests.eval.golden_set import GOLDEN_CASES
 
+# monkeypatch targets: the production wiring builds these (#255).
+ANSWERER_TARGET = "app.services.rag_service.OllamaAnswerer"
+
+
 GROUNDED_CASES = [case for case in GOLDEN_CASES if case["kind"] == "grounded"]
 REFUSAL_CASES = [case for case in GOLDEN_CASES if case["kind"] == "refusal"]
 PARAPHRASE_CASES = [c for c in GROUNDED_CASES if c["category"] == "paraphrase"]
@@ -150,14 +154,11 @@ async def fast_corpus(require_db, tmp_path_factory) -> None:
 @pytest.fixture
 def fast_client(fast_corpus, monkeypatch: pytest.MonkeyPatch):
     """``/query`` wired to the stubs; yields (client, answerer) for assertions."""
-    import app.api.query as query_module
     import app.services.retrieval as retrieval_module
     from app.main import app
 
     answerer = KeywordAnswerer()
-    monkeypatch.setattr(
-        query_module, "OllamaAnswerer", lambda chat_model=None: answerer
-    )
+    monkeypatch.setattr(ANSWERER_TARGET, lambda chat_model=None: answerer)
     monkeypatch.setattr(
         retrieval_module, "_get_embeddings_for_running_loop", lambda: HashEmbeddings()
     )

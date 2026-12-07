@@ -19,6 +19,10 @@ Two non-obvious design choices live here:
    like ``EMBEDDING_MODEL`` and ``DATABASE_URL`` (industry-standard names),
    while the Python code uses shorter snake_case (``embed_model``,
    ``postgres_dsn``). Both bind to the same field; neither has to change.
+   Two fields also accept an older spelling, kept so an existing env file
+   keeps working (#255): ``EMBED_MODEL`` for ``EMBEDDING_MODEL`` and
+   ``POSTGRES_DSN`` for ``DATABASE_URL``. The documented names are the
+   second ones; when both are set, the first name in ``AliasChoices`` wins.
 """
 
 import tomllib
@@ -513,6 +517,14 @@ class Settings(BaseSettings):
         validation_alias=AliasChoices("MCP_PASSAGE_MAX_CHARS", "mcp_passage_max_chars"),
     )
 
+    # Root log level, applied at startup by the API lifespan and the MCP
+    # server (app.core.log_config, #255). Case-insensitive; anything else
+    # fails at startup instead of silently logging at the wrong level.
+    log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = Field(
+        default="INFO",
+        validation_alias=AliasChoices("LOG_LEVEL", "log_level"),
+    )
+
     # CORS origins allowed to call the local API. The default covers
     # Vite's common dev ports and the Docker Compose nginx frontend (:3000,
     # see infra/docker/docker-compose.yml) on localhost and loopback;
@@ -541,6 +553,12 @@ class Settings(BaseSettings):
         default=["localhost", "127.0.0.1", "[::1]", "backend"],
         validation_alias=AliasChoices("ALLOWED_HOSTS", "allowed_hosts"),
     )
+
+    @field_validator("log_level", mode="before")
+    @classmethod
+    def _normalise_log_level(cls, value: object) -> object:
+        """Accept ``debug`` / `` Info `` the way the logging module spells them."""
+        return value.strip().upper() if isinstance(value, str) else value
 
     @field_validator("reminder_timezone")
     @classmethod

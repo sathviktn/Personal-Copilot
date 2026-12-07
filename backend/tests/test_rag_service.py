@@ -48,7 +48,7 @@ class FakeAnswerer:
 
 async def test_rag_service_uses_wiki_context_first() -> None:
     """When wiki answers, raw chunks are not queried."""
-    from app.services.rag_service import REFUSAL, RagService
+    from app.services.rag_service import RagService
 
     wiki_doc = Document(
         page_content="Wiki answer",
@@ -57,7 +57,6 @@ async def test_rag_service_uses_wiki_context_first() -> None:
     service = RagService(
         retriever=FakeRetriever({"wiki": [wiki_doc]}),
         answerer=FakeAnswerer(["Sat builds Personal Copilot."]),
-        refusal=REFUSAL,
     )
 
     response = await service.query("What does Sat build?", top_k=5)
@@ -95,7 +94,7 @@ class RecordingRetriever(FakeRetriever):
 
 async def test_hyde_disabled_by_default_uses_raw_question() -> None:
     """With HYDE off (the default), retrieval embeds the question itself."""
-    from app.services.rag_service import REFUSAL, RagService
+    from app.services.rag_service import RagService
 
     doc = Document(
         page_content="ctx", metadata={"file_path": "a.md", "namespace": "wiki"}
@@ -105,7 +104,6 @@ async def test_hyde_disabled_by_default_uses_raw_question() -> None:
     service = RagService(
         retriever=retriever,
         answerer=FakeAnswerer(["answer"]),
-        refusal=REFUSAL,
         hyde=hyde,
     )
 
@@ -120,7 +118,7 @@ async def test_hyde_enabled_embeds_hypothetical_passage(
 ) -> None:
     """With HYDE on, retrieval embeds the generated passage, not the question."""
     from app.core.config import settings
-    from app.services.rag_service import REFUSAL, RagService
+    from app.services.rag_service import RagService
 
     monkeypatch.setattr(settings, "hyde_enabled", True)
     doc = Document(
@@ -131,7 +129,6 @@ async def test_hyde_enabled_embeds_hypothetical_passage(
     service = RagService(
         retriever=retriever,
         answerer=FakeAnswerer(["answer"]),
-        refusal=REFUSAL,
         hyde=hyde,
     )
 
@@ -144,7 +141,7 @@ async def test_hyde_enabled_embeds_hypothetical_passage(
 async def test_hyde_failure_falls_back_to_raw_question(monkeypatch) -> None:
     """A HyDE generation error degrades to plain retrieval, never a 500."""
     from app.core.config import settings
-    from app.services.rag_service import REFUSAL, RagService
+    from app.services.rag_service import RagService
 
     monkeypatch.setattr(settings, "hyde_enabled", True)
     doc = Document(
@@ -154,7 +151,6 @@ async def test_hyde_failure_falls_back_to_raw_question(monkeypatch) -> None:
     service = RagService(
         retriever=retriever,
         answerer=FakeAnswerer(["answer"]),
-        refusal=REFUSAL,
         hyde=FakeHyde(passage=ConnectionError("ollama busy")),
     )
 
@@ -178,7 +174,6 @@ async def test_rag_service_falls_back_to_raw_when_wiki_refuses() -> None:
     service = RagService(
         retriever=FakeRetriever({"wiki": [wiki_doc], "raw": [raw_doc]}),
         answerer=FakeAnswerer([REFUSAL, "Sat builds local AI."]),
-        refusal=REFUSAL,
     )
 
     response = await service.query("What does Sat build?", top_k=5)
@@ -205,7 +200,6 @@ async def test_raw_refusal_returns_no_sources() -> None:
     service = RagService(
         retriever=FakeRetriever({"raw": [raw_doc]}),
         answerer=FakeAnswerer([f"{REFUSAL}\n"]),  # models often add whitespace
-        refusal=REFUSAL,
     )
 
     response = await service.query("What is the capital of France?", top_k=5)
@@ -229,7 +223,6 @@ async def test_wiki_and_raw_refusal_returns_no_sources() -> None:
     service = RagService(
         retriever=FakeRetriever({"wiki": [wiki_doc], "raw": [raw_doc]}),
         answerer=FakeAnswerer([REFUSAL, REFUSAL]),
-        refusal=REFUSAL,
     )
 
     response = await service.query("Who won the 1998 World Cup?", top_k=5)
@@ -262,7 +255,6 @@ async def test_refusal_variants_are_recognised_and_uncited() -> None:
         service = RagService(
             retriever=FakeRetriever({"raw": [raw_doc]}),
             answerer=FakeAnswerer([variant]),
-            refusal=REFUSAL,
         )
 
         response = await service.query("Who won the 1998 World Cup?", top_k=5)
@@ -273,7 +265,7 @@ async def test_refusal_variants_are_recognised_and_uncited() -> None:
 
 async def test_answer_mentioning_documents_is_not_a_refusal() -> None:
     """Normalisation must not swallow real answers that merely sound similar."""
-    from app.services.rag_service import REFUSAL, RagService
+    from app.services.rag_service import RagService
 
     raw_doc = Document(
         page_content="Sat has the information in your documents folder.",
@@ -283,7 +275,6 @@ async def test_answer_mentioning_documents_is_not_a_refusal() -> None:
     service = RagService(
         retriever=FakeRetriever({"raw": [raw_doc]}),
         answerer=FakeAnswerer([answer]),
-        refusal=REFUSAL,
     )
 
     response = await service.query("Where does Sat keep notes?", top_k=5)
@@ -294,7 +285,7 @@ async def test_answer_mentioning_documents_is_not_a_refusal() -> None:
 
 async def test_response_cites_each_file_once_but_model_sees_every_chunk() -> None:
     """#157: deduplication is display-only; the answer context is unchanged."""
-    from app.services.rag_service import REFUSAL, RagService
+    from app.services.rag_service import RagService
 
     raw_docs = [
         Document(
@@ -312,7 +303,6 @@ async def test_response_cites_each_file_once_but_model_sees_every_chunk() -> Non
     service = RagService(
         retriever=FakeRetriever({"raw": raw_docs}),
         answerer=answerer,
-        refusal=REFUSAL,
     )
 
     response = await service.query("What is the approved budget?", top_k=5)
@@ -323,7 +313,7 @@ async def test_response_cites_each_file_once_but_model_sees_every_chunk() -> Non
 
 
 async def test_wiki_routed_answer_cites_original_path() -> None:
-    from app.services.rag_service import REFUSAL, RagService
+    from app.services.rag_service import RagService
 
     wiki_doc = Document(
         page_content="Atlas budget AUD 48,500",
@@ -336,7 +326,6 @@ async def test_wiki_routed_answer_cites_original_path() -> None:
     service = RagService(
         retriever=FakeRetriever({"wiki": [wiki_doc]}),
         answerer=FakeAnswerer(["AUD 48,500."]),
-        refusal=REFUSAL,
     )
 
     response = await service.query("Atlas budget?", top_k=5)

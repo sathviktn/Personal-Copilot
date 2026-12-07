@@ -1,10 +1,9 @@
 """Async SQLAlchemy engine, session factory, and DB bootstrap helpers.
 
 This is the single point of contact between the app and Postgres. Anything
-that talks to the database imports either :data:`AsyncSessionLocal` (for
-direct ``async with`` usage) or :func:`get_db` (the FastAPI dependency
-form). The engine itself is module-global and lives for the lifetime of
-the process.
+that talks to the database imports :data:`AsyncSessionLocal` and opens a
+session with ``async with``. The engine itself is module-global and lives
+for the lifetime of the process.
 
 Two non-obvious decisions are recorded in this file:
 
@@ -27,7 +26,6 @@ no hand-written ``ALTER`` here any more.
 """
 
 import os
-from collections.abc import AsyncGenerator
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -110,16 +108,6 @@ class Base(DeclarativeBase):
     ``app/models/`` and the package's ``__init__`` re-exports them so a
     single import triggers registration.
     """
-
-
-async def get_db() -> AsyncGenerator[AsyncSession, None]:
-    """FastAPI dependency: yield a fresh ``AsyncSession`` per request.
-
-    The session is closed automatically when the request finishes, which
-    in turn closes the underlying asyncpg connection (because of NullPool).
-    """
-    async with AsyncSessionLocal() as session:
-        yield session
 
 
 # Arbitrary constant key for ``pg_advisory_xact_lock``: serialises

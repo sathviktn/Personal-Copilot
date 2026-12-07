@@ -52,19 +52,6 @@ class IngestRequest(BaseModel):
 
     source: SourceConfig
 
-    @model_validator(mode="before")
-    @classmethod
-    def coerce_legacy_local_payload(cls, data):
-        """Keep legacy `{folder_path, source_type}` clients working."""
-        if isinstance(data, dict) and "source" not in data and "folder_path" in data:
-            source_type = data.get("source_type", "local")
-            if source_type == "local":
-                data = {
-                    **data,
-                    "source": {"type": "local", "folder_path": data["folder_path"]},
-                }
-        return data
-
 
 class QueryRequest(BaseModel):
     """Body of ``POST /query``."""
@@ -76,11 +63,6 @@ class QueryRequest(BaseModel):
     # Retrieval depth mode. Phase 2 still sends this through RagService,
     # which maps it to top-k/context-window behavior internally.
     mode: Literal["fast", "medium", "high"] = "medium"
-
-    # Explicit top_k override kept for API backwards compatibility and
-    # test fixtures. When ``mode`` is set the per-mode default takes
-    # precedence; this field is only honoured if mode is omitted entirely.
-    top_k: int = Field(default=10, ge=1, le=50)
 
     # Recent chat/artifact hints from the frontend. These are used only
     # to improve retrieval for vague follow-ups like "who is that person?";

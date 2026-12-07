@@ -45,7 +45,7 @@ def test_idle_status_reports_zero_failed() -> None:
 
 def test_upload_with_every_file_added_is_done() -> None:
     """No failures → ``done`` with no error."""
-    ingest_api._ingest_status.reset_running("upload")
+    ingest_api._ingest_status.reset(state="running", folder_label="upload")
 
     ingest_api._ingest_status.complete_uploaded([_ingested("a.md"), _ingested("b.md")])
 
@@ -58,7 +58,7 @@ def test_upload_with_every_file_added_is_done() -> None:
 
 def test_partial_upload_is_not_an_error() -> None:
     """Two added + one unsupported → ``partial`` carrying both counts."""
-    ingest_api._ingest_status.reset_running("upload")
+    ingest_api._ingest_status.reset(state="running", folder_label="upload")
 
     ingest_api._ingest_status.complete_uploaded(
         [_failed("photo.png"), _ingested("a.md", 3), _ingested("b.md", 1)]
@@ -76,7 +76,7 @@ def test_partial_upload_is_not_an_error() -> None:
 
 def test_upload_where_every_file_failed_stays_an_error() -> None:
     """Nothing added → ``error`` with the failure count in the message."""
-    ingest_api._ingest_status.reset_running("upload")
+    ingest_api._ingest_status.reset(state="running", folder_label="upload")
 
     ingest_api._ingest_status.complete_uploaded(
         [_failed("photo.png"), _failed("song.mp3")]
@@ -91,7 +91,7 @@ def test_upload_where_every_file_failed_stays_an_error() -> None:
 
 def test_folder_ingest_with_some_failures_is_partial() -> None:
     """``POST /ingest`` folder jobs use the same terminal states as uploads."""
-    ingest_api._ingest_status.reset_running("/tmp/vault")
+    ingest_api._ingest_status.reset(state="running", folder_label="/tmp/vault")
 
     ingest_api._ingest_status.complete(
         {
@@ -109,7 +109,7 @@ def test_folder_ingest_with_some_failures_is_partial() -> None:
 
 def test_folder_ingest_where_every_file_failed_is_an_error() -> None:
     """A folder job that stored nothing reports ``error``, like an upload."""
-    ingest_api._ingest_status.reset_running("/tmp/vault")
+    ingest_api._ingest_status.reset(state="running", folder_label="/tmp/vault")
 
     ingest_api._ingest_status.complete(
         {"documents": 1, "chunks": 0, "files": [_failed("b.pdf", "embed failed")]}
@@ -135,7 +135,7 @@ async def test_uploaded_ingest_with_one_unsupported_file_ends_partial(
     temp_root.mkdir()
     monkeypatch.setattr(ingest_api, "IngestService", FakeIngestService)
     monkeypatch.setattr(wiki_api, "_schedule_wiki_compile", lambda: None)
-    ingest_api._ingest_status.reset_running("upload")
+    ingest_api._ingest_status.reset(state="running", folder_label="upload")
 
     await ingest_api._run_uploaded_ingest(
         str(temp_root), "upload", [_failed("photo.png")]

@@ -432,3 +432,20 @@ async def test_delete_without_a_token_still_purges_rows(
     }
     assert google.requests == []
     assert await _gmail_row_counts(gmail_rows) == (0, 0, 0)
+
+
+def test_sync_in_progress_reads_without_building_a_service(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The admin API asks through this accessor, not the private global (#255)."""
+    import app.api.gmail as gmail_api
+
+    monkeypatch.setattr(gmail_api, "_sync_service", None)
+    assert gmail_api.sync_in_progress() is False
+    assert gmail_api._sync_service is None  # asking built nothing
+
+    class Busy:
+        is_syncing = True
+
+    monkeypatch.setattr(gmail_api, "_sync_service", Busy())
+    assert gmail_api.sync_in_progress() is True

@@ -237,7 +237,7 @@ def test_admin_call_from_an_allowed_origin_reaches_the_route(
     """
     monkeypatch.setattr(settings, "admin_api_enabled", True)
     monkeypatch.setattr(settings, "admin_api_token", ADMIN_VALUE)
-    ingest_api._ingest_status.reset_running("busy")
+    ingest_api._ingest_status.reset(state="running", folder_label="busy")
 
     allowed = client.post(
         "/admin/reset", headers={"Origin": COMPOSE_ORIGIN, ADMIN_HEADER: ADMIN_VALUE}

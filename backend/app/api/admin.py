@@ -142,18 +142,6 @@ REMINDER_WRITERS = ("Gmail sync",)
 ALL_WRITERS = INDEX_WRITERS + REMINDER_WRITERS
 
 
-def _gmail_syncing() -> bool:
-    """Whether a Gmail sync (poll-loop run or manual) is writing right now.
-
-    Reads the existing service without creating one, so an install with
-    Gmail off never builds a sync service just to answer this.
-    """
-    service = gmail._sync_service
-    if service is not None and service.is_syncing:
-        return True
-    return gmail._manual_task.is_running()
-
-
 def _running_jobs() -> list[str]:
     """Names of jobs that are writing data right now."""
     states = _job_states()
@@ -162,7 +150,7 @@ def _running_jobs() -> list[str]:
     writing = {"running", watcher.WATCHING}
     if any(store["state"] in writing for store in sources._source_progress.values()):
         running.append("source sync")
-    if _gmail_syncing():
+    if gmail.sync_in_progress():
         running.append("Gmail sync")
     return running
 

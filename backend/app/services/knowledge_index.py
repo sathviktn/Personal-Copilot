@@ -28,6 +28,7 @@ Load-bearing decisions:
   situating lines, so "on, but 3 of 24 files" shows.
 """
 
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
@@ -70,19 +71,39 @@ async def count_per_namespace(session: AsyncSession, column: Any) -> dict[str, i
     return counts
 
 
-def _wiki_state(
-    raw_at: datetime | None, wiki_at: datetime | None, has_index: bool
-) -> str:
-    """Classify the wiki the way ``/wiki/status`` decides ``stale``."""
-    if wiki_at is None:
-        return "not_compiled"
-    if raw_at is not None and (raw_at > wiki_at or not has_index):
-        return "stale"
-    return "up_to_date"
+@dataclass(frozen=True)
+class WikiFreshness:
+    """When documents and the wiki last changed, and whether the index exists.
+
+    The one staleness rule (#52, #175), shared by ``/wiki/status`` and the
+    Indexed files summary (#255) so the two can never disagree.
+
+    Attributes:
+        raw_at: Newest ``indexed_at`` of a document chunk, ``None`` if none.
+        wiki_at: Newest ``indexed_at`` of a wiki chunk: every successful
+            compile rewrites the wiki rows, so this is the last compile.
+        has_index: Whether the compiled corpus index page exists. Removing a
+            document deletes its wiki page *and* the index that lists it
+            (``app.services.reconcile``), and a deletion does not bump
+            ``raw_at``, so a missing index is how a removal shows.
+    """
+
+    raw_at: datetime | None
+    wiki_at: datetime | None
+    has_index: bool
+
+    @property
+    def stale(self) -> bool:
+        """Documents exist and changed after the last compile (or never had one)."""
+        if self.raw_at is None:
+            return False
+        if self.wiki_at is None:
+            return True
+        return self.raw_at > self.wiki_at or not self.has_index
 
 
-async def _wiki_summary(session: AsyncSession) -> dict[str, Any]:
-    """Wiki state, page count (index excluded) and last compile time."""
+async def read_wiki_freshness(session: AsyncSession) -> WikiFreshness:
+    """Read :class:`WikiFreshness` from the chunks table (survives restarts)."""
     newest = dict(
         (
             await session.execute(
@@ -92,22 +113,37 @@ async def _wiki_summary(session: AsyncSession) -> dict[str, Any]:
             )
         ).all()
     )
-    page_paths = set(
-        (
-            await session.execute(
-                select(ChunkRecord.file_path)
-                .where(ChunkRecord.namespace == WIKI)
-                .distinct()
-            )
-        ).scalars()
+    index_row = await session.execute(
+        select(ChunkRecord.id)
+        .where(ChunkRecord.namespace == WIKI, ChunkRecord.file_path == WIKI_INDEX_PATH)
+        .limit(1)
     )
-    has_index = WIKI_INDEX_PATH in page_paths
-    raw_at, wiki_at = newest.get(RAW), newest.get(WIKI)
-    return {
-        "state": _wiki_state(raw_at, wiki_at, has_index),
-        "pages": len(page_paths - {WIKI_INDEX_PATH}),
-        "compiled_at": wiki_at,
-    }
+    return WikiFreshness(
+        raw_at=newest.get(RAW),
+        wiki_at=newest.get(WIKI),
+        has_index=index_row.first() is not None,
+    )
+
+
+async def _wiki_summary(session: AsyncSession) -> dict[str, Any]:
+    """Wiki state, page count (index excluded) and last compile time.
+
+    ``state`` refines :attr:`WikiFreshness.stale` for display: a wiki that
+    was never compiled is ``not_compiled`` rather than ``stale``.
+    """
+    freshness = await read_wiki_freshness(session)
+    pages = await session.scalar(
+        select(func.count(ChunkRecord.file_path.distinct())).where(
+            ChunkRecord.namespace == WIKI, ChunkRecord.file_path != WIKI_INDEX_PATH
+        )
+    )
+    if freshness.wiki_at is None:
+        state = "not_compiled"
+    elif freshness.stale:
+        state = "stale"
+    else:
+        state = "up_to_date"
+    return {"state": state, "pages": int(pages or 0), "compiled_at": freshness.wiki_at}
 
 
 async def _contextual_summary(session: AsyncSession) -> dict[str, Any]:

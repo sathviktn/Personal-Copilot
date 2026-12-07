@@ -43,7 +43,7 @@ from langchain_text_splitters import RecursiveCharacterTextSplitter
 from sqlalchemy import delete
 from sqlalchemy.exc import SQLAlchemyError
 
-from app.connectors.base import AsyncSourceConnector, connector_from_source
+from app.connectors.base import connector_from_source
 from app.connectors.local_folder import LocalFolderConnector
 from app.core.config import settings
 from app.core.database import AsyncSessionLocal
@@ -218,18 +218,6 @@ async def _add_context_lines(
     )
     for chunk, line in zip(chunks, lines, strict=True):
         chunk.metadata["context"] = line
-
-
-async def _bootstrap_schema() -> None:
-    """Upgrade the schema before writing.
-
-    Service-level tests and scripts call ingestion outside the FastAPI
-    lifespan, so ingestion bootstraps/upgrades the local schema itself.
-    Imported lazily so this module stays importable without a database.
-    """
-    from app.core.database import init_db
-
-    await init_db()
 
 
 async def _gather_with_progress(
@@ -550,7 +538,6 @@ class IngestService:
         if not files:
             return _summarize_file_results([]) | {"present": present}
 
-        await _bootstrap_schema()
         embeddings = get_embeddings()
 
         async def ingest_one(file_path: Path) -> dict:
@@ -613,10 +600,7 @@ class IngestService:
             )
 
         connector = connector_from_source(source)
-        if isinstance(connector, AsyncSourceConnector):
-            documents = await connector.alist_documents()
-        else:
-            documents = await asyncio.to_thread(list, connector.list_documents())
+        documents = await connector.alist_documents()
         chunks = chunk_documents(
             documents,
             source_type=effective_source_type,
@@ -647,7 +631,6 @@ class IngestService:
         if not chunks:
             return _summarize_file_results([])
 
-        await _bootstrap_schema()
         embeddings = get_embeddings()
 
         async def ingest_one(item: tuple[str, list[Document]]) -> dict:
