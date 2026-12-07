@@ -156,3 +156,60 @@ async def test_chat_template_tokens_are_neutralised() -> None:
 
     assert "<|" not in user
     assert "&lt;|im_start|>system" in user
+
+
+# --- context size (#254) ----------------------------------------------------
+
+
+def _scored(i: int, score: float, size: int = 400) -> Document:
+    return Document(
+        page_content="x" * size,
+        metadata={"file_path": f"f{i}.md", "score": score, "chunk_index": i},
+    )
+
+
+def test_passage_budget_follows_the_context_setting(monkeypatch) -> None:
+    """Derived from ``LLM_NUM_CTX``; the question and chat context use it up."""
+    from app.core.config import settings
+    from app.services.prompt_fence import passage_budget_chars
+
+    monkeypatch.setattr(settings, "llm_num_ctx", 8192)
+    small = passage_budget_chars("q?", None)
+    monkeypatch.setattr(settings, "llm_num_ctx", 16384)
+    assert passage_budget_chars("q?", None) > small
+    long_chat = "earlier turn " * 500
+    assert passage_budget_chars("q?", long_chat) < passage_budget_chars("q?", None)
+
+
+def test_fit_to_context_keeps_best_scores_in_their_order() -> None:
+    """Cut to the budget by score; survivors keep their original order."""
+    from app.services.prompt_fence import document_block, fit_to_context
+
+    docs = [_scored(0, 0.2), _scored(1, 0.9), _scored(2, 0.5), _scored(3, 0.8)]
+    block = len(document_block(1, docs[0])) + 2
+    kept = fit_to_context(docs, budget_chars=block * 2)
+    assert [d.metadata["file_path"] for d in kept] == ["f1.md", "f3.md"]
+    assert fit_to_context(docs, budget_chars=10**9) == docs
+
+
+def test_fit_to_context_always_keeps_the_best_passage() -> None:
+    """A budget too small for one passage still sends the best one."""
+    from app.services.prompt_fence import fit_to_context
+
+    docs = [_scored(0, 0.2), _scored(1, 0.9)]
+    assert [d.metadata["file_path"] for d in fit_to_context(docs, 0)] == ["f1.md"]
+    assert fit_to_context([], 0) == []
+
+
+def test_instruction_reserve_covers_the_real_fixed_prompt() -> None:
+    """The longest system prompt, the reminder and fence labels fit the reserve."""
+    from app.services.prompt_fence import (
+        CHARS_PER_TOKEN,
+        INSTRUCTION_RESERVE_TOKENS,
+        context_block,
+    )
+    from app.services.rag_service import UNTRUSTED_REMINDER
+
+    longest = max(len(_system_prompt_for_mode(m)) for m in ("fast", "medium", "high"))
+    fixed = longest + len(UNTRUSTED_REMINDER) + len(context_block([])) + 20
+    assert fixed <= INSTRUCTION_RESERVE_TOKENS * CHARS_PER_TOKEN

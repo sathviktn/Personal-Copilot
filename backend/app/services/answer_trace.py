@@ -23,6 +23,7 @@ Load-bearing decisions:
   ``Retriever`` protocol, and every fake that implements it, unchanged.
 """
 
+import hashlib
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, nullcontext
@@ -94,6 +95,23 @@ class _Clock:
 
     totals: dict[str, float] = field(default_factory=dict)
     children: list[float] = field(default_factory=list)
+
+
+#: Hex digits of SHA-256 kept per query: enough to tell queries apart in
+#: one trace, too few to be a useful lookup key for the text.
+QUERY_HASH_DIGITS = 12
+
+
+def query_fingerprint(query: str | None) -> tuple[int | None, str | None]:
+    """A model-written query as ``(characters, short hash)``, never its text.
+
+    Used for agentic rounds (#254) and for scrubbing rounds stored before.
+    ``None`` (no search followed) gives ``(None, None)``.
+    """
+    if query is None:
+        return None, None
+    digest = hashlib.sha256(query.encode("utf-8")).hexdigest()[:QUERY_HASH_DIGITS]
+    return len(query), digest
 
 
 class TraceRecorder:
@@ -189,23 +207,31 @@ class TraceRecorder:
         self,
         *,
         verdict: TraceVerdict,
-        missing: str,
         search_query: str | None,
         check_ms: float,
     ) -> None:
-        """An agentic check judged the latest tier's passages (#171)."""
+        """An agentic check judged the latest tier's passages (#171).
+
+        ``search_query`` is stored only as :func:`query_fingerprint` (#254).
+        """
         if not self._tiers:
             return
         run = self._tiers[-1]
+        chars, digest = query_fingerprint(search_query)
         run.rounds.append(
             TraceRound(
                 round=len(run.rounds) + 1,
                 verdict=verdict,
-                missing=missing.strip() or None,
-                search_query=search_query,
+                search_query_chars=chars,
+                search_query_hash=digest,
                 check_ms=round(check_ms, 1),
             )
         )
+
+    def mark_search_timed_out(self) -> None:
+        """The search after the latest check ran out of time budget (#254)."""
+        if self._tiers and self._tiers[-1].rounds:
+            self._tiers[-1].rounds[-1].search_timed_out = True
 
     def extend_tier(self, added: list[Document]) -> None:
         """The search after the latest check added ``added`` to the tier."""

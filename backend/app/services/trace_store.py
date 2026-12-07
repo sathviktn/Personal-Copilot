@@ -31,13 +31,14 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Protocol
 from uuid import UUID
 
-from sqlalchemy import delete, update
+from sqlalchemy import String, cast, delete, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.jobs import SingletonTask
 from app.models.answer_trace import AnswerTraceRecord
 from app.models.schemas import AnswerTrace
+from app.services.answer_trace import query_fingerprint
 
 logger = logging.getLogger(__name__)
 
@@ -162,6 +163,58 @@ async def prune_traces(
     return int(getattr(result, "rowcount", 0) or 0)
 
 
+#: Round keys #171 stored that hold model-written text (#254).
+_TEXT_ROUND_KEYS = ('"missing"', '"search_query"')
+
+
+def _scrubbed_round(stored: dict[str, Any]) -> dict[str, Any]:
+    """One stored round without ``missing``, its query as a fingerprint."""
+    clean = {k: v for k, v in stored.items() if k not in ("missing", "search_query")}
+    if "search_query" in stored:
+        chars, digest = query_fingerprint(stored["search_query"])
+        clean["search_query_chars"], clean["search_query_hash"] = chars, digest
+    return clean
+
+
+def _scrubbed_tiers(tiers: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Every tier with its rounds scrubbed; tiers without rounds unchanged."""
+    return [
+        {**tier, "rounds": [_scrubbed_round(r) for r in tier["rounds"]]}
+        if tier.get("rounds")
+        else tier
+        for tier in tiers
+    ]
+
+
+async def scrub_round_text(session: AsyncSession) -> int:
+    """Strip model-written text from rounds stored before #254; return rows changed.
+
+    Traces written by #171 kept the check's ``missing`` sentence and its
+    ``search_query`` inside the ``tiers`` JSONB column. This removes the
+    first and turns the second into the length and hash new rounds carry,
+    so no migration is needed. Only rows whose JSON mentions one of the two
+    keys are read; after one pass there are none, so later passes are a
+    single cheap query. The caller owns the transaction.
+    """
+    as_text = cast(AnswerTraceRecord.tiers, String)
+    rows = await session.execute(
+        select(AnswerTraceRecord.id, AnswerTraceRecord.tiers).where(
+            or_(*(as_text.contains(key) for key in _TEXT_ROUND_KEYS))
+        )
+    )
+    changed = 0
+    for trace_id, tiers in rows.all():
+        clean = _scrubbed_tiers(tiers)
+        if clean != tiers:
+            await session.execute(
+                update(AnswerTraceRecord)
+                .where(AnswerTraceRecord.id == trace_id)
+                .values(tiers=clean)
+            )
+            changed += 1
+    return changed
+
+
 class TracePruner:
     """Runs :func:`prune_traces` at startup and then on an interval."""
 
@@ -192,13 +245,21 @@ class TracePruner:
         self._sleep = sleep
 
     async def tick(self) -> int:
-        """One committed pass; the retention setting is read every time."""
+        """One committed pass; the retention setting is read every time.
+
+        The pass also scrubs model-written round text left by #171 traces
+        (:func:`scrub_round_text`, #254), so the first pass at startup
+        cleans old rows. Returns how many traces were deleted.
+        """
         async with self._session_factory() as session, session.begin():
             removed = await prune_traces(
                 session, self._clock(), settings.trace_retention_days
             )
+            scrubbed = await scrub_round_text(session)
         if removed:
             logger.info("Pruned %d answer trace(s)", removed)
+        if scrubbed:
+            logger.info("Scrubbed agentic round text from %d trace(s)", scrubbed)
         return removed
 
     async def run_forever(self) -> None:

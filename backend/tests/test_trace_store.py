@@ -361,3 +361,79 @@ async def test_an_unknown_trace_id_does_not_block_saving_a_message(
         )
 
     assert response.status_code == 201
+
+
+# ---------------------------------------------------------------------------
+# Scrub of model-written round text stored before #254
+# ---------------------------------------------------------------------------
+
+OLD_ROUNDS = [
+    {
+        "round": 1,
+        "verdict": "insufficient",
+        "missing": "the key is with Dana at number 16",
+        "search_query": "spare key neighbour",
+        "added_passages": 1,
+        "check_ms": 800.0,
+    },
+    {"round": 2, "verdict": "sufficient", "missing": None, "check_ms": 5.0},
+]
+
+
+async def _seed_old_rounds() -> None:
+    """One trace as #171 stored it: rounds carrying model-written text."""
+    from app.core.database import AsyncSessionLocal
+    from app.services.trace_store import trace_record
+
+    record = trace_record(_trace())
+    record.tiers = [
+        {"tier": "raw", "passages": 2, "result": "answered", "rounds": OLD_ROUNDS}
+    ]
+    async with AsyncSessionLocal() as session, session.begin():
+        session.add(record)
+
+
+async def test_scrub_strips_round_text_from_stored_traces() -> None:
+    """``missing`` goes; ``search_query`` becomes its length and hash (#254)."""
+    from app.core.database import AsyncSessionLocal
+    from app.services.answer_trace import query_fingerprint
+    from app.services.trace_store import scrub_round_text
+
+    await _seed_old_rounds()
+    writer = TraceWriter()
+    writer.submit(_trace(created_at=NOW - timedelta(hours=1)))  # nothing to scrub
+    await writer.drain()
+
+    async with AsyncSessionLocal() as session, session.begin():
+        assert await scrub_round_text(session) == 1
+    async with AsyncSessionLocal() as session, session.begin():
+        assert await scrub_round_text(session) == 0  # idempotent
+
+    old = next(row for row in await _rows() if row.tiers[0].get("rounds"))
+    first, second = old.tiers[0]["rounds"]
+    chars, digest = query_fingerprint("spare key neighbour")
+    assert first == {
+        "round": 1,
+        "verdict": "insufficient",
+        "search_query_chars": chars,
+        "search_query_hash": digest,
+        "added_passages": 1,
+        "check_ms": 800.0,
+    }
+    assert "missing" not in second and "search_query" not in second
+    assert "Dana" not in str(old.tiers)
+
+
+async def test_pruner_tick_also_scrubs_round_text(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The startup pass cleans old rows; no migration needed (JSONB)."""
+    from app.core.database import AsyncSessionLocal
+
+    monkeypatch.setattr(settings, "trace_retention_days", 30)
+    await _seed_old_rounds()
+
+    await TracePruner(AsyncSessionLocal, interval_seconds=1, clock=lambda: NOW).tick()
+
+    (row,) = await _rows()
+    assert "missing" not in str(row.tiers) and "spare key" not in str(row.tiers)

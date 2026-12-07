@@ -55,7 +55,15 @@ const TRACE: AdminTrace = {
       passages: 2,
       result: "answered",
       rounds: [
-        { round: 1, verdict: "insufficient", missing: "b", search_query: "beta notes", added_passages: 1, check_ms: 640 },
+        {
+          round: 1,
+          verdict: "insufficient",
+          search_query_chars: 10,
+          search_query_hash: "abcdef012345",
+          search_timed_out: false,
+          added_passages: 1,
+          check_ms: 640,
+        },
       ],
     },
   ],
@@ -209,7 +217,7 @@ describe("AdminPage", () => {
     expect(within(trace).getByText("raw: 2 passages, answered")).toBeInTheDocument();
     expect(
       within(trace).getByText(
-        "Check 1: insufficient (missing: b); searched again for “beta notes”, +1 passage · 640 ms",
+        "Check 1: insufficient; searched again (10-character query #abcdef012345), +1 passage · 640 ms",
       ),
     ).toBeInTheDocument();
     expect(within(trace).getByRole("columnheader", { name: "Round" })).toBeInTheDocument();

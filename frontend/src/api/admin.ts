@@ -131,15 +131,20 @@ export interface AdminTraceSummary {
 
 /**
  * One agentic retrieval check of a tier's passages (#171): the verdict, and
- * the search it led to, if any.
+ * the search it led to, if any. References only (#254): the model-written
+ * query is a length and a short hash, and what it said was missing is not
+ * stored at all, since both can restate passage text.
  */
 export interface TraceRound {
   /** The round whose passages were judged; round 1 is the ordinary search. */
   round: number;
   verdict: "sufficient" | "insufficient" | "failed" | "timeout";
-  missing: string | null;
-  /** The query searched next; `null` when no search followed. */
-  search_query: string | null;
+  /** Characters in the query searched next; `null` when no search followed. */
+  search_query_chars: number | null;
+  /** First 12 hex digits of that query's SHA-256; `null` when no search. */
+  search_query_hash: string | null;
+  /** The search after this check was cut off by the time budget. */
+  search_timed_out: boolean;
   added_passages: number;
   check_ms: number;
 }
