@@ -203,7 +203,7 @@ make setup
 
 Every tier also pulls `nomic-embed-text` (~0.3 GB), the embedding model the index depends on. The 24 GB row was measured on the reference machine (M5 MacBook, 24 GB, v0.7.0, December 2026): a warm one-sentence answer in 1.5–5 s. The smaller rows are recommendations that have not been benchmarked yet. A new `.env` gets the recommended tier; to choose another, set `LLM_MODEL` and `LLM_NUM_CTX` there. The table's source is `scripts/model_tiers.json`; details in the [development guide](docs/development-guide.md#model-tiers).
 
-Expected downloads on a first run: the models above, plus the Docker images on the first Compose build (`pgvector/pgvector:pg16` alone is ~640 MB on disk; the Python, Node and nginx base images add more), plus the Python and npm dependencies. Model download time aside, setup takes a few minutes.
+Expected downloads on a first run: the models above, plus the Docker images on the first Compose build (`pgvector/pgvector:0.8.7-pg16` alone is ~640 MB on disk; the Python, Node and nginx base images add more), plus the Python and npm dependencies. Model download time aside, setup takes a few minutes.
 
 **Ready looks like this:** the last lines of `make setup` are
 
@@ -290,8 +290,8 @@ cd frontend && npm run lint && npm run typecheck
 | `HYDE_ENABLED` | `false` | Embed an LLM-generated hypothetical answer instead of the question (adds one local-LLM round-trip) |
 | `DOCS_FOLDER` | `./workspace` | Ingest-panel default |
 | `ALLOWED_INGEST_ROOTS` | *(empty → `DOCS_FOLDER` + your home dir)* | JSON list of folders `/ingest` and `/sources` may read; anything else (incl. symlink escapes) is `403`. Set it to ingest from e.g. an external drive |
-| `ALLOWED_HOSTS` | `["localhost","127.0.0.1","[::1]","backend"]` | JSON list of host names the API answers to (any port); any other `Host` is `400` (blocks DNS rebinding) |
-| `CORS_ORIGINS` | Vite `:5173`–`:5175` and Compose `:3000`, on `localhost` and `127.0.0.1` | Browser origins allowed to call the API; a write (`POST`/`PUT`/`PATCH`/`DELETE`) from any other `Origin` is `403` |
+| `ALLOWED_HOSTS` | `["localhost","127.0.0.1","[::1]"]` | JSON list of host names the API answers to (any port); any other `Host` is `400` (blocks DNS rebinding) |
+| `CORS_ORIGINS` | Vite `:5175` and Compose `:3000`, on `localhost` and `127.0.0.1` | Browser origins allowed to call the API; a write (`POST`/`PUT`/`PATCH`/`DELETE`) from any other `Origin` is `403`. To add an origin, set a JSON list that repeats these four and names the extra one |
 | `MAX_UPLOAD_FILE_MB` / `MAX_UPLOAD_FILES` / `MAX_UPLOAD_TOTAL_MB` | `10` / `1000` / `200` | Per file, files per upload, and whole upload request; over the last two is `413`. Bigger folders: add them as a source by path |
 | `GOOGLE_DRIVE_ENABLED` | `false` | Drive routes 404 until you supply your own OAuth app credentials |
 | `GMAIL_ENABLED` | `false` | Gmail bill reminders (experimental); routes 404 until enabled. Reuses the Google OAuth client; see [Proactive bill reminders](#-proactive-bill-reminders) |

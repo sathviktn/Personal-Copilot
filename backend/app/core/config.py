@@ -525,18 +525,17 @@ class Settings(BaseSettings):
         validation_alias=AliasChoices("LOG_LEVEL", "log_level"),
     )
 
-    # CORS origins allowed to call the local API. The default covers
-    # Vite's common dev ports and the Docker Compose nginx frontend (:3000,
-    # see infra/docker/docker-compose.yml) on localhost and loopback;
-    # deployments can override this with a JSON list in ``CORS_ORIGINS``.
+    # CORS origins allowed to call the local API. The default is exactly the
+    # two frontends the project serves (#258): the Vite dev server (:5175,
+    # vite.config.ts) and the Docker Compose nginx build (:3000, see
+    # infra/docker/docker-compose.yml), each on localhost and loopback. The
+    # Origin guard on writes uses the same list, so any other local dev
+    # server is refused; to add one, set ``CORS_ORIGINS`` to a JSON list that
+    # repeats these and names the extra origin.
     cors_origins: list[str] = Field(
         default=[
             "http://localhost:5175",
             "http://127.0.0.1:5175",
-            "http://localhost:5173",
-            "http://localhost:5174",
-            "http://127.0.0.1:5173",
-            "http://127.0.0.1:5174",
             "http://localhost:3000",
             "http://127.0.0.1:3000",
         ],
@@ -546,11 +545,13 @@ class Settings(BaseSettings):
     # Host names the API answers to (#99, S2: DNS rebinding). A page that
     # rebinds its own hostname to 127.0.0.1 still sends that hostname as
     # ``Host``, so anything outside this list gets 400. Compared without the
-    # port and case-insensitively (``localhost:8000`` passes). ``backend`` is
-    # the Compose service name, for container-to-container calls. ``["*"]``
-    # switches the check off. Enforced in ``app.core.request_guards``.
+    # port and case-insensitively (``localhost:8000`` passes). Loopback names
+    # only (#258): the Compose service name ``backend`` is not needed, since
+    # nginx never proxies the API and the browser calls localhost:8000
+    # directly. ``["*"]`` switches the check off. Enforced in
+    # ``app.core.request_guards``.
     allowed_hosts: list[str] = Field(
-        default=["localhost", "127.0.0.1", "[::1]", "backend"],
+        default=["localhost", "127.0.0.1", "[::1]"],
         validation_alias=AliasChoices("ALLOWED_HOSTS", "allowed_hosts"),
     )
 

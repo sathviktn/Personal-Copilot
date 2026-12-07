@@ -45,7 +45,7 @@ os.environ.setdefault(
 # ``config.py``. ``tests/test_request_guards.py`` checks the real default.
 os.environ.setdefault(
     "ALLOWED_HOSTS",
-    json.dumps(["localhost", "127.0.0.1", "[::1]", "backend", "testserver", "api"]),
+    json.dumps(["localhost", "127.0.0.1", "[::1]", "testserver", "api"]),
 )
 
 # Local-first applies to the test suite too: DeepEval (golden-set judge)

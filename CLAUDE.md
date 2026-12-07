@@ -40,7 +40,7 @@ Design: `docs/proactive-assistant.md`.
 | Package manager | uv (backend), npm (frontend) | `uv.lock` / `package-lock.json` are committed |
 | Orchestration | LangChain 1.x, used narrowly: `langchain-core` (Document, messages), `langchain-ollama` (ChatOllama, OllamaEmbeddings), `langchain-text-splitters`. PDF/text/docx/pptx loaders are hand-rolled in `connectors/local_folder.py` (`langchain-community` removed in #18) | Splitters + Ollama clients only; retrieval is hand-written SQL, never LangChain's `PGVector` (ADR-003) |
 | Embeddings | `nomic-embed-text` (v1.5, 768-dim) via Ollama | Free, local, private; `vector(768)` column is tied to this model |
-| Vector DB | PostgreSQL 16 + pgvector (`pgvector/pgvector:pg16`) | One DB for chunks, conversations, sources; full-text + vector in one place |
+| Vector DB | PostgreSQL 16 + pgvector (`pgvector/pgvector:0.8.7-pg16`) | One DB for chunks, conversations, sources; full-text + vector in one place |
 | Migrations | Alembic (`app/migrations`, `upgrade head` on startup) | Versioned, reversible schema changes without wiping data (ADR-008) |
 | LLM | qwen3:14b via Ollama (local, free) | Instruction-following + reasoning at 24GB; $0 cost |
 | MCP | Official MCP Python SDK (`mcp` 2.3, `MCPServer`), stdio transport only | Read-only tools for Claude Desktop / Claude Code over the existing services; no network listener (#172, `docs/mcp.md`) |
@@ -307,9 +307,9 @@ MCP_SEARCH_TOP_K=5
 MCP_SEARCH_MAX_TOP_K=10
 MCP_PASSAGE_MAX_CHARS=1000
 
-# App (config.py default also allows :5173/:5174 and the compose frontend on :3000)
+# App (config.py default: :5175 and the compose frontend on :3000, localhost + 127.0.0.1; #258)
 CORS_ORIGINS=["http://localhost:5175","http://127.0.0.1:5175"]   # also gates writes: POST/PUT/PATCH/DELETE from any other Origin → 403 (#98)
-ALLOWED_HOSTS=["localhost","127.0.0.1","[::1]","backend"]       # Host names the API answers to, any port; others → 400 (DNS rebinding, #99)
+ALLOWED_HOSTS=["localhost","127.0.0.1","[::1]"]                 # Host names the API answers to, any port; others → 400 (DNS rebinding, #99)
 LOG_LEVEL=INFO               # DEBUG/INFO/WARNING/ERROR/CRITICAL, any case; anything else fails at startup (#255)
 ```
 

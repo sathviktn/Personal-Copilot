@@ -1,7 +1,9 @@
 services:
   postgres:
     platform: linux/arm64
-    image: pgvector/pgvector:pg16
+    # pgvector release in the tag (#258): `pg16` alone follows every pgvector
+    # release; Dependabot (docker-compose ecosystem) proposes the bumps.
+    image: pgvector/pgvector:0.8.7-pg16
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-copilot}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-copilot}
@@ -11,6 +13,14 @@ services:
     # publishes it on 127.0.0.1 only (#23).
     volumes:
       - postgres_data:/var/lib/postgresql/data
+    # Least privilege (#258). The entrypoint starts as root to chown the data
+    # directory (CHOWN, DAC_OVERRIDE, FOWNER), then steps down to the
+    # `postgres` user with gosu (SETUID, SETGID); nothing else is added back.
+    # no-new-privileges does not stop gosu: it calls setuid() with a
+    # capability it already holds, not through a setuid binary.
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+    security_opt: ["no-new-privileges:true"]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-copilot}"]
       interval: 5s
@@ -30,7 +40,10 @@ services:
       - path: ../../.env
         required: false
     environment:
-      DATABASE_URL: postgresql://copilot:copilot@postgres:5432/copilot
+      # Built from the same variables and defaults as the postgres service
+      # (#258): overriding POSTGRES_PASSWORD (or the user or database) changes
+      # both sides, instead of leaving the backend on copilot:copilot.
+      DATABASE_URL: postgresql://${POSTGRES_USER:-copilot}:${POSTGRES_PASSWORD:-copilot}@postgres:5432/${POSTGRES_DB:-copilot}
       OLLAMA_BASE_URL: http://host.docker.internal:11434
       DOCS_FOLDER: /workspace
       # The repo's workspace/ folder is the only thing the container can see,
@@ -55,6 +68,15 @@ services:
         condition: service_healthy
     volumes:
       - ../../workspace:/workspace
+    # Least privilege (#258). The server runs as the unprivileged `app` user
+    # (backend/Dockerfile) and needs no Linux capability. Its image is
+    # read-only: it writes only upload staging in /tmp (a tmpfs) and the
+    # bind-mounted /workspace above.
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
 
   frontend:
     platform: linux/arm64
@@ -63,10 +85,15 @@ services:
       dockerfile: Dockerfile
       args:
         VITE_API_URL: http://localhost:8000
+    # The unprivileged nginx image listens on 8080 inside the container
+    # (#258); the host still opens http://localhost:3000.
     ports:
-      - "127.0.0.1:3000:80"
+      - "127.0.0.1:3000:8080"
     depends_on:
       - backend
+    # nginx runs as a non-root user and needs no Linux capability (#258).
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
 
 volumes:
   postgres_data:
