@@ -179,6 +179,17 @@ class ModelStatus(BaseModel):
     present: bool | None
 
 
+class FeatureFlags(BaseModel):
+    """Optional features that are switched on (#256).
+
+    The UI reads these from ``/health`` so it never polls a route that
+    404s because its feature is off. Flags only: no credentials or paths.
+    """
+
+    gmail: bool = False
+    google_drive: bool = False
+
+
 class HealthResponse(BaseModel):
     """Body of ``GET /health``.
 
@@ -214,6 +225,8 @@ class HealthResponse(BaseModel):
     last_background_error: BackgroundErrorInfo | None = None
     degraded: bool = False
     models: list[ModelStatus] = Field(default_factory=list)
+    # Which optional features exist on this server (#256).
+    features: FeatureFlags = Field(default_factory=FeatureFlags)
 
 
 class SourceCreateRequest(BaseModel):
