@@ -47,7 +47,7 @@ Design: `docs/proactive-assistant.md`.
 | Testing | Pytest (+ pytest-asyncio, 90% coverage gate) + a small DeepEval golden set; Vitest + Testing Library on the frontend | TDD + lightweight LLM-as-judge eval |
 | Frontend | React 19 + TypeScript + Vite + Tailwind 4 | Production-grade; industry standard in AU |
 | Infra | Docker Compose (ARM64-aware, Ollama on host) | Single-command local stack; no K8s/Terraform (see ADR-007) |
-| CI/CD | GitHub Actions (`ci-backend.yml`, `ci-frontend.yml`, `security.yml`) | Test workflows run only where they gate a promotion: PRs into `develop`/`main`, when `backend/**` or `frontend/**` changes. Security scans run on every PR (any base) + weekly. No workflow has a `push` trigger: the PR run already tests the merged tree. PRs into a phase branch are gated by the full local checks (#213, #215, #220: the repo is private until 1.0.0 and Actions minutes are metered) |
+| CI/CD | GitHub Actions (`ci-backend.yml`, `ci-frontend.yml`, `security.yml`) | Test workflows run only where they gate a promotion: PRs into `develop`/`main`, when `backend/**` or `frontend/**` changes. Security scans run on every PR (any base) + weekly. No workflow has a `push` trigger: the PR run already tests the merged tree. PRs into a phase branch are gated by the full local checks (#213, #215, #220: the repo is private until the owner makes it public and Actions minutes are metered) |
 
 ***
 
@@ -463,20 +463,22 @@ ADR-009 extends Phase 3 with a second, proactive track (one new external source:
 Cut deliberately (ADR-007): Terraform, Qdrant/BGE-M3 swap, ElevenLabs TTS
 (cloud TTS contradicts local-first; any future voice must be local-only).
 Kubernetes is not a phase — at most a small optional portfolio demo later.
-Current: M8 answer quality and the M3 security P1s shipped in v0.9.0. M9 (the MCP server #172 and agentic
+Current: **v1.0.0 (2026-12-07): the core product is complete.** M9 (the MCP server #172 and agentic
 retrieval #171, off by default: +1 of 42 answers, median answer time 8.5 s → 17.9 s in Medium in-process;
-`docs/evaluation.md`) and M10, the pre-1.0 hardening pass (#251-#260, #264), are done on `phase-7` and go out
-together in the next release. M8 built the instruments first (answer traces #184, a 42-case golden set #168), then contextual
+`docs/evaluation.md`) and M10, the pre-1.0 hardening pass (#251-#260, #264), shipped together in v1.0.0.
+M8 answer quality and the M3 security P1s shipped in v0.9.0. M8 built the instruments first (answer traces #184, a 42-case golden set #168), then contextual
 retrieval (#169) behind a flag that stays off until a measured gain, the admin page (#185) and the citation fix
 the baseline exposed (#234). Cross-encoder reranking (#170) was closed as not needed: the 42-case baseline puts
 every answer chunk in the top five (`docs/evaluation.md`); reopen only if a larger corpus shows otherwise.
 M6 onboarding shipped in v0.8.0 (#41).
-Road to 1.0.0 (owner decision, 2026-12-04: core product first): M8 answer quality, then the M3 security
-P1s (#98, #99), then M9 agentic retrieval and MCP (#171, #172), then one full end-to-end round. Paused until
-after 1.0: the Gmail/Google leftovers of M5 (#153, #142, #147, #131, #144, #84) and M7 desktop notifications
+1.0.0 was cut when the core product was done (owner decision, 2026-12-04: core product first): M8 answer
+quality, the M3 security P1s (#98, #99), M9 agentic retrieval and MCP (#171, #172), the M10 hardening pass and
+one full end-to-end round. Next, after 1.0: the Gmail/Google leftovers of M5 (#153, #142, #147, #131, #144, #84) and M7 desktop notifications
 (#42). They stay experimental and off by default; do not start them without the owner's word.
-Versioning: every milestone release is 0.x; **1.0.0 is reserved for the final product: the core product
-complete as listed above** (`docs/releasing.md`). Never tag an intermediate milestone 1.0.0.
+Versioning: normal Semantic Versioning from 1.0.0 on (`docs/releasing.md`): the HTTP API and documented
+settings are stable, so a breaking change to either needs a major bump; new features are minors, fixes patches.
+The proactive layer (Gmail, Drive, notifications) stays experimental and is not covered by that promise.
+The repository is still private; going public is a separate owner decision.
 
 ***
 
@@ -539,9 +541,10 @@ issue branch ──PR──▶ phase-N ──PR──▶ develop ──PR──�
  (one issue)        (current phase)   (integration)   (released)
 ```
 
-- **Branches:** `main` = released code only (tags `vX.Y.Z`, latest `v0.9.0`). `develop` = integration
+- **Branches:** `main` = released code only (tags `vX.Y.Z`, latest `v1.0.0`). `develop` = integration
   of finished phases. `phase-N` = the current phase. `phase-1` is a frozen snapshot.
-- **Current phase branch: `phase-7`** (milestone M9: agentic retrieval and MCP; cut from `develop` after v0.9.0).
+- **Last phase branch: `phase-7`** (M9: agentic retrieval and MCP, plus M10: pre-1.0 hardening; cut from
+  `develop` after v0.9.0, shipped as v1.0.0). The next milestone gets a new `phase-8` cut from `develop`.
   `phase-6` (M8: answer quality + M3 security P1s, shipped as v0.9.0),
   `phase-5` (M6: onboarding, shipped as v0.8.0), `phase-4` (M5.5: core polish, shipped as v0.7.0),
   `phase-3` (M5: proactive assistant) and `phase-2` (M2–M4) are finished and merged into `develop`.
@@ -552,7 +555,7 @@ issue branch ──PR──▶ phase-N ──PR──▶ develop ──PR──�
 - **Commits** follow Conventional Commits and reference the issue (e.g. `feat: add alembic baseline migration (#29)`).
 - **PRs** say `Closes #N`. GitHub only honours that on `main`; `.github/workflows/close-linked-issues.yml`
   closes the issue when the PR merges into any other branch.
-- **CI and the local gate (#215):** the repo is private until 1.0.0, so Actions minutes are metered. A PR into a
+- **CI and the local gate (#215):** the repo is private until the owner makes it public, so Actions minutes are metered. A PR into a
   phase branch gets only the Security scan from CI. Before merging one, run the full local checks (backend:
   `ruff check`, `ruff format --check`, `mypy`, the whole `pytest` suite; frontend: lint, typecheck, test, build,
   `test:e2e`) and state the results in the PR body. The local gate must run every check the promotion run does:
@@ -577,7 +580,11 @@ issue branch ──PR──▶ phase-N ──PR──▶ develop ──PR──�
 
 **Phase 1 — Foundation: shipped.** Full RAG path works end-to-end (Ollama + pgvector + FastAPI + React); Docker Compose single-command start; CI green. Historical detail lives in CHANGELOG.md and git history — do not duplicate it here.
 
-**M10 — Pre-1.0 hardening: done on `phase-7` (2026-12-07), not yet released.** A review of the whole product
+**v1.0.0 (2026-12-07): the core product is complete.** M9 and M10 below shipped together in it. Final local
+gate on the release branch: 1,632 backend tests (96.33% coverage), 571 Vitest tests, 20 Playwright tests. The
+repository stays private until the owner decides to make it public.
+
+**M10 — Pre-1.0 hardening: shipped (v1.0.0, 2026-12-07).** A review of the whole product
 before it goes public, then one fix per finding: planted instructions in documents are obeyed far less often
 (#252; partial: 1 of 9 in the live re-check, `docs/security.md` T4), answers render document Markdown without
 remote images or disguised links (#253), agentic traces keep no model-written text and the time budget covers
@@ -587,7 +594,7 @@ and watcher races (#259, #260, #264), and these docs (#257). Measured live on th
 API: 40/42 correct with the raw index and 41/42 with the wiki, 4.7-18.0 s median by mode
 (`docs/evaluation.md`, "Performance and accuracy"). Counts in the project tree above.
 
-**M9 — Agentic retrieval and MCP: done on `phase-7`, not yet released.** A read-only MCP server over stdio
+**M9 — Agentic retrieval and MCP: shipped (v1.0.0, 2026-12-07).** A read-only MCP server over stdio
 (#172, off by default) and an agentic "search again" loop (#171, off by default until it pays for its cost).
 
 **M8 — Answer quality + M3 security P1s: shipped (v0.9.0, 2026-12-04).** Every answer records a trace (tier

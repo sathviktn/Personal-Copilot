@@ -6,9 +6,9 @@
 
 Grounded answers with citations, and a plain refusal when your documents don't hold the answer. Everything runs on your machine; nothing leaves it unless you switch on an integration (Gmail, Google Drive) or connect an MCP client.
 
-![Status](https://img.shields.io/badge/version-0.9.0-blue)
+![Status](https://img.shields.io/badge/version-1.0.0-blue)
 ![OKF](https://img.shields.io/badge/wiki%20format-OKF-orange)
-![Milestone](https://img.shields.io/badge/milestone-M10%20pre--1.0%20hardening-brightgreen)
+![Milestone](https://img.shields.io/badge/core%20product-complete-brightgreen)
 [![Backend CI](https://github.com/sathviktn/personal-copilot/actions/workflows/ci-backend.yml/badge.svg?branch=develop&event=pull_request)](https://github.com/sathviktn/personal-copilot/actions/workflows/ci-backend.yml)
 [![Frontend CI](https://github.com/sathviktn/personal-copilot/actions/workflows/ci-frontend.yml/badge.svg?branch=develop&event=pull_request)](https://github.com/sathviktn/personal-copilot/actions/workflows/ci-frontend.yml)
 [![Security](https://github.com/sathviktn/personal-copilot/actions/workflows/security.yml/badge.svg)](https://github.com/sathviktn/personal-copilot/actions/workflows/security.yml)
@@ -356,8 +356,8 @@ Deliberately collapsed from six phases to three after an architecture review ([A
 | **M5.5 — Core polish** | Answers in seconds (hidden thinking off), streamed over SSE; one citation per file; collapsible sidebar; token-gated admin API | ✅ shipped (v0.7.0) |
 | **M6 — Onboarding** | `make setup` with a hardware tier, Compose from a fresh clone, first-run guide, Indexed files view | ✅ shipped (v0.8.0) |
 | **M8 — Answer quality + security** | Answer traces and an admin page, a 42-case golden set as the regression gate, multi-file citations; the API refuses cross-origin writes, foreign hosts and oversized uploads | ✅ shipped (v0.9.0) |
-| **M9 — Agentic retrieval and MCP** | Read-only MCP server for other assistants; an opt-in "search again" loop | ✅ done, next release |
-| **M10 — Pre-1.0 hardening** | Prompt-injection and Markdown hardening, source/watcher races, clean-up, live [performance numbers](docs/evaluation.md#performance-and-accuracy-live-api-final-code-2026-12-07) | ✅ done, next release |
+| **M9 — Agentic retrieval and MCP** | Read-only MCP server for other assistants; an opt-in "search again" loop | ✅ shipped (v1.0.0) |
+| **M10 — Pre-1.0 hardening** | Prompt-injection and Markdown hardening, source/watcher races, clean-up, live [performance numbers](docs/evaluation.md#performance-and-accuracy-live-api-final-code-2026-12-07) | ✅ shipped (v1.0.0) |
 
 Cut on purpose: Terraform, Qdrant/BGE-M3 migration, ElevenLabs TTS (cloud TTS contradicts local-first; any future voice will be local-only). Kubernetes survives only as a possible one-weekend portfolio demo, never a phase.
 
