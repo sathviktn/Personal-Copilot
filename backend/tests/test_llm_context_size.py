@@ -16,6 +16,7 @@ from typing import Any
 
 import pytest
 from langchain_core.documents import Document
+from langchain_core.messages import HumanMessage
 
 from app.core.config import Settings, settings
 from app.services import fact_extractor, wiki_compiler
@@ -86,7 +87,9 @@ async def test_wiki_compiler_uses_the_shared_num_ctx(
     chat_model, constructed = _recording_chat_model()
     monkeypatch.setattr(wiki_compiler, "ChatOllama", chat_model)
 
-    await wiki_compiler.OllamaWikiLLM().ainvoke("Summarise this file.")
+    await wiki_compiler.OllamaWikiLLM().ainvoke(
+        [HumanMessage(content="Summarise this file.")]
+    )
 
     assert constructed[0]["num_ctx"] == PINNED_NUM_CTX
 
