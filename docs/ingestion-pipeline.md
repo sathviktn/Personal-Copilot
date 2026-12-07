@@ -20,7 +20,7 @@ flowchart LR
 
 ## `IngestService.ingest_folder(folder_path, source_type) -> dict`
 
-Async. Walks the vault, chunks every supported file, embeds in a single batch call to Ollama, then in **one transaction** deletes every existing row whose `file_path` is in the touched set and inserts the freshly-chunked rows. This makes re-ingestion idempotent — running it twice on an unchanged vault yields the same row count.
+Async. Walks the folder and ingests every supported file on its own, `INGEST_CONCURRENCY` files at a time (default 4). For each file it loads, chunks, embeds the chunks in batches through Ollama, then in **one transaction per file** deletes that file's existing rows (same path, namespace and owning source) and inserts the new ones. One file failing does not undo the others, and re-ingestion is idempotent: running it twice on an unchanged folder yields the same row count.
 
 Returned shape:
 ```python
@@ -113,7 +113,7 @@ Splits with `RecursiveCharacterTextSplitter(chunk_size=settings.chunk_size, chun
 | Field | Value | Source |
 |---|---|---|
 | `file_path` | input `metadata["source"]` (vault-relative path) | from connector |
-| `page_number` | `metadata["page"] + 1` if int else `1` (PyPDFLoader is 0-indexed) | from loader |
+| `page_number` | `metadata["page"] + 1` if int else `1` (`PdfLoader` and `PptxLoader` count from 0) | from loader |
 | `chunk_index` | sequential int per file, starting at 0 | computed |
 | `indexed_at` | UTC `datetime` snapshot taken once per call | computed |
 | `source_type` | connector id such as `"local"` / `"google_drive"` | argument |
