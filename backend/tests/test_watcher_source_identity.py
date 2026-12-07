@@ -237,3 +237,38 @@ async def test_start_up_reconcile_skips_a_busy_source(
 
     assert await watcher_api._reconcile_watched_folder(docs.resolve()) == []
     assert {p for p, _, _ in await _rows(source_id=source_id)} == {"a.md", "b.md"}
+
+
+async def test_change_skipped_during_a_sync_is_indexed_after_it_ends(
+    client: TestClient, tmp_path: Path
+) -> None:
+    """#264: the poll loop retries a change the busy source skipped, so it is
+    indexed once the sync is over, with no further edit to the file."""
+    import os
+
+    import app.api.sources as sources_api
+    import app.api.watcher as watcher_api
+    from app.services.watcher import WatcherService
+
+    docs, probe = _docs_with_probe(tmp_path)
+    source_id = await _add_and_sync(client, "Probe", probe)
+    watched = docs.resolve()
+    service = WatcherService(
+        folder_path=watched,
+        on_batch=lambda paths: watcher_api._watcher_ingest(paths, watched),
+        debounce_seconds=0,
+    )
+    service.start()
+    # A sync of the source is running and has already read garage.md.
+    sources_api._progress_store(source_id).reset(state="running")
+    garage = probe / "garage.md"
+    garage.write_text(NEW, encoding="utf-8")
+    os.utime(garage, (1, 1))  # a different mtime from the snapshot
+
+    await service.poll_once()
+    assert await _rows() == [("garage.md", source_id, OLD)]
+
+    sources_api._source_progress.pop(source_id)  # the sync ended
+    await service.poll_once()
+
+    assert await _rows() == [("garage.md", source_id, NEW)]

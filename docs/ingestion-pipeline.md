@@ -69,9 +69,12 @@ inside it (with Compose, `/workspace` is the mount and a source is
 - **Nested sources:** the innermost source folder wins. The outer source's
   own copy of that file (a sync of the outer folder indexes everything under
   it) is refreshed by the outer source's next sync.
-- **Source busy:** while the owning source syncs or is being deleted, the event
-  is skipped; the running sync picks the file up, and a deleted source must not
-  get rows back. While the watcher writes, it holds the same per-source claim
+- **Source busy:** while the owning source syncs or is being deleted, nothing
+  is written beside that job (a deleted source must not get rows back). The
+  path stays pending and is retried after the next quiet period, on a later
+  poll (#264): the sync may already have read the old text. Once the sync
+  ends the retry indexes the change; once a deleted source is gone, the retry
+  routes the file afresh (another source, or none). While the watcher writes, it holds the same per-source claim
   (`watching`), so `DELETE /sources/{id}` and a manual sync answer `409` for
   that moment and the admin guard counts it as a source sync.
 - **In no source:** unchanged behaviour. The file is indexed relative to the
