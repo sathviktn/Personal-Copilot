@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 import type { SourceSummary } from "../api/client";
+import { countOf } from "../text";
 import type { BadgeTone } from "./ui/styles";
 import { badgeClass, buttonClass, cardClass, cx, iconButtonClass, inputClass } from "./ui/styles";
 
@@ -192,7 +193,7 @@ export function SourcesPanel({
               </p>
               {source.status === "done" && (
                 <p className="tabular font-mono text-xs text-text-muted">
-                  {source.documents} file{source.documents === 1 ? "" : "s"} ·{" "}
+                  {countOf(source.documents, "file")} ·{" "}
                   {source.chunks} chunks
                 </p>
               )}

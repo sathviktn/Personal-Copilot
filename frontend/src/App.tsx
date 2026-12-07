@@ -73,7 +73,7 @@ import { useArtifactPane } from "./hooks/useArtifactPane";
 import { useChat } from "./hooks/useChat";
 import { useFirstRun } from "./hooks/useFirstRun";
 import { useGmail } from "./hooks/useGmail";
-import { GOOGLE_DRIVE_ENABLED, useGoogleDrive } from "./hooks/useGoogleDrive";
+import { useGoogleDrive } from "./hooks/useGoogleDrive";
 import { useHealth } from "./hooks/useHealth";
 import { useKnowledge } from "./hooks/useKnowledge";
 import { useReminders } from "./hooks/useReminders";
@@ -100,6 +100,10 @@ function App() {
   const sidebar = useSidebarCollapsed();
 
   const health = useHealth();
+  // Optional integrations follow the backend's own switches (#256): while a
+  // flag is off (or /health has not answered yet) its hooks send nothing.
+  const gmailEnabled = health?.features?.gmail === true;
+  const driveEnabled = health?.features?.google_drive === true;
   const { settings, saveSettings, toggleTheme } = useSettings();
   const chat = useChat();
   const toasts = useToasts();
@@ -108,12 +112,11 @@ function App() {
   const sources = useSources(toasts.pushToast, knowledge.refresh);
   // Polls from the shell (not from the panel) so the sidebar badge stays
   // current while the user is in chat.
-  const reminders = useReminders(toasts.pushToast);
-  // Only the enabled/disabled signal is used here: a 404 from
-  // `/gmail/status` means GMAIL_ENABLED=false, so Upcoming is hidden. Before
-  // the first answer (or while the backend is down) `status` is null too,
-  // which keeps the experimental feature out of sight until it's confirmed.
-  const gmail = useGmail(toasts.pushToast);
+  const reminders = useReminders(toasts.pushToast, gmailEnabled);
+  // The one Gmail instance (#256): Settings → Gmail card reads it too. Here
+  // only "is there a status" is used: Upcoming stays hidden until Gmail is
+  // on and has answered, keeping the experimental feature out of sight.
+  const gmail = useGmail(toasts.pushToast, gmailEnabled);
   const upcomingEnabled = gmail.status !== null;
   // Mirrored from the shared IngestPanel for the first-run guide (#207).
   const [ingestStatus, setIngestStatus] = useState<IngestStatus | null>(null);
@@ -131,7 +134,7 @@ function App() {
     setIngestMenuOpen(false);
     setEmptyUploadMenuOpen(false);
     artifactPane.setOpen(true);
-  });
+  }, driveEnabled);
 
   // The index isn't polled: if it failed to load (backend or database down),
   // re-read it once health says the database is back, so the first-run
@@ -220,10 +223,11 @@ function App() {
             conversations={chat.conversations}
             activeId={chat.activeId}
             view={view}
-            googleDriveEnabled={GOOGLE_DRIVE_ENABLED}
+            googleDriveEnabled={driveEnabled}
             onToggleTheme={toggleTheme}
             onNewChat={handleNewChat}
             onOpenGoogleDrive={drive.openModal}
+            googleDrive={driveEnabled ? drive : undefined}
             onSelectConversation={handleSelectConversation}
             onDeleteConversation={(id) => void chat.deleteConversation(id)}
             onToggleSettings={() => showView(view === "settings" ? "chat" : "settings")}
@@ -274,7 +278,7 @@ function App() {
               settings={settings}
               onSave={saveSettings}
               onClose={() => setView("chat")}
-              onToast={toasts.pushToast}
+              gmail={gmail}
             />
           )}
           {view === "sources" && (
@@ -282,7 +286,7 @@ function App() {
               sources={sources.sources}
               loading={sources.loading}
               error={sources.error}
-              googleDriveEnabled={GOOGLE_DRIVE_ENABLED}
+              googleDriveEnabled={driveEnabled}
               onAdd={sources.addSource}
               onSync={(id) => void sources.syncSource(id)}
               onDelete={(id) => void sources.deleteSource(id)}
@@ -315,7 +319,7 @@ function App() {
               scrollRef={chat.scrollRef}
               ingestMenuOpen={ingestMenuOpen}
               emptyUploadMenuOpen={emptyUploadMenuOpen}
-              googleDriveEnabled={GOOGLE_DRIVE_ENABLED}
+              googleDriveEnabled={driveEnabled}
               ingestPanelRef={ingestPanelRef}
               onInputChange={chat.setInput}
               onModeChange={chat.setMode}
@@ -355,7 +359,7 @@ function App() {
           chunkSize={settings.chunkSize}
           chunkOverlap={settings.chunkOverlap}
         />
-        {GOOGLE_DRIVE_ENABLED && (
+        {driveEnabled && (
           <GoogleDriveModal
             open={drive.modalOpen}
             status={drive.status}

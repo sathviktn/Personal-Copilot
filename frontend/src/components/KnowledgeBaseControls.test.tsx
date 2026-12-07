@@ -13,6 +13,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { api } from "../api/client";
 import type { WatcherStatus, WikiStatus } from "../api/client";
+import { IDLE_POLL_INTERVAL_MS } from "../polling";
 import { KnowledgeBaseControls } from "./KnowledgeBaseControls";
 
 const wikiStatus: WikiStatus = {
@@ -120,14 +121,93 @@ describe("KnowledgeBaseControls", () => {
 
     render(<KnowledgeBaseControls />);
 
-    await vi.advanceTimersByTimeAsync(3000);
+    await vi.advanceTimersByTimeAsync(IDLE_POLL_INTERVAL_MS);
 
     expect(api.wikiStatus).toHaveBeenCalledTimes(1);
 
     await Promise.resolve(resolveWikiStatus(wikiStatus));
-    await vi.advanceTimersByTimeAsync(3000);
+    await vi.advanceTimersByTimeAsync(IDLE_POLL_INTERVAL_MS);
 
     expect(api.wikiStatus).toHaveBeenCalledTimes(2);
+  });
+
+  describe("idle network hygiene (#256)", () => {
+    it("polls every 3 s while a wiki compile runs and every 30 s when idle", async () => {
+      vi.useFakeTimers();
+      const wiki = vi
+        .spyOn(api, "wikiStatus")
+        .mockResolvedValueOnce({ ...wikiStatus, state: "running" })
+        .mockResolvedValue(wikiStatus);
+      vi.spyOn(api, "watcherStatus").mockResolvedValue(watcherStatus);
+
+      render(<KnowledgeBaseControls />);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(wiki).toHaveBeenCalledTimes(1);
+
+      // Compile running: the next poll comes 3 s later.
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(wiki).toHaveBeenCalledTimes(2);
+
+      // Now idle: nothing for almost 30 s, then one poll.
+      await vi.advanceTimersByTimeAsync(IDLE_POLL_INTERVAL_MS - 1);
+      expect(wiki).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(wiki).toHaveBeenCalledTimes(3);
+    });
+
+    it("polls fast while the watcher keeps reporting new file events", async () => {
+      vi.useFakeTimers();
+      vi.spyOn(api, "wikiStatus").mockResolvedValue(wikiStatus);
+      const watcher = vi
+        .spyOn(api, "watcherStatus")
+        .mockResolvedValueOnce({ ...watcherStatus, state: "running", last_event_path: "a.md" })
+        .mockResolvedValueOnce({ ...watcherStatus, state: "running", last_event_path: "b.md" })
+        .mockResolvedValue({ ...watcherStatus, state: "running", last_event_path: "b.md" });
+
+      render(<KnowledgeBaseControls />);
+      await vi.advanceTimersByTimeAsync(0);
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(watcher).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(watcher).toHaveBeenCalledTimes(3);
+
+      // Same event path twice in a row: the watcher is quiet, so slow down.
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(watcher).toHaveBeenCalledTimes(3);
+    });
+  });
+
+  describe("Google Drive (#256: one connect flow)", () => {
+    it("shows the Drive button only when the shell passes the Drive flow, and uses it", async () => {
+      vi.spyOn(api, "wikiStatus").mockResolvedValue(wikiStatus);
+      vi.spyOn(api, "watcherStatus").mockResolvedValue(watcherStatus);
+      const connect = vi.fn(async () => undefined);
+      const open = vi.spyOn(window, "open");
+
+      render(
+        <KnowledgeBaseControls googleDrive={{ connect, busy: null, error: null }} />,
+      );
+
+      await userEvent.click(
+        await screen.findByRole("button", { name: /Connect Google Drive/ }),
+      );
+      expect(connect).toHaveBeenCalledTimes(1);
+      // The panel no longer opens its own window: the shared flow does.
+      expect(open).not.toHaveBeenCalled();
+    });
+
+    it("shows the Drive flow's error under the panel", async () => {
+      vi.spyOn(api, "wikiStatus").mockResolvedValue(wikiStatus);
+      vi.spyOn(api, "watcherStatus").mockResolvedValue(watcherStatus);
+
+      render(
+        <KnowledgeBaseControls
+          googleDrive={{ connect: vi.fn(), busy: null, error: "Popup blocker blocked the connection window." }}
+        />,
+      );
+
+      expect(await screen.findByText(/Popup blocker blocked/)).toBeVisible();
+    });
   });
 
   it("hints next to Compile wiki when raw documents changed since the last compile (#52)", async () => {

@@ -62,10 +62,14 @@ EXTENSION_BODY = (
 
 
 @pytest.fixture
-def client(require_db) -> Iterator[TestClient]:
-    """App client whose planner reports the fixed ``NOW``."""
+def client(require_db, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
+    """App client with Gmail on, whose planner reports the fixed ``NOW``."""
     from app.api import reminders
+    from app.core.config import settings
     from app.main import app
+
+    # Reminders only exist through Gmail; the routes 404 while it is off (#256).
+    monkeypatch.setattr(settings, "gmail_enabled", True)
 
     app.dependency_overrides[reminders.get_planner] = lambda: ReminderPlanner(
         clock=lambda: NOW

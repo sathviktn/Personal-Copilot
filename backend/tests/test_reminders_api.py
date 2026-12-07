@@ -37,10 +37,14 @@ PREFIX = "msg-api79-"
 
 
 @pytest.fixture
-def client(require_db) -> Iterator[TestClient]:
-    """App client whose planner reports the fixed ``NOW``."""
+def client(require_db, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
+    """App client with Gmail on, whose planner reports the fixed ``NOW``."""
     from app.api import reminders
+    from app.core.config import settings
     from app.main import app
+
+    # Reminders only exist through Gmail; the routes 404 while it is off.
+    monkeypatch.setattr(settings, "gmail_enabled", True)
 
     app.dependency_overrides[reminders.get_planner] = lambda: ReminderPlanner(
         clock=lambda: NOW
@@ -598,3 +602,24 @@ async def test_seed_helper_rows_are_visible(require_db) -> None:
             select(ReminderRecord.id).where(ReminderRecord.id == rid)
         )
     assert found == rid
+
+
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [("get", "/reminders"), ("patch", f"/reminders/{uuid4()}")],
+)
+def test_reminder_routes_404_while_gmail_is_off(
+    require_db, monkeypatch: pytest.MonkeyPatch, method: str, path: str
+) -> None:
+    """Like ``/gmail/*`` (#256): with Gmail off there are no reminders to
+    show, the UI no longer asks, and the routes do not exist."""
+    from app.core.config import settings
+    from app.main import app
+
+    monkeypatch.setattr(settings, "gmail_enabled", False)
+    kwargs: dict[str, Any] = {"json": {"action": "done"}} if method == "patch" else {}
+
+    response = getattr(TestClient(app), method)(path, **kwargs)
+
+    assert response.status_code == 404
+    assert "disabled" in response.json()["detail"]  # not "reminder not found"

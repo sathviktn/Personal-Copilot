@@ -30,9 +30,9 @@
  * page never branches on the theme for colour; the Sun/Moon icons are fixed
  * labels for the two options, not a reflection of the current theme.
  */
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { ArrowLeft, Moon, Settings, Sun } from "lucide-react";
-import type { GmailToast } from "../hooks/useGmail";
+import type { UseGmailResult } from "../hooks/useGmail";
 import { useIngestDefaults } from "../hooks/useIngestDefaults";
 import type { ChunkDefaults } from "../hooks/useIngestDefaults";
 import { GmailCard } from "./GmailCard";
@@ -61,8 +61,8 @@ interface SettingsPageProps {
   onSave: (next: AppSettings) => void;
   /** Called when the user clicks Back. Parent switches view to "chat". */
   onClose: () => void;
-  /** Shell toast callback, used by the Gmail card to report outcomes. */
-  onToast: GmailToast;
+  /** The shell's one Gmail instance (#256), shown by the Gmail card. */
+  gmail: UseGmailResult;
 }
 
 /**
@@ -212,7 +212,7 @@ function defaultPlaceholder(value: number | undefined): string {
 const SECTION_HEADING = "text-xs font-medium text-text-muted";
 
 /** Settings page shell with section layout and Save / Back controls. */
-export function SettingsPage({ settings, onSave, onClose, onToast }: SettingsPageProps) {
+export function SettingsPage({ settings, onSave, onClose, gmail }: SettingsPageProps) {
   const defaults = useIngestDefaults();
   const appearanceHeadingId = useId();
   const ingestionHeadingId = useId();
@@ -222,6 +222,15 @@ export function SettingsPage({ settings, onSave, onClose, onToast }: SettingsPag
     theme: settings.theme,
   });
   const [saved, setSaved] = useState(false);
+  // The "Saved" hint's timer; cleared on unmount so a page closed within
+  // two seconds of Save leaves nothing behind (#256).
+  const savedTimer = useRef<number | null>(null);
+  useEffect(
+    () => () => {
+      if (savedTimer.current !== null) window.clearTimeout(savedTimer.current);
+    },
+    [],
+  );
 
   function handleSave() {
     const next: AppSettings = { ...normalizeChunkDraft(draft, defaults), theme: draft.theme };
@@ -232,7 +241,8 @@ export function SettingsPage({ settings, onSave, onClose, onToast }: SettingsPag
       theme: next.theme,
     });
     setSaved(true);
-    setTimeout(() => setSaved(false), 2000);
+    if (savedTimer.current !== null) window.clearTimeout(savedTimer.current);
+    savedTimer.current = window.setTimeout(() => setSaved(false), 2000);
   }
 
   // Dirty = the form differs from what is stored; normalisation (clamping,
@@ -319,7 +329,7 @@ export function SettingsPage({ settings, onSave, onClose, onToast }: SettingsPag
                 Actions here apply right away.
               </p>
             </div>
-            <GmailCard onToast={onToast} />
+            <GmailCard gmail={gmail} />
           </section>
 
         </div>

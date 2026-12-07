@@ -21,8 +21,9 @@
  *   one that is gone (deleted and re-synced, #175) closes.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ApiError, knowledgeApi } from "../api/client";
+import { knowledgeApi } from "../api/client";
 import type { KnowledgeFile, KnowledgePassage, KnowledgeSummary } from "../api/client";
+import { errorMessage } from "../text";
 
 /** Passages fetched per page ("Load more" asks for the next this many). */
 export const PASSAGES_PAGE_SIZE = 20;
@@ -59,10 +60,6 @@ function fetchIndex() {
   return Promise.all([knowledgeApi.summary(), knowledgeApi.listFiles()]);
 }
 
-/** FastAPI's `detail` when there is one, else `fallback`. */
-function messageOf(err: unknown, fallback: string): string {
-  return err instanceof ApiError ? err.message : fallback;
-}
 
 /** Own the Indexed files view: summary, list, and one file's passages. */
 export function useKnowledge(): UseKnowledgeResult {
@@ -92,7 +89,7 @@ export function useKnowledge(): UseKnowledgeResult {
       setPassages((prev) => (offset === 0 ? page.passages : [...prev, ...page.passages]));
       setPassagesTotal(page.total);
     } catch (err) {
-      if (current()) setPassagesError(messageOf(err, PASSAGES_ERROR));
+      if (current()) setPassagesError(errorMessage(err, PASSAGES_ERROR));
     } finally {
       if (current()) setPassagesLoading(false);
     }

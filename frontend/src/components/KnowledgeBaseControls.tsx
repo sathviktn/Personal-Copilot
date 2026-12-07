@@ -14,6 +14,15 @@
  * each time a compile this panel saw running stops, and the shell uses it
  * to refresh that view (no second poll loop).
  *
+ * Polling (#256): every 3 s only while something is happening (a wiki
+ * compile runs, or the watcher reported a new file since the last poll);
+ * otherwise every 30 s, and not at all while the tab is hidden. An action
+ * button refreshes at once, so a compile started here shows "running"
+ * without waiting for the slow tick.
+ *
+ * Google Drive: the panel has no connect flow of its own. When Drive is on,
+ * the shell passes the one shared flow (`useGoogleDrive`) as `googleDrive`.
+ *
  * Visual weight: the panel is a light block under a top border, not a
  * filled card. Compile wiki and Start watcher are small `secondary` buttons
  * (the sidebar's only primary action is New chat); colours are theme tokens.
@@ -28,15 +37,26 @@ import {
   RefreshCw,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { api, ApiError } from "../api/client";
+import { api } from "../api/client";
 import type { WatcherStatus, WikiStatus } from "../api/client";
-import { startSequentialPolling } from "../polling";
+import { IDLE_POLL_INTERVAL_MS, startSequentialPolling } from "../polling";
+import { errorMessage } from "../text";
 import { badgeClass, buttonClass, cardClass, cx, iconButtonClass } from "./ui/styles";
 
-const POLL_INTERVAL_MS = 3000;
+/** Poll interval while a compile runs or the watcher is seeing changes. */
+const ACTIVE_POLL_INTERVAL_MS = 3000;
 /** Shown when the wiki/watcher status endpoints can't be reached. */
 const STATUS_UNAVAILABLE = "Knowledge base status unavailable";
-const GOOGLE_DRIVE_ENABLED = import.meta.env.VITE_ENABLE_GOOGLE_DRIVE === "true";
+
+/** The slice of the shared Drive flow (`useGoogleDrive`) this panel uses. */
+export interface KnowledgeBaseDrive {
+  /** Start the OAuth flow (the one shared popup flow, `authWindow.ts`). */
+  connect: () => void | Promise<void>;
+  /** `"connect"` while the flow is starting; disables the button. */
+  busy: string | null;
+  /** The Drive flow's last error, shown with the panel's own errors. */
+  error: string | null;
+}
 
 /** Render a short error/status string without growing the sidebar. */
 function compactStatus(error: string | null, fallback: string): string {
@@ -54,6 +74,8 @@ export interface KnowledgeBaseControlsProps {
   indexedFilesActive?: boolean;
   /** Called once each time a wiki compile seen running has finished. */
   onWikiFinished?: () => void;
+  /** The shared Drive flow; the Drive section is shown only when given. */
+  googleDrive?: KnowledgeBaseDrive;
 }
 
 /** Sidebar widget for watcher and wiki compiler lifecycle controls. */
@@ -62,14 +84,19 @@ export function KnowledgeBaseControls({
   onOpenIndexedFiles,
   indexedFilesActive = false,
   onWikiFinished,
+  googleDrive,
 }: KnowledgeBaseControlsProps) {
   const [wiki, setWiki] = useState<WikiStatus | null>(null);
   const [watcher, setWatcher] = useState<WatcherStatus | null>(null);
-  const [busy, setBusy] = useState<"wiki" | "watcher" | "google_drive" | null>(null);
+  const [busy, setBusy] = useState<"wiki" | "watcher" | null>(null);
   const [error, setError] = useState<string | null>(null);
   // Last wiki state seen, to spot running -> anything else. Refs: the poll
   // loop below captured the first render, so it must read current values.
   const lastWikiState = useRef<WikiStatus["state"] | null>(null);
+  // Fast polling is earned per poll: a running compile, or a watcher event
+  // path that changed since the previous poll (#256).
+  const lastEventPath = useRef<string | null>(null);
+  const active = useRef(false);
   const onWikiFinishedRef = useRef(onWikiFinished);
   useEffect(() => {
     onWikiFinishedRef.current = onWikiFinished;
@@ -84,6 +111,15 @@ export function KnowledgeBaseControls({
     setWiki(status);
   }
 
+  /** Store a watcher status and note whether it saw a new file event. */
+  function applyWatcher(status: WatcherStatus, wikiState: WikiStatus["state"]) {
+    const newEvent =
+      status.last_event_path !== null && status.last_event_path !== lastEventPath.current;
+    lastEventPath.current = status.last_event_path;
+    active.current = wikiState === "running" || newEvent;
+    setWatcher(status);
+  }
+
   async function refresh() {
     try {
       const [wikiStatus, watcherStatus] = await Promise.all([
@@ -91,7 +127,7 @@ export function KnowledgeBaseControls({
         api.watcherStatus(),
       ]);
       applyWiki(wikiStatus);
-      setWatcher(watcherStatus);
+      applyWatcher(watcherStatus, wikiStatus.state);
       setError(null);
     } catch {
       setError(STATUS_UNAVAILABLE);
@@ -108,14 +144,16 @@ export function KnowledgeBaseControls({
         ]);
         if (!cancelled) {
           applyWiki(wikiStatus);
-          setWatcher(watcherStatus);
+          applyWatcher(watcherStatus, wikiStatus.state);
           setError(null);
         }
       } catch {
         if (!cancelled) setError(STATUS_UNAVAILABLE);
       }
     }
-    const stopPolling = startSequentialPolling(safeRefresh, POLL_INTERVAL_MS);
+    const stopPolling = startSequentialPolling(safeRefresh, () =>
+      active.current ? ACTIVE_POLL_INTERVAL_MS : IDLE_POLL_INTERVAL_MS,
+    );
     return () => {
       cancelled = true;
       stopPolling();
@@ -131,38 +169,7 @@ export function KnowledgeBaseControls({
       if (action === "watch-stop") await api.stopWatcher();
       await refresh();
     } catch (err) {
-      setError(
-        err instanceof ApiError
-          ? err.message
-          : err instanceof Error
-            ? err.message
-            : "Action failed",
-      );
-    } finally {
-      setBusy(null);
-    }
-  }
-
-  async function connectGoogleDrive() {
-    const popup = window.open("about:blank", "_blank", "noopener,noreferrer");
-    if (!popup) {
-      setError("Popup blocker blocked the connection window.");
-      return;
-    }
-    setBusy("google_drive");
-    setError(null);
-    try {
-      const { authorization_url } = await api.googleDriveAuthUrl();
-      popup.location.href = authorization_url;
-    } catch (err) {
-      popup.close();
-      setError(
-        err instanceof ApiError
-          ? err.message
-          : err instanceof Error
-            ? err.message
-            : "Google Drive action failed",
-      );
+      setError(errorMessage(err, "Action failed"));
     } finally {
       setBusy(null);
     }
@@ -252,18 +259,18 @@ export function KnowledgeBaseControls({
           </p>
         )}
 
-        {GOOGLE_DRIVE_ENABLED && (
+        {googleDrive && (
           <div className="space-y-2 rounded-md border border-border p-2">
             <div className="flex items-center justify-between">
               <p className="text-[11px] font-medium text-text">Google Drive</p>
             </div>
             <button
               type="button"
-              onClick={connectGoogleDrive}
-              disabled={busy === "google_drive"}
+              onClick={() => void googleDrive.connect()}
+              disabled={googleDrive.busy === "connect"}
               className={cx(buttonClass("secondary", "sm"), "w-full")}
             >
-              {busy === "google_drive" ? (
+              {googleDrive.busy === "connect" ? (
                 <Loader2 size={14} className="animate-spin" aria-hidden="true" />
               ) : (
                 <Link2 size={14} aria-hidden="true" />
@@ -283,9 +290,12 @@ export function KnowledgeBaseControls({
           Watcher:{" "}
           <span className={badgeClass(statusTone(watcher?.state))}>{watcher?.state ?? "checking"}</span>
         </p>
-        {(error || wiki?.error || watcher?.error) && (
+        {(error || wiki?.error || watcher?.error || googleDrive?.error) && (
           <p className="text-danger">
-            {compactStatus(error ?? wiki?.error ?? watcher?.error ?? null, "")}
+            {compactStatus(
+              error ?? wiki?.error ?? watcher?.error ?? googleDrive?.error ?? null,
+              "",
+            )}
           </p>
         )}
       </div>

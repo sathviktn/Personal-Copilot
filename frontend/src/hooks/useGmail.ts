@@ -9,21 +9,25 @@
  * - **Status is polled sequentially** (see `polling.ts`) and re-probed when
  *   the window regains focus — the OAuth consent happens in another tab, so
  *   coming back should show "Connected" without waiting for the next tick.
- * - **The OAuth tab is opened synchronously** inside the click (popup
- *   blockers), *without* `noopener` — that flag makes `window.open` return
- *   `null`, so the URL could never be set — and then `opener` is cut by hand
- *   so the Google tab cannot script this one.
+ * - **Off means silent (#256).** The shell reads `features.gmail` from
+ *   `/health` and passes it as `enabled`; while false the hook makes no
+ *   request and adds no focus listener, and reports `disabled`.
+ * - **One instance.** The shell owns the only `useGmail`; the Settings card
+ *   receives it as a prop, so one status poll serves both.
+ * - **The OAuth tab** goes through the shared popup flow (`authWindow.ts`).
  * - Results surface as toasts through the shell's `useToasts`, the same
  *   stack the Sources panel uses.
  */
 import { useCallback, useEffect, useState } from "react";
 import { api, ApiError } from "../api/client";
 import type { GmailDisconnectResponse, GmailStatus } from "../api/client";
+import { openAuthWindow, PopupBlockedError } from "../authWindow";
 import type { Toast } from "./useToasts";
-import { startSequentialPolling } from "../polling";
+import { IDLE_POLL_INTERVAL_MS, startSequentialPolling } from "../polling";
+import { errorMessage } from "../text";
 
-/** How often to re-probe Gmail status while the Settings page is open. */
-const GMAIL_STATUS_INTERVAL_MS = 30_000;
+/** How often to re-probe Gmail status (the shared idle cadence). */
+const GMAIL_STATUS_INTERVAL_MS = IDLE_POLL_INTERVAL_MS;
 
 /** Toast callback shape (matches `useToasts().pushToast`). */
 export type GmailToast = (message: string, tone?: Toast["tone"]) => void;
@@ -48,11 +52,6 @@ export interface UseGmailResult {
   disconnect: () => Promise<void>;
 }
 
-/** Normalise unknown errors to a user-facing message with a fallback. */
-function gmailErrorMessage(err: unknown, fallback: string): string {
-  return err instanceof Error && err.message ? err.message : fallback;
-}
-
 /** User-facing summary of a `DELETE /gmail` result, plus its toast tone. */
 export function disconnectToast(
   result: GmailDisconnectResponse,
@@ -74,29 +73,32 @@ export function disconnectToast(
  *
  * Args:
  *   onToast: Shell toast callback used to report action outcomes.
+ *   enabled: `features.gmail` from `/health`. False: no request at all.
  */
-export function useGmail(onToast: GmailToast): UseGmailResult {
+export function useGmail(onToast: GmailToast, enabled = true): UseGmailResult {
   const [status, setStatus] = useState<GmailStatus | null>(null);
-  const [disabled, setDisabled] = useState(false);
+  const [probed404, setProbed404] = useState(false);
+  const disabled = !enabled || probed404;
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<GmailBusy>(null);
 
   const refresh = useCallback(async () => {
     try {
       setStatus(await api.gmailStatus());
-      setDisabled(false);
+      setProbed404(false);
       setError(null);
     } catch (err) {
       if (err instanceof ApiError && err.status === 404) {
-        setDisabled(true);
+        setProbed404(true);
         setStatus(null);
         return;
       }
-      setError(gmailErrorMessage(err, "Gmail status unavailable"));
+      setError(errorMessage(err, "Gmail status unavailable"));
     }
   }, []);
 
   useEffect(() => {
+    if (!enabled) return;
     const stopPolling = startSequentialPolling(refresh, GMAIL_STATUS_INTERVAL_MS);
     const onFocus = () => void refresh();
     window.addEventListener("focus", onFocus);
@@ -104,24 +106,21 @@ export function useGmail(onToast: GmailToast): UseGmailResult {
       stopPolling();
       window.removeEventListener("focus", onFocus);
     };
-  }, [refresh]);
+  }, [refresh, enabled]);
 
   async function connect() {
-    // Synchronous open inside the click handler; see the module docstring.
-    const popup = window.open("about:blank", "_blank");
-    if (!popup) {
-      setError("Popup blocker blocked the Gmail connection window.");
-      return;
-    }
-    popup.opener = null;
+    if (!enabled) return;
     setBusy("connect");
     setError(null);
     try {
-      const { authorization_url } = await api.gmailAuthUrl();
-      popup.location.href = authorization_url;
+      // Opens the tab before its first await, inside the click (popup blockers).
+      await openAuthWindow(async () => (await api.gmailAuthUrl()).authorization_url);
     } catch (err) {
-      popup.close();
-      setError(gmailErrorMessage(err, "Gmail connection failed"));
+      setError(
+        err instanceof PopupBlockedError
+          ? "Popup blocker blocked the Gmail connection window."
+          : errorMessage(err, "Gmail connection failed"),
+      );
     } finally {
       setBusy(null);
     }
@@ -140,7 +139,7 @@ export function useGmail(onToast: GmailToast): UseGmailResult {
         const notConnected = /not connected/i.test(err.message);
         onToast(notConnected ? "Gmail is not connected" : "A Gmail sync is already running", "info");
       } else {
-        onToast(gmailErrorMessage(err, "Gmail sync failed to start"), "error");
+        onToast(errorMessage(err, "Gmail sync failed to start"), "error");
       }
     } finally {
       setBusy(null);
@@ -154,12 +153,13 @@ export function useGmail(onToast: GmailToast): UseGmailResult {
       const [message, tone] = disconnectToast(await api.gmailDisconnect());
       onToast(message, tone);
     } catch (err) {
-      onToast(gmailErrorMessage(err, "Gmail disconnect failed"), "error");
+      onToast(errorMessage(err, "Gmail disconnect failed"), "error");
     } finally {
       setBusy(null);
       await refresh();
     }
   }
 
-  return { status, disabled, error, busy, connect, syncNow, disconnect };
+  // Off reads as "no status", whatever an earlier "on" probe returned.
+  return { status: enabled ? status : null, disabled, error, busy, connect, syncNow, disconnect };
 }

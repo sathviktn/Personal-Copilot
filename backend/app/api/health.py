@@ -21,7 +21,12 @@ from sqlalchemy import text
 from app.core import health_state
 from app.core.config import APP_VERSION, settings
 from app.core.database import AsyncSessionLocal
-from app.models.schemas import BackgroundErrorInfo, HealthResponse, ModelStatus
+from app.models.schemas import (
+    BackgroundErrorInfo,
+    FeatureFlags,
+    HealthResponse,
+    ModelStatus,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -162,6 +167,10 @@ async def health(request: Request) -> HealthResponse:
         # The configured model, not a probe: the hardware tier in use (#206).
         llm_model=settings.llm_model,
         llm_num_ctx=settings.llm_num_ctx,
+        features=FeatureFlags(
+            gmail=settings.gmail_enabled,
+            google_drive=settings.google_drive_enabled,
+        ),
         **_degraded_fields(),
     )
 

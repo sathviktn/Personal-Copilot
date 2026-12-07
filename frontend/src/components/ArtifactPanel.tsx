@@ -27,16 +27,10 @@ import {
 } from "lucide-react";
 import type { IngestStatus } from "../api/client";
 import type { ConversationArtifact } from "../conversationState";
+import { basename } from "../text";
 import { IngestPanel } from "./IngestPanel";
 import type { IngestPanelHandle } from "./IngestPanel";
 import { cardClass, cx, iconButtonClass } from "./ui/styles";
-
-/** Return the basename for a relative file path. */
-function basename(path: string): string {
-  const stripped = path.replace(/\\/g, "/").replace(/\/+$/, "");
-  const idx = stripped.lastIndexOf("/");
-  return idx === -1 ? stripped : stripped.slice(idx + 1);
-}
 
 /** Props for {@link ArtifactPanel}. */
 export interface ArtifactPanelProps {

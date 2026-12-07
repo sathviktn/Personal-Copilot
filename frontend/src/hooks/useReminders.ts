@@ -20,6 +20,9 @@
  *     returns — one round trip, no guessing, no rollback path. A rejected
  *     action (409 stale transition, 422 bad field) becomes an error toast and
  *     a re-fetch, because a 409 means our copy was out of date.
+ *   - **Off means silent (#256).** While Gmail is off (`/health` features)
+ *     the backend 404s every `/reminders` route, so the hook makes no
+ *     request at all and reports an empty, settled list.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, remindersApi } from "../api/client";
@@ -165,9 +168,11 @@ export function describeActionError(err: unknown): string {
  *   pushToast: The shared toast stack's push function; used for rejected
  *     actions (409/422), never for background poll failures (those only set
  *     `error`, so a flaky network doesn't spam toasts every minute).
+ *   enabled: Whether Gmail is on. False: no request, empty list.
  */
 export function useReminders(
   pushToast: (message: string, tone?: Toast["tone"]) => void,
+  enabled = true,
 ): UseRemindersResult {
   const [reminders, setReminders] = useState<Reminder[]>([]);
   // "Today" for the 30-day horizon, refreshed on every successful load so a
@@ -197,6 +202,9 @@ export function useReminders(
 
   useEffect(() => {
     mounted.current = true;
+    // Off: nothing to load. The returned values are derived below (empty,
+    // settled), so no state is set here.
+    if (!enabled) return;
     // Shared helper: runs `refresh` now, then again 60 s after each call
     // settles, so a slow backend never has two list requests in flight.
     const stop = startSequentialPolling(refresh, REMINDERS_INTERVAL_MS);
@@ -204,7 +212,7 @@ export function useReminders(
       mounted.current = false;
       stop();
     };
-  }, [refresh]);
+  }, [refresh, enabled]);
 
   const act = useCallback(
     async (id: string, req: ReminderUpdateRequest) => {
@@ -231,5 +239,9 @@ export function useReminders(
     [reminders, asOf],
   );
 
+  // Off reads as an empty, settled list, whatever an earlier "on" loaded.
+  if (!enabled) {
+    return { reminders: [], groups: groupReminders([], new Date(asOf)), loading: false, error: null, refresh, act };
+  }
   return { reminders, groups, loading, error, refresh, act };
 }

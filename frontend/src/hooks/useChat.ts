@@ -59,11 +59,8 @@ import {
   upsertAssistantMessage,
 } from "../conversationState";
 import type { Conversation, Message } from "../conversationState";
+import { errorMessage } from "../text";
 
-/** Readable text for a failed answer (ApiError already carries `detail`). */
-function errorText(err: unknown): string {
-  return err instanceof Error ? err.message : "query failed";
-}
 
 /**
  * Stream the answer, or fall back to the JSON endpoint when the stream
@@ -493,8 +490,14 @@ export function useChat(): UseChatResult {
         req,
         {
           // Status only matters until text shows; later repeats are ignored.
+          // "Searching again" is held until the first token (#251): the
+          // server sends it right before a search of a few milliseconds and
+          // `answering` right after, so replacing it erased it unread.
           onStatus: (stage) => {
-            if (!text) setStreamStatus(stage);
+            if (text) return;
+            setStreamStatus((current) =>
+              current === "searching_again" && stage === "answering" ? current : stage,
+            );
           },
           onToken: (delta) => {
             text += delta;
@@ -515,9 +518,9 @@ export function useChat(): UseChatResult {
           persist(text, []);
         }
       } else if (text) {
-        patch({ content: text, streaming: false, error: errorText(err) });
+        patch({ content: text, streaming: false, error: errorMessage(err, "query failed") });
       } else {
-        patch({ content: `Error: ${errorText(err)}`, streaming: false });
+        patch({ content: `Error: ${errorMessage(err, "query failed")}`, streaming: false });
       }
     } finally {
       abortRef.current = null;

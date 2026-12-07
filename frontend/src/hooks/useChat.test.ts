@@ -397,14 +397,29 @@ describe("useChat streamed answers (#167)", () => {
     vi.restoreAllMocks();
   });
 
+  it("holds 'searching again' until the first token (#251)", async () => {
+    // The server sends `searching_again` right before a ~20 ms search and
+    // `answering` right after it, so letting `answering` replace it erased
+    // the label in the same instant and nobody ever saw it.
+    const stream = controllableStream();
+    const { result } = await sendQuestion();
+
+    expect(result.current.streamStatus).toBe("searching");
+    act(() => stream.handlers.onStatus?.("searching_again"));
+    expect(result.current.streamStatus).toBe("searching_again");
+    act(() => stream.handlers.onStatus?.("answering"));
+    expect(result.current.streamStatus).toBe("searching_again");
+
+    act(() => stream.handlers.onToken?.("Sat"));
+    expect(result.current.streamStatus).toBeNull();
+  });
+
   it("shows the status before the first token, then renders tokens as they arrive", async () => {
     const stream = controllableStream();
     const { result, sent } = await sendQuestion();
 
     expect(result.current.loading).toBe(true);
     expect(result.current.streamStatus).toBe("searching");
-    act(() => stream.handlers.onStatus?.("searching_again"));
-    expect(result.current.streamStatus).toBe("searching_again");
     act(() => stream.handlers.onStatus?.("answering"));
     expect(result.current.streamStatus).toBe("answering");
     expect(lastMessage(result)?.role).toBe("user");

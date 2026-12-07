@@ -16,6 +16,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { api, ApiError } from "../api/client";
 import type { GmailDisconnectResponse, GmailStatus } from "../api/client";
+import { useGmail } from "../hooks/useGmail";
+import type { GmailToast } from "../hooks/useGmail";
 import { GmailCard } from "./GmailCard";
 
 /** A connected, idle account that has synced before. */
@@ -50,9 +52,14 @@ const disconnected: GmailDisconnectResponse = {
   token_deleted: true,
 };
 
+/** The card with a real hook behind it, as the shell wires it. */
+function Harness({ onToast }: { onToast: GmailToast }) {
+  return <GmailCard gmail={useGmail(onToast)} />;
+}
+
 function renderCard() {
   const onToast = vi.fn();
-  render(<GmailCard onToast={onToast} />);
+  render(<Harness onToast={onToast} />);
   return { onToast };
 }
 

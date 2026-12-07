@@ -57,6 +57,10 @@ describe("useHealth", () => {
     const health = vi.spyOn(api, "health").mockResolvedValue(healthy);
 
     const { unmount } = renderHook(() => useHealth());
+    // The first probe is deferred by one tick (StrictMode-safe, #256).
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
     expect(health).toHaveBeenCalledTimes(1);
 
     await act(async () => {
@@ -68,6 +72,43 @@ describe("useHealth", () => {
     unmount();
     await act(async () => {
       await vi.advanceTimersByTimeAsync(90_000);
+    });
+    expect(health).toHaveBeenCalledTimes(2);
+  });
+
+  it("probes once under StrictMode's double mount (#256)", async () => {
+    vi.useFakeTimers();
+    const health = vi.spyOn(api, "health").mockResolvedValue(healthy);
+
+    renderHook(() => useHealth(), { reactStrictMode: true });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    expect(health).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not probe while the tab is hidden, then probes once when it is shown (#256)", async () => {
+    vi.useFakeTimers();
+    const health = vi.spyOn(api, "health").mockResolvedValue(healthy);
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+
+    renderHook(() => useHealth());
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(health).toHaveBeenCalledTimes(1);
+
+    visibility.mockReturnValue("hidden");
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5 * 60_000);
+    });
+    expect(health).toHaveBeenCalledTimes(1);
+
+    visibility.mockReturnValue("visible");
+    await act(async () => {
+      document.dispatchEvent(new Event("visibilitychange"));
+      await vi.advanceTimersByTimeAsync(0);
     });
     expect(health).toHaveBeenCalledTimes(2);
   });

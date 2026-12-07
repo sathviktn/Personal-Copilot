@@ -9,14 +9,12 @@
  * `ChatMessage` so the user can trace every answer back to the
  * specific file it was grounded in.
  *
- * Behaviour switch on `onClick`:
- *
- *   - With `onClick` → renders as a `<button>` for keyboard/a11y
- *     correctness (`cursor-pointer`, hover state, Enter/Space activate).
- *   - Without → renders as a static `<div>` so static citation lists
- *     don't accidentally end up in the tab order.
+ * The card is a static `<div>`: citations are evidence to read, not
+ * controls, so they stay out of the tab order. (An unused clickable
+ * variant was removed in #256.)
  */
 import type { QuerySource } from "../api/client";
+import { basename } from "../text";
 import { RelevanceMeter } from "./ui/Badge";
 import { cardClass, cx } from "./ui/styles";
 
@@ -24,26 +22,6 @@ import { cardClass, cx } from "./ui/styles";
 interface SourceCardProps {
   /** The source row to render. Only `file_path`, `score` and `passages` are read. */
   source: Pick<QuerySource, "file_path" | "score" | "passages">;
-  /**
-   * Optional click handler. When provided, the card upgrades to an
-   * interactive `<button>` and shows hover affordances.
-   */
-  onClick?: () => void;
-}
-
-/**
- * Return the filename component of a path.
- *
- * Accepts both forward and back slashes for cross-platform paths and
- * tolerates trailing slashes (which would otherwise produce an empty
- * basename).
- */
-function basename(path: string): string {
-  // Normalise back-slashes to forward and strip any trailing slashes
-  // before locating the final separator.
-  const stripped = path.replace(/\\/g, "/").replace(/\/+$/, "");
-  const idx = stripped.lastIndexOf("/");
-  return idx === -1 ? stripped : stripped.slice(idx + 1);
 }
 
 /** Short upper-case file-type tag ("MD", "PDF"), or null when there is no extension. */
@@ -60,7 +38,7 @@ function extensionTag(name: string): string | null {
  * row; the relative path in mono underneath; the passage count last. The
  * accent left edge marks it as evidence for the answer above.
  */
-export function SourceCard({ source, onClick }: SourceCardProps) {
+export function SourceCard({ source }: SourceCardProps) {
   const name = basename(source.file_path);
   const tag = extensionTag(name);
   // Round to whole-percent for human-readable display. Cosine
@@ -76,17 +54,13 @@ export function SourceCard({ source, onClick }: SourceCardProps) {
       ? `${source.passages} passages`
       : null;
 
-  const interactive = typeof onClick === "function";
   const className = cx(
-    cardClass(interactive),
-    "block w-full min-w-0 border-l-[3px] border-l-accent px-3 py-2 text-left",
-    interactive ? "cursor-pointer" : "cursor-default",
+    cardClass(false),
+    "block w-full min-w-0 cursor-default border-l-[3px] border-l-accent px-3 py-2 text-left",
   );
 
-  // Card body is identical between the two render variants — extract
-  // it so we don't duplicate JSX.
-  const content = (
-    <>
+  return (
+    <div className={className}>
       <div className="flex min-w-0 items-center gap-2">
         {tag && (
           // The extension is already in the name; the tag is a visual cue only.
@@ -103,18 +77,6 @@ export function SourceCard({ source, onClick }: SourceCardProps) {
       </div>
       <div className="mt-0.5 truncate font-mono text-xs text-text-muted">{source.file_path}</div>
       {passages && <div className="mt-0.5 text-xs text-text-muted">{passages}</div>}
-    </>
+    </div>
   );
-
-  // `type="button"` is critical — without it the card would default to
-  // type="submit" and accidentally fire form submissions when used
-  // inside a form (which IngestPanel happens to be).
-  if (interactive) {
-    return (
-      <button type="button" onClick={onClick} className={className}>
-        {content}
-      </button>
-    );
-  }
-  return <div className={className}>{content}</div>;
 }

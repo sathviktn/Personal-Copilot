@@ -39,9 +39,12 @@ Liveness + dependency probe. Always returns `200`; the body's bool fields say wh
   "models": [
     { "role": "embedding", "name": "nomic-embed-text", "present": true },
     { "role": "chat", "name": "qwen3:14b", "present": false }
-  ]
+  ],
+  "features": { "gmail": false, "google_drive": false }
 }
 ```
+
+`features` (#256) says which optional integrations are switched on: `gmail` is `GMAIL_ENABLED`, `google_drive` is `GOOGLE_DRIVE_ENABLED`. They are configuration, read on every request, not a probe of Google. The frontend reads them to decide what to ask for: while `gmail` is `false` it sends no `/gmail/*` or `/reminders` request at all, and while `google_drive` is `false` no `/google-drive/*` request (this replaced the build-time `VITE_ENABLE_GOOGLE_DRIVE` switch, which could disagree with the backend).
 
 `ollama_version` comes from Ollama's `/api/version` and is `null` when Ollama is unreachable. The minimum supported Ollama is **0.23**.
 
@@ -441,7 +444,7 @@ DELETE /conversations/{id}                 -> 204 (messages and linked answer tr
 
 ## Reminders Endpoints
 
-Bill reminders planned from Gmail facts ([ADR-009](adr/adr-009-proactive-assistant.md), [design §5–6](proactive-assistant.md), #79). These routes are always mounted, whatever `GMAIL_ENABLED` says: on an install that never enabled Gmail the list is empty, and if Gmail is switched off later the existing reminders are still listed but nothing moves them to `due`, because the scheduler loop only runs while Gmail is enabled. Each item is a reminder joined with the `email_facts` row that grounds it, so the UI can show the evidence quote and open the original email.
+Bill reminders planned from Gmail facts ([ADR-009](adr/adr-009-proactive-assistant.md), [design §5–6](proactive-assistant.md), #79). Like `/gmail/*`, every `/reminders` route returns `404` (`"Gmail integration is disabled"`) while `GMAIL_ENABLED=false` (#256): the check runs per request, so it follows the setting without a restart. If Gmail is switched off after reminders were planned, the rows stay in the database untouched (switch Gmail back on to see them, or clear them with `DELETE /admin/reminders`). Each item is a reminder joined with the `email_facts` row that grounds it, so the UI can show the evidence quote and open the original email.
 
 ```http
 GET   /reminders                              -> {"reminders": [...]} ordered by remind_at (every state except dismissed)

@@ -98,7 +98,7 @@ personal-copilot/
 │   │   │   ├── health.py, query.py, ingest.py, wiki.py, sources.py,
 │   │   │   ├── watcher.py, google_drive.py, conversations.py,
 │   │   │   ├── gmail.py             ← OAuth, status, POST sync, DELETE disconnect & delete; owns the poll-loop tasks (#72, #73, #82)
-│   │   │   ├── reminders.py         ← GET list + PATCH confirm/edit/done/dismiss/snooze (#79)
+│   │   │   ├── reminders.py         ← GET list + PATCH confirm/edit/done/dismiss/snooze (#79); 404 while GMAIL_ENABLED=false (#256)
 │   │   │   ├── knowledge.py         ← /knowledge/*: read-only summary, indexed files, paged passages; no token, user documents only (#183)
 │   │   │   └── admin.py             ← /admin/*: stats, config, files, chunks, traces, conversations, clear, reset; 404 unless enabled, X-Admin-Token (#161, #184, #185)
 │   │   ├── core/
@@ -156,7 +156,7 @@ personal-copilot/
 │   │       ├── answer_trace.py      ← one answer trace per question; passages as references; cascades with its conversation (#184)
 │   │       ├── ownership.py         ← UserOwnedMixin: user_confirmed_at / user_edited_at stamps on email_facts + reminders (#145)
 │   │       └── schemas.py           ← Pydantic request/response models
-│   └── tests/                       ← 1,580 tests (+ 97 `-m eval`); require_db / require_ollama skip-gates;
+│   └── tests/                       ← 1,627 tests (+ 97 `-m eval`); require_db / require_ollama skip-gates;
 │                                       tests/eval/ = two golden sets. RAG: 42 cases over a 24-file synthetic
 │                                       corpus (golden_set.py, golden_corpus.py) in three tiers: fast gate (default,
 │                                       no Ollama), retrieval metrics (`-m eval`, embeddings only, seconds; JSON +
@@ -170,10 +170,11 @@ personal-copilot/
 │   └── src/
 │       ├── Root.tsx                 ← the app, or the admin page while the URL fragment is #admin (lazy import; #185)
 │       ├── App.tsx                  ← thin shell
-│       ├── hooks/                   ← useChat, useSources, useGoogleDrive, useHealth, useSettings, useToasts,
+│       ├── hooks/                   ← useChat, useSources (2 s while syncing, else 30 s), useGoogleDrive, useSettings, useToasts,
+│       │                               useHealth (also the `features` flags: no Gmail / reminders / Drive request while off; #256),
 │       │                               useReminders (60 s poll + pure groupReminders; #80),
-│       │                               useGmail (status poll + connect / sync / disconnect; #82; the shell
-│       │                               also reads it to hide Upcoming while Gmail is off, #159),
+│       │                               useGmail (status poll + connect / sync / disconnect; #82; one instance, owned by the
+│       │                               shell and passed to GmailCard; hides Upcoming while Gmail is off, #159, #256),
 │       │                               useArtifactPane (Artifacts pane collapsed while the chat has none; #159)
 │       │                               useSidebarCollapsed (wide-screen icon rail, persisted; drawer below lg always full; #186)
 │       │                               useKnowledge (Indexed files: summary, list, paged passages; no polling, the shell refreshes it; #183)
@@ -186,6 +187,9 @@ personal-copilot/
 │       │                               IndexedFilesPanel (read-only "what is indexed" view, opened from Knowledge base; #183),
 │       │                               FirstRunGuide (readiness → add documents → first question, in the empty chat area; never a modal; #207),
 │       │                               AdminPage + AdminSections + AdminActions (owner's admin page at #admin: overview, conversations, knowledge, sources, traces, typed-confirm actions; #185), …
+│       ├── polling.ts               ← the one poller: sequential, deferred first tick (StrictMode), fast/30 s interval, paused while the tab is hidden, wake() (#256)
+│       ├── authWindow.ts            ← the one OAuth popup flow (Gmail + Drive): blank tab first, opener cut by hand, then the URL (#256)
+│       ├── text.ts                  ← shared pluralise / countOf / basename / errorMessage (#256)
 │       ├── reminderDisplay.ts       ← pure helpers for UpcomingPanel (due-date format, Gmail link, edit diff)
 │       ├── knowledgeDisplay.ts      ← pure helpers for IndexedFilesPanel (summary line, passage label, indexed time)
 │       ├── firstRunDisplay.ts       ← pure helpers for FirstRunGuide (readiness rows + fix commands from /health, example prompts)
