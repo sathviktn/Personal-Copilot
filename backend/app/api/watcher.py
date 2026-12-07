@@ -271,15 +271,17 @@ async def _sync_source_path(
     source_folder: Path,
     source_id: UUID,
     folder_path: Path,
-) -> bool:
+) -> bool | None:
     """Handle a changed file as its source's file: same path, same source id.
 
-    Skipped (``False``) while the source syncs or is being deleted: the
-    running job owns the source's rows, and its sync will pick the file up.
+    Skipped (``None``) while the source syncs or is being deleted: the
+    running job owns the source's rows. The sync may already have read the
+    file, so the caller hands the path back to the poll loop for a retry
+    (#264); once a deleted source is gone, the retry routes it afresh.
     """
     if not _claim_source(source_id):
-        logger.info("watcher: source %s is busy; leaving %s to it", source_id, path)
-        return False
+        logger.info("watcher: source %s is busy; retrying %s later", source_id, path)
+        return None
     try:
         synced = await _sync_one_path(ingest_service, path, source_folder, source_id)
         if synced:
@@ -294,43 +296,57 @@ async def _sync_watched_path(
     path: Path,
     folder_path: Path,
     sources: LocalSources,
-) -> bool:
+) -> bool | None:
     """Route one changed file to its owning source, or index it un-owned.
 
     A file inside a source folder belongs to the innermost such source
     (#260). Any other file keeps the pre-#260 behaviour: a path relative to
     the watched folder and no source id (``docs/ingestion-pipeline.md``).
+
+    Returns:
+        Whether the index changed, or ``None`` if an owning source was busy
+        and the path must be retried (#264).
     """
     owner = _owners_of(path, sources)
     if owner is None:
         return await _sync_one_path(ingest_service, path, folder_path)
     source_folder, source_ids = owner
-    synced = False
-    for source_id in source_ids:
-        done = await _sync_source_path(
+    results = [
+        await _sync_source_path(
             ingest_service, path, source_folder, source_id, folder_path
         )
-        synced = done or synced
-    return synced
+        for source_id in source_ids
+    ]
+    if None in results:
+        return None
+    return any(results)
 
 
-async def _watcher_ingest(paths: list[Path], folder_path: Path) -> None:
+async def _watcher_ingest(paths: list[Path], folder_path: Path) -> list[Path]:
     """Process one settled batch of changed files, then request one wiki refresh.
 
     Files run sequentially so a bulk change doesn't flood the local
     embedding model; one failing file is logged and skipped without
     dropping the rest. The wiki is scheduled once per batch, and only if
     at least one file actually changed the index (#36).
+
+    Returns:
+        The paths skipped because their source was busy; the poll loop
+        queues them again for a later poll (#264).
     """
     ingest_service = IngestService()
     sources = await _local_sources()
     watched = folder_path.resolve()
     succeeded = False
+    retry: list[Path] = []
     for path in paths:
         synced = await _sync_watched_path(ingest_service, path, watched, sources)
-        succeeded = synced or succeeded
+        if synced is None:
+            retry.append(path)
+        succeeded = bool(synced) or succeeded
     if succeeded:
         wiki._schedule_wiki_compile()
+    return retry
 
 
 def _ensure_watcher_for_folder(folder_path: str | Path) -> None:

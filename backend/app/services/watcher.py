@@ -56,7 +56,8 @@ class WatcherService:
         Args:
             folder_path: Folder to scan recursively.
             on_batch: Called with every changed/deleted supported path once
-                changes settle; may be sync or async.
+                changes settle; may be sync or async. It may return a list
+                of paths it skipped; those are retried on a later poll.
             debounce_seconds: Quiet period required before a batch flushes.
                 ``0`` flushes on the same poll that saw the changes.
             clock: Monotonic time source (injectable for tests).
@@ -134,7 +135,22 @@ class WatcherService:
         self._status.last_event_path = str(batch[-1])
         result = self.on_batch(batch)
         if asyncio.iscoroutine(result):
-            await result
+            result = await result
+        self._retry_later(result)
+
+    def _retry_later(self, skipped: object) -> None:
+        """Queue again the paths a batch handed back as not handled yet (#264).
+
+        ``on_batch`` returns the paths it skipped, e.g. a file whose source
+        was syncing: the sync may already have read the old text, so the
+        change must not be dropped. They wait one more debounce window and
+        go out with the next flush, from a later poll, never in a loop.
+        Anything that is not a list (``None``) means "all handled".
+        """
+        if not isinstance(skipped, list) or not skipped:
+            return
+        self._pending.update(dict.fromkeys(skipped))
+        self._last_change_at = self._clock()
 
     def mark_error(self, error: str) -> None:
         """Mark the watcher failed so status callers can surface the issue."""

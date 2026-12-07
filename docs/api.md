@@ -288,7 +288,7 @@ GET  /watcher/status
 }
 ```
 
-Watcher events re-ingest raw documents. A file inside a source folder is written as that source's file (same path and `source_id` as its sync; innermost source for nested ones), skipped while that source syncs or is being deleted, and a file in no source is indexed relative to the watched folder with no source (#260, [ingestion-pipeline.md](ingestion-pipeline.md)). A debounced wiki rebuild is scheduled afterwards only when `WIKI_AUTO_COMPILE_ENABLED=true` (default `false`); otherwise refresh the wiki with `POST /wiki/compile`.
+Watcher events re-ingest raw documents. A file inside a source folder is written as that source's file (same path and `source_id` as its sync; innermost source for nested ones), retried on a later poll while that source syncs or is being deleted (#264), and a file in no source is indexed relative to the watched folder with no source (#260, [ingestion-pipeline.md](ingestion-pipeline.md)). A debounced wiki rebuild is scheduled afterwards only when `WIKI_AUTO_COMPILE_ENABLED=true` (default `false`); otherwise refresh the wiki with `POST /wiki/compile`.
 
 ## Sources Endpoints
 
