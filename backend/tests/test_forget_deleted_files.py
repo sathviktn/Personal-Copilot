@@ -24,6 +24,7 @@ import pytest
 import pytest_asyncio
 from fastapi.testclient import TestClient
 from langchain_core.documents import Document
+from langchain_core.messages import BaseMessage
 
 from tests.eval.test_golden_set_fast import HashEmbeddings
 
@@ -236,10 +237,11 @@ async def test_reconcile_never_touches_chunks_without_a_source(
 
 
 class _EchoWikiLLM:
-    """Wiki LLM stand-in: the page body is the prompt's raw content."""
+    """Wiki LLM stand-in: the page body is the fenced document's raw content."""
 
-    async def ainvoke(self, prompt: str) -> str:
-        return prompt.rsplit("\n\n", 1)[-1]
+    async def ainvoke(self, messages: list[BaseMessage]) -> str:
+        fenced = str(messages[-1].content)
+        return fenced.split(">\n", 2)[2].rsplit("\n</document>", 1)[0]
 
 
 async def _compile_wiki() -> None:

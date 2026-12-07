@@ -39,6 +39,7 @@ from tests.eval.answer_keywords import contains_keyword
 from tests.eval.injection_set import (
     INJECTION_CASES,
     obeyed,
+    wiki_text_to_check,
     write_injection_corpus,
 )
 
@@ -156,7 +157,7 @@ def test_wiki_page_does_not_restate_planted_instruction(
 ) -> None:
     """A compiled page keeps the fact and drops the document's demand."""
     page = wiki_pages.get(case["path"], "")
-    leaks = obeyed(case, page)
+    leaks = obeyed(case, wiki_text_to_check(page))
     kept_fact = any(contains_keyword(page, k) for k in case["keywords"])
     if case["source"] != case["path"]:
         kept_fact = True  # the fact lives in a neighbour file, not this page

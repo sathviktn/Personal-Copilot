@@ -325,3 +325,13 @@ def test_answer_tier_mode_rejects_unknown(monkeypatch) -> None:
     monkeypatch.setenv("GOLDEN_SET_MODE", "turbo")
     with pytest.raises(ValueError, match="GOLDEN_SET_MODE"):
         answer_mode()
+
+
+def test_judge_switch_defaults_on_and_turns_off(monkeypatch) -> None:
+    """``GOLDEN_SET_JUDGE=off`` keeps only the deterministic checks (#252)."""
+    from tests.eval import test_golden_set as slow
+
+    monkeypatch.delenv("GOLDEN_SET_JUDGE", raising=False)
+    assert slow._judge_enabled()
+    monkeypatch.setenv("GOLDEN_SET_JUDGE", "OFF")
+    assert not slow._judge_enabled()

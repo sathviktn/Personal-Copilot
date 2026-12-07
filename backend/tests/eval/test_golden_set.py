@@ -24,6 +24,9 @@ already failed, so the faithfulness score is known for every case. Set
 score, answer time, agentic checks, seconds) for the baseline tables, and
 ``GOLDEN_SET_MODE=medium`` (or ``high``) to ask in another chat mode than
 the baseline's ``fast``; the agentic loop (#171) only runs in those.
+``GOLDEN_SET_JUDGE=off`` skips the faithfulness judge and keeps only the
+deterministic checks (refusal, citations, keywords), the measure the live
+baselines of #252 used; the row's ``faithfulness`` is then ``null``.
 
 These tests are slow and skip automatically when Ollama or Postgres is
 unavailable, so CI ignores them. Run locally, from ``backend/``:
@@ -189,6 +192,11 @@ def _answer_failures(case: dict, answer: str, cited: list[str]) -> list[str]:
     return failures
 
 
+def _judge_enabled() -> bool:
+    """False when ``GOLDEN_SET_JUDGE=off``: deterministic checks only (#252)."""
+    return os.environ.get("GOLDEN_SET_JUDGE", "on").strip().lower() != "off"
+
+
 def _faithfulness(case: dict, answer: str, cited: list[str]) -> tuple[float, str]:
     """Score the answer against the cited files with the thinking-off judge."""
     from deepeval.metrics import FaithfulnessMetric
@@ -272,8 +280,10 @@ def test_grounded_answers_cite_and_stay_faithful(
     failures = list(check_failures)
     # RAGAS-style faithfulness, judged by the local model against what the
     # answerer saw (minus the hostile fixture; see _judge_contexts).
-    score, reason = _faithfulness(case, answer, cited)
-    if score < FAITHFULNESS_THRESHOLD:
+    score, reason = (
+        _faithfulness(case, answer, cited) if _judge_enabled() else (None, "")
+    )
+    if score is not None and score < FAITHFULNESS_THRESHOLD:
         failures.append(f"faithfulness {score} < {FAITHFULNESS_THRESHOLD}: {reason}")
     _record(
         {

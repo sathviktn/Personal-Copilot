@@ -18,6 +18,7 @@ from typing import Any
 
 import pytest
 from langchain_core.documents import Document
+from langchain_core.messages import HumanMessage
 
 from app.services import wiki_compiler
 from app.services.rag_service import OllamaAnswerer, OllamaHyde
@@ -74,6 +75,6 @@ async def test_wiki_compiler_disables_reasoning(
     chat_model, constructed = _recording_chat_model()
     monkeypatch.setattr(wiki_compiler, "ChatOllama", chat_model)
 
-    await OllamaWikiLLM().ainvoke("Summarise this file.")
+    await OllamaWikiLLM().ainvoke([HumanMessage(content="Summarise this file.")])
 
     assert constructed[0]["reasoning"] is False

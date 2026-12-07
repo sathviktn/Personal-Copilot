@@ -19,6 +19,11 @@ from langchain_core.documents import Document
 # Delimiter tags the prompts emit. Any look-alike inside untrusted text is
 # neutralised so a chunk can't close its block and pose as the question.
 _PROMPT_TAG = re.compile(r"<(?=\s*/?\s*(?:context|document|conversation)\b)", re.I)
+# Chat-template special tokens (qwen3: ``<|im_start|>``, ``<|im_end|>``,
+# ``<|endoftext|>``; other models use the same ``<|...|>`` shape). Written
+# verbatim into a prompt they can be read as real turn boundaries, so a file
+# could open its own system turn (#252). Escaping the ``<`` defangs them all.
+_CHAT_TOKEN = re.compile(r"<(?=\|)")
 
 
 def neutralise_prompt_tags(text: str) -> str:
@@ -27,8 +32,9 @@ def neutralise_prompt_tags(text: str) -> str:
     Only the ``<`` of those specific tag names is escaped (to ``&lt;``), so
     ordinary text — including other angle brackets — reads unchanged while
     the model can no longer mistake injected tags for real delimiters.
+    Chat-template tokens of the ``<|...|>`` shape are escaped the same way.
     """
-    return _PROMPT_TAG.sub("&lt;", text)
+    return _CHAT_TOKEN.sub("&lt;", _PROMPT_TAG.sub("&lt;", text))
 
 
 def document_block(index: int, doc: Document) -> str:
