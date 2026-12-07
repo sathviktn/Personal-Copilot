@@ -25,10 +25,10 @@ A sync that cannot list the folder fails before that step and deletes
 nothing.
 
 Scope note (v1): sources sync on demand (create, or the manual "sync"
-endpoint) — there is no automatic per-source file watcher yet. The
-existing global watcher (``app/api/watcher.py``) still covers the older
-single-folder flow. Automatic per-source watching is a natural follow-up,
-not built here to keep this feature's blast radius contained.
+endpoint) — there is no per-source watcher. The global watcher
+(``app/api/watcher.py``) writes a changed file inside a source folder as
+that source's file, holding the source's claim (state ``watching``) while
+it does, so a sync or delete answers 409 meanwhile (#260).
 """
 
 import logging
@@ -64,9 +64,10 @@ router = APIRouter()
 # "idle" entry to check concurrency against.
 _source_progress: dict[str, StatusStore] = {}
 
-# States in which a source belongs to one request: a running sync, or a
-# delete in progress. A sync or delete finding either answers 409 (#259).
-_BUSY_STATES = frozenset({"running", "deleting"})
+# States in which a source belongs to one job: a running sync, a delete in
+# progress, or the watcher writing one of its files (#260). A sync or delete
+# finding any of them answers 409 (#259).
+_BUSY_STATES = frozenset({"running", "deleting", "watching"})
 
 
 def _progress_store(source_id: str) -> StatusStore:

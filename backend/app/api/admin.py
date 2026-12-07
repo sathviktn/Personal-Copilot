@@ -158,7 +158,9 @@ def _running_jobs() -> list[str]:
     """Names of jobs that are writing data right now."""
     states = _job_states()
     running = [name for name in ("ingest", "wiki") if states[name] == "running"]
-    if any(store["state"] == "running" for store in sources._source_progress.values()):
+    # "watching": the folder watcher is writing one of the source's files (#260).
+    writing = {"running", watcher.WATCHING}
+    if any(store["state"] in writing for store in sources._source_progress.values()):
         running.append("source sync")
     if _gmail_syncing():
         running.append("Gmail sync")
