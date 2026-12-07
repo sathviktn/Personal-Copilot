@@ -75,5 +75,4 @@ jobs:
           CHUNK_OVERLAP: "50"
           EMBEDDING_MODEL: nomic-embed-text
           LLM_MODEL: qwen3:14b
-          LLM_PROVIDER: ollama
         run: uv run pytest tests/ -v

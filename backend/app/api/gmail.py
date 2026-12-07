@@ -74,6 +74,19 @@ _poll_task = SingletonTask()  # the periodic loop (lifespan-owned)
 _manual_task = SingletonTask()  # one POST /gmail/sync run at a time
 
 
+def sync_in_progress() -> bool:
+    """Whether a Gmail sync (poll-loop run or manual) is writing right now.
+
+    Reads the existing service without creating one, so an install with
+    Gmail off never builds a sync service just to answer. The admin API's
+    clear/reset guard asks through this instead of the module globals (#255).
+    """
+    service = _sync_service
+    if service is not None and service.is_syncing:
+        return True
+    return _manual_task.is_running()
+
+
 def _get_sync_service() -> GmailSyncService:
     """Build the process-wide sync service on first use (REST connector + Postgres).
 
