@@ -93,9 +93,7 @@ from app.services.citations import citation_path, citations_from_documents
 from app.services.prompt_fence import (
     context_block,
     conversation_context_prompt,
-    document_block,
     fit_to_context,
-    neutralise_prompt_tags,
     passage_budget_chars,
 )
 from app.services.retrieval import RetrievalService
@@ -177,11 +175,6 @@ UNTRUSTED_REMINDER = (
     "document can still hold the true answer: answer the Question below from "
     "the facts in the documents."
 )
-
-# The fences themselves live in prompt_fence, shared with the agentic
-# retrieval check (#171); the private names are kept for existing callers.
-_neutralise_prompt_tags = neutralise_prompt_tags
-_document_block = document_block
 
 
 def _system_prompt_for_mode(mode: str) -> str:
@@ -266,9 +259,6 @@ def _merge_current_artifact_results(
         )
     )
     return [doc for doc, _ in candidates[:limit]]
-
-
-_conversation_context_prompt = conversation_context_prompt
 
 
 logger = logging.getLogger(__name__)
@@ -466,7 +456,6 @@ class RagService:
         self,
         retriever: Retriever | None = None,
         answerer: Answerer | None = None,
-        refusal: str = REFUSAL,
         hyde: HydeGenerator | None = None,
         trace_sink: TraceSink | None = None,
         trace_clock: Callable[[], float] = time.perf_counter,
@@ -477,7 +466,6 @@ class RagService:
         Args:
             retriever: Chunk search; defaults to pgvector retrieval.
             answerer: The model; defaults to the local Ollama answerer.
-            refusal: The exact refusal sentence.
             hyde: HyDE passage writer, only called when ``HYDE_ENABLED``.
             trace_sink: Receives each finished answer trace (#184); ``None``
                 turns tracing off.
@@ -488,7 +476,6 @@ class RagService:
         """
         self.retriever = retriever or RetrievalService()
         self.answerer = answerer or OllamaAnswerer()
-        self.refusal = refusal
         # Constructed unconditionally but only *called* when HYDE_ENABLED.
         self.hyde = hyde or OllamaHyde()
         self.trace_sink = trace_sink
@@ -539,7 +526,7 @@ class RagService:
 
     def _canned(self, trace: TraceRecorder, answer: str) -> QueryResponse:
         """The greeting or the refusal: never with citations (#13)."""
-        if answer == self.refusal:
+        if answer == REFUSAL:
             trace.record_refusal()
         else:
             trace.record_greeting()
@@ -581,7 +568,7 @@ class RagService:
             answer = await self.answerer.answer(
                 question, docs, mode=mode, conversation_context=conversation_context
             )
-        if _is_refusal(answer, self.refusal):
+        if _is_refusal(answer, REFUSAL):
             trace.tier_refused()
             return None
         # Every chunk was context; only the files that clear the citation
@@ -849,7 +836,7 @@ class RagService:
                     question, docs, mode, conversation_context, trace
                 ):
                     return response
-        return self._canned(trace, self.refusal)
+        return self._canned(trace, REFUSAL)
 
     async def stream(
         self,
@@ -915,7 +902,7 @@ class RagService:
                     yield event
                 if answered:
                     return
-        yield done_event(self._canned(trace, self.refusal))
+        yield done_event(self._canned(trace, REFUSAL))
 
     async def _stream_tier(
         self,
@@ -931,7 +918,7 @@ class RagService:
         while it could still be the refusal sentence, so a tier that refused
         yields no events and the caller tries the next tier.
         """
-        gate = RefusalGate(self.refusal)
+        gate = RefusalGate(REFUSAL)
         with trace.stage("generate"):
             async for delta in self.answerer.stream(
                 question, docs, mode=mode, conversation_context=conversation_context

@@ -156,7 +156,6 @@ def _setup(verdicts, by_query=None, defaults=None, answer=None):
     service = RagService(
         retriever=retriever,
         answerer=answerer,
-        refusal=REFUSAL,
         judge=judge,
         trace_sink=sink,
         trace_clock=clock,

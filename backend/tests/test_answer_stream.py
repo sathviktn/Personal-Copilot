@@ -106,7 +106,6 @@ def _service(
     return RagService(
         retriever=FakeRetriever(docs_by_namespace),
         answerer=ScriptedStreamAnswerer(scripts),
-        refusal=REFUSAL,
     )
 
 

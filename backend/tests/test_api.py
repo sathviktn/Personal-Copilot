@@ -700,7 +700,7 @@ def test_system_prompt_for_fast_mode_includes_style() -> None:
 def test_reset_ingest_status_sets_running_state() -> None:
     """Compatibility reset helper should still delegate to the status store."""
 
-    ingest_api._ingest_status.reset_running("manual")
+    ingest_api._ingest_status.reset(state="running", folder_label="manual")
 
     snapshot = ingest_api._ingest_status.snapshot()
     assert snapshot["state"] == "running"
@@ -711,7 +711,7 @@ def test_reset_ingest_status_sets_running_state() -> None:
 def test_progress_with_zero_total_does_not_divide() -> None:
     """Progress callbacks may report zero files without changing percent math."""
 
-    ingest_api._ingest_status.reset_running("manual")
+    ingest_api._ingest_status.reset(state="running", folder_label="manual")
     ingest_api._on_progress("empty.md", 0, 0)
 
     snapshot = ingest_api._ingest_status.snapshot()
@@ -723,7 +723,7 @@ def test_progress_with_zero_total_does_not_divide() -> None:
 def test_progress_with_positive_total_updates_percent() -> None:
     """Normal progress events should map into the 5-95 percent band."""
 
-    ingest_api._ingest_status.reset_running("manual")
+    ingest_api._ingest_status.reset(state="running", folder_label="manual")
     ingest_api._on_progress("notes.md", 1, 2)
 
     snapshot = ingest_api._ingest_status.snapshot()
@@ -848,6 +848,15 @@ async def test_lifespan_initializes_database(monkeypatch: pytest.MonkeyPatch) ->
     assert calls == ["init", "inside"]
 
 
+def _local_request(folder_path: str):
+    """A typed local-folder ``POST /ingest`` body."""
+    from app.models.schemas import IngestRequest
+
+    return IngestRequest.model_validate(
+        {"source": {"type": "local", "folder_path": folder_path}}
+    )
+
+
 @pytest.mark.asyncio
 async def test_run_ingest_updates_done_status(monkeypatch: pytest.MonkeyPatch) -> None:
     """Background folder ingest should mark the status store done on success."""
@@ -856,7 +865,7 @@ async def test_run_ingest_updates_done_status(monkeypatch: pytest.MonkeyPatch) -
     started_watchers: list[str] = []
 
     class FakeIngestService:
-        async def ingest_folder(self, folder_path, source_type, progress):
+        async def ingest_source(self, source, progress):
             progress("scanned", 0, 1)
             return {"documents": 1, "chunks": 2, "files": [{"file_path": "a.md"}]}
 
@@ -871,9 +880,9 @@ async def test_run_ingest_updates_done_status(monkeypatch: pytest.MonkeyPatch) -
         "_ensure_watcher_for_folder",
         lambda folder_path: started_watchers.append(folder_path),
     )
-    ingest_api._ingest_status.reset_running("manual")
+    ingest_api._ingest_status.reset(state="running", folder_label="manual")
 
-    await ingest_api._run_ingest("/tmp/vault", "local")
+    await ingest_api._run_ingest(_local_request("/tmp/vault"))
 
     snapshot = ingest_api._ingest_status.snapshot()
     assert snapshot["state"] == "done"
@@ -889,13 +898,13 @@ async def test_run_ingest_records_background_failure(
     """Background folder ingest exceptions should surface through status."""
 
     class BrokenIngestService:
-        async def ingest_folder(self, folder_path, source_type, progress):
+        async def ingest_source(self, source, progress):
             raise RuntimeError("ingest failed")
 
     monkeypatch.setattr(ingest_api, "IngestService", BrokenIngestService)
-    ingest_api._ingest_status.reset_running("manual")
+    ingest_api._ingest_status.reset(state="running", folder_label="manual")
 
-    await ingest_api._run_ingest("/tmp/vault", "local")
+    await ingest_api._run_ingest(_local_request("/tmp/vault"))
 
     snapshot = ingest_api._ingest_status.snapshot()
     assert snapshot["state"] == "error"
@@ -1133,7 +1142,7 @@ async def test_run_uploaded_ingest_cleans_temp_and_records_result(
     temp_root = tmp_path / "upload"
     temp_root.mkdir()
     monkeypatch.setattr(ingest_api, "IngestService", FakeIngestService)
-    ingest_api._ingest_status.reset_running("upload")
+    ingest_api._ingest_status.reset(state="running", folder_label="upload")
 
     await ingest_api._run_uploaded_ingest(str(temp_root), "upload", [])
 
@@ -1157,7 +1166,7 @@ async def test_run_uploaded_ingest_records_failure_and_cleans_temp(
     temp_root = tmp_path / "upload"
     temp_root.mkdir()
     monkeypatch.setattr(ingest_api, "IngestService", BrokenIngestService)
-    ingest_api._ingest_status.reset_running("upload")
+    ingest_api._ingest_status.reset(state="running", folder_label="upload")
 
     await ingest_api._run_uploaded_ingest(str(temp_root), "upload", [])
 
@@ -1244,7 +1253,7 @@ async def test_ingest_rejects_concurrent_job() -> None:
     """A second folder ingest must not start while one is already running."""
     from app.models.schemas import IngestRequest
 
-    ingest_api._ingest_status.reset_running("active")
+    ingest_api._ingest_status.reset(state="running", folder_label="active")
 
     with pytest.raises(HTTPException) as exc_info:
         await ingest_api.ingest(
@@ -1414,7 +1423,7 @@ def test_ingest_upload_does_not_mislabel_other_value_errors(
 async def test_ingest_upload_rejects_concurrent_job() -> None:
     """Folder uploads share the same single active ingest slot."""
 
-    ingest_api._ingest_status.reset_running("active")
+    ingest_api._ingest_status.reset(state="running", folder_label="active")
 
     with pytest.raises(HTTPException) as exc_info:
         await ingest_api.ingest_upload(

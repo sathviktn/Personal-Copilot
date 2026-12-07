@@ -36,7 +36,6 @@ from app.models.schemas import QueryRequest, QueryResponse
 from app.services.answer_stream import StreamEvent, error_event
 from app.services.rag_service import (
     MODE_CONFIGS,
-    REFUSAL,
     OllamaAnswerer,
     RagService,
 )
@@ -96,7 +95,6 @@ def _rag_service() -> RagService:
     return RagService(
         retriever=RetrievalService(),
         answerer=OllamaAnswerer(chat_model=ChatOllama),
-        refusal=REFUSAL,
         trace_sink=trace_sink(),
     )
 

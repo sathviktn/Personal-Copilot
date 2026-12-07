@@ -160,17 +160,6 @@ class LocalFolderConnector:
         if not self.root_path.is_dir():
             raise NotADirectoryError(f"Path is not a directory: {self.root_path}")
 
-    def list_documents(self) -> Iterable[Document]:
-        """Yield every supported document under the root, in walk order.
-
-        Each yielded ``Document`` carries ``metadata["source"]`` set to
-        the vault-relative path. PDF loaders may emit *multiple* documents
-        per file (one per page) — the ingestion service groups them by
-        ``source`` to reset ``chunk_index`` per file.
-        """
-        for file_path in self._iter_files():
-            yield from self.load_file(file_path)
-
     def relative_inside(self, file_path: Path | str) -> str | None:
         """Return the file's root-relative path, or ``None`` if it leads outside.
 
@@ -266,7 +255,7 @@ class LocalFolderConnector:
     ) -> TextLoader | PdfLoader | DocxLoader | PptxLoader | None:
         """Return a loader instance for the given file, or None.
 
-        Returning ``None`` is how ``list_documents`` discovers and
+        Returning ``None`` is how ``iter_supported_files`` discovers and
         ignores unsupported file types. Adding a new format means adding
         a branch here AND its suffix to :data:`SUPPORTED_SUFFIXES` — the
         rest of the pipeline is loader-agnostic.
