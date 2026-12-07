@@ -493,8 +493,14 @@ export function useChat(): UseChatResult {
         req,
         {
           // Status only matters until text shows; later repeats are ignored.
+          // "Searching again" is held until the first token (#251): the
+          // server sends it right before a search of a few milliseconds and
+          // `answering` right after, so replacing it erased it unread.
           onStatus: (stage) => {
-            if (!text) setStreamStatus(stage);
+            if (text) return;
+            setStreamStatus((current) =>
+              current === "searching_again" && stage === "answering" ? current : stage,
+            );
           },
           onToken: (delta) => {
             text += delta;
