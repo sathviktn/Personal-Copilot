@@ -75,7 +75,8 @@ interface SafeLink {
  *
  * Returns null for anything that is not an absolute `http:`, `https:` or
  * `mailto:` URL, including relative paths and fragments (they would point
- * into this app, which a document has no business linking to).
+ * into this app, which a document has no business linking to), and a
+ * `mailto:` with no address. Never throws: every parse is guarded.
  * `URL.hostname` gives an internationalised host in its punycode (`xn--`)
  * form, so a look-alike Unicode host cannot pass as a familiar one.
  */
@@ -88,8 +89,23 @@ function safeLink(href: string | undefined): SafeLink | null {
     return null;
   }
   if (!LINK_PROTOCOLS.has(url.protocol)) return null;
-  const destination = url.protocol === "mailto:" ? decodeURIComponent(url.pathname) : url.hostname;
+  const destination = url.protocol === "mailto:" ? mailtoAddress(url.pathname) : url.hostname;
+  // Nothing to name (`mailto:` with no address): not worth an anchor.
+  if (!destination) return null;
   return { href: url.href, destination };
+}
+
+/**
+ * The readable address of a `mailto:` URL. A malformed escape (`%zz`) makes
+ * `decodeURIComponent` throw a URIError, which inside render would take the
+ * whole message down; then the raw, undecoded address is shown instead.
+ */
+function mailtoAddress(pathname: string): string {
+  try {
+    return decodeURIComponent(pathname);
+  } catch {
+    return pathname;
+  }
 }
 
 /**

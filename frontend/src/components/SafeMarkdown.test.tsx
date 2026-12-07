@@ -122,6 +122,40 @@ describe("SafeMarkdown links", () => {
   });
 });
 
+describe("SafeMarkdown odd link input never throws", () => {
+  it("shows a mailto link with a malformed escape as its raw address", () => {
+    // decodeURIComponent("%zz@x") throws URIError; render must not.
+    renderMarkdown("[mail](mailto:%zz@x)");
+
+    const link = screen.getByRole("link");
+    expect(link).toHaveAttribute("href", "mailto:%zz@x");
+    expect(link).toHaveTextContent("mail (%zz@x)");
+  });
+
+  it("renders a mailto link with no address as plain text", () => {
+    const root = renderMarkdown("[mail](mailto:)");
+
+    expect(root.querySelector("a")).toBeNull();
+    expect(root).toHaveTextContent("mail");
+  });
+
+  it.each([
+    ["an empty href", "[empty]()"],
+    ["a host-less https URL", "[nohost](https:)"],
+    ["an https URL with an empty authority", "[nohost](https://)"],
+    ["link text that is a malformed URL", "[http://%zz](https://example.com)"],
+  ])("renders %s without throwing", (_label, markdown) => {
+    expect(() => renderMarkdown(markdown)).not.toThrow();
+  });
+
+  it("renders a very long URL as one link with its host", () => {
+    const long = `https://example.com/${"a".repeat(20_000)}`;
+    renderMarkdown(`[long](${long})`);
+
+    expect(screen.getByRole("link")).toHaveTextContent("long (example.com)");
+  });
+});
+
 describe("SafeMarkdown ordinary Markdown", () => {
   it("renders lists, bold, inline code and code blocks as before", () => {
     const root = renderMarkdown(
