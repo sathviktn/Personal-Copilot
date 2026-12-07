@@ -778,15 +778,25 @@ class TraceRound(BaseModel):
 
     Stored inside its tier in the ``tiers`` JSONB column, so traces written
     before #171 (no rounds) still read back.
+
+    References only (#254), like the rest of the trace: the model's
+    "what is missing" sentence is not kept, and the query it wrote is kept
+    as a length and a short hash, never as text. Both are written by the
+    model while reading the passages and can restate document content. The
+    fingerprint still shows whether a search happened, roughly how long the
+    query was, and whether two rounds searched the same thing.
     """
 
     # The round whose passages were judged; round 1 is the ordinary search.
     round: int
     verdict: TraceVerdict
-    # What the model said was missing; ``None`` when it said nothing.
-    missing: str | None = None
-    # The query searched next, after cleaning; ``None`` if no search followed.
-    search_query: str | None = None
+    # Characters in the query searched next, after cleaning; ``None`` if no
+    # search followed.
+    search_query_chars: int | None = None
+    # First 12 hex digits of that query's SHA-256; ``None`` if no search.
+    search_query_hash: str | None = None
+    # The search after this check was cut off by AGENTIC_TIME_BUDGET_SECONDS.
+    search_timed_out: bool = False
     # Passages that search added that the context did not have yet.
     added_passages: int = 0
     # Wall-clock time of the check call.

@@ -158,19 +158,28 @@ const STOPPED_VERDICTS: Record<Exclude<TraceRound["verdict"], "insufficient">, s
   timeout: "time cap reached",
 };
 
+/** What a check that led to a search did next, from the query's fingerprint. */
+function searchOutcome(check: TraceRound): string {
+  const query = `${check.search_query_chars}-character query #${check.search_query_hash}`;
+  return check.search_timed_out
+    ? `${check.verdict}; search again (${query}) stopped at the time cap`
+    : `${check.verdict}; searched again (${query}), +${countOf(check.added_passages, "passage")}`;
+}
+
 /**
- * The agentic checks of one tier (#171), one line each: the verdict, what
- * was missing, and the search it led to, so the admin page shows why a
- * second search happened (or why it did not).
+ * The agentic checks of one tier (#171), one line each: the verdict and the
+ * search it led to, so the admin page shows why a second search happened (or
+ * why it did not). The query shows as its length and hash, never its text
+ * (#254); fields a pre-#254 row may still carry are not read.
  */
 export function roundLines(tier: TraceTier): string[] {
   return (tier.rounds ?? []).map((check) => {
-    const missing = check.missing ? ` (missing: ${check.missing})` : "";
-    const outcome = check.search_query
-      ? `${check.verdict}${missing}; searched again for “${check.search_query}”, +${countOf(check.added_passages, "passage")}`
-      : check.verdict === "insufficient"
-        ? `insufficient${missing}; no new query to search`
-        : STOPPED_VERDICTS[check.verdict];
+    const outcome =
+      check.search_query_hash != null
+        ? searchOutcome(check)
+        : check.verdict === "insufficient"
+          ? "insufficient; no new query to search"
+          : STOPPED_VERDICTS[check.verdict];
     return `Check ${check.round}: ${outcome} · ${formatMs(check.check_ms)}`;
   });
 }

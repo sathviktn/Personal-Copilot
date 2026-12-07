@@ -17,6 +17,8 @@ nothing here needs Ollama or Postgres.
 """
 
 import asyncio
+import logging
+import time
 from collections.abc import AsyncIterator
 
 import pytest
@@ -207,7 +209,7 @@ async def test_sufficient_context_is_answered_without_a_second_search() -> None:
     assert retriever.calls == [("wiki", QUESTION), ("raw", QUESTION)]
     assert answerer.contexts == [["finance/budget.md"]]
     (tier,) = [t for t in sink.traces[0].tiers if t.tier == "raw"]
-    assert [(r.round, r.verdict, r.search_query) for r in tier.rounds] == [
+    assert [(r.round, r.verdict, r.search_query_chars) for r in tier.rounds] == [
         (1, "sufficient", None)
     ]
     assert sink.traces[0].config["agentic_retrieval"] is True
@@ -236,8 +238,11 @@ async def test_insufficient_context_searches_again_and_answers_from_both() -> No
     assert tier.passages == 2
     (check,) = tier.rounds
     assert check.verdict == "insufficient"
-    assert check.missing == "the departure date"
-    assert check.search_query == "Japan trip departure date"
+    # References only (#254): no ``missing`` text, the query as a fingerprint.
+    assert check.search_query_chars == len("Japan trip departure date")
+    assert check.search_query_hash is not None
+    dumped = trace.model_dump_json()
+    assert "departure" not in dumped and "missing" not in dumped
     assert check.added_passages == 1
     assert check.check_ms == 200.0
     assert [(p.file_path, p.round) for p in trace.passages] == [
@@ -332,7 +337,9 @@ async def test_no_search_starts_once_the_time_cap_has_passed(monkeypatch) -> Non
     assert answerer.contexts == [["finance/budget.md"]]
     assert ("raw", "x") not in retriever.calls
     (tier,) = [t for t in sink.traces[0].tiers if t.tier == "raw"]
-    assert [(r.verdict, r.search_query) for r in tier.rounds] == [("timeout", None)]
+    assert [(r.verdict, r.search_query_chars) for r in tier.rounds] == [
+        ("timeout", None)
+    ]
 
 
 @pytest.mark.usefixtures("loop_on")
@@ -353,6 +360,69 @@ async def test_a_check_that_outlasts_the_time_cap_is_abandoned(monkeypatch) -> N
     assert answerer.contexts == [["finance/budget.md"]]
     (tier,) = [t for t in sink.traces[0].tiers if t.tier == "raw"]
     assert [r.verdict for r in tier.rounds] == ["timeout"]
+
+
+@pytest.mark.usefixtures("loop_on")
+async def test_a_search_again_that_outlasts_the_time_cap_is_cut_off(
+    monkeypatch,
+) -> None:
+    """A slow second search cannot run past the budget (#254).
+
+    The budget runs on the fake clock (which the slow search never moves),
+    so ``remaining()`` stays at the cap and only ``asyncio.wait_for`` can
+    stop the hanging search, in real time.
+    """
+    monkeypatch.setattr(settings, "agentic_time_budget_seconds", 0.3)
+    service, retriever, _, answerer, sink = _setup([_insufficient("slow query")])
+    original = retriever.retrieve
+
+    async def hanging_retrieve(question, top_k=5, namespace=None, file_paths=None):
+        if question == "slow query":
+            await asyncio.sleep(30)
+        return await original(question, top_k, namespace, file_paths)
+
+    retriever.retrieve = hanging_retrieve  # type: ignore[method-assign]
+    started = time.monotonic()
+
+    response = await service.query(QUESTION, mode="medium")
+
+    assert time.monotonic() - started < 5
+    assert response.answer.startswith("You saved")
+    assert answerer.contexts == [["finance/budget.md"]]
+    (tier,) = [t for t in sink.traces[0].tiers if t.tier == "raw"]
+    (check,) = tier.rounds
+    assert check.search_timed_out is True and check.added_passages == 0
+
+
+@pytest.mark.usefixtures("loop_on")
+async def test_a_failed_check_logs_no_model_output(caplog) -> None:
+    """Exception type and a fixed reason only, at warning level (#254).
+
+    A schema failure's message carries the raw model reply, which can quote
+    passages; logs are not covered by the trace retention prune.
+    """
+    from pydantic import ValidationError
+
+    from app.services.agentic_retrieval import Verdict
+
+    leaked = "PASSAGE-TEXT the spare key is with Dana"
+    try:
+        Verdict.model_validate_json('{"oops": "' + leaked + '"}')
+    except ValidationError as exc:
+        failure = exc
+    service, _, _, answerer, _ = _setup([failure])
+
+    with caplog.at_level(logging.DEBUG):
+        await service.query(QUESTION, mode="medium")
+
+    assert answerer.contexts == [["finance/budget.md"]]
+    records = [r for r in caplog.records if "Agentic check failed" in r.getMessage()]
+    assert len(records) == 1
+    assert records[0].levelno == logging.WARNING
+    assert records[0].exc_info is None
+    assert "ValidationError" in records[0].getMessage()
+    assert all("PASSAGE-TEXT" not in r.getMessage() for r in caplog.records)
+    assert all(r.exc_info is None for r in caplog.records)
 
 
 @pytest.mark.usefixtures("loop_on")
@@ -378,7 +448,7 @@ async def test_no_usable_query_means_no_second_search(query: str) -> None:
 
     assert [q for ns, q in retriever.calls if ns == "raw"] == [QUESTION]
     (tier,) = [t for t in sink.traces[0].tiers if t.tier == "raw"]
-    assert [(r.verdict, r.search_query) for r in tier.rounds] == [
+    assert [(r.verdict, r.search_query_chars) for r in tier.rounds] == [
         ("insufficient", None)
     ]
 
@@ -399,6 +469,45 @@ async def test_context_is_capped_however_many_rounds(monkeypatch) -> None:
     # 3 found first, 3 more fill the cap of 6, the next search adds nothing.
     assert len(answerer.contexts[0]) == 6
     assert len(judge.seen) == 2
+
+
+def _long_doc(path: str, chunk: int, score: float) -> Document:
+    """A passage of a realistic chunk size (400 characters)."""
+    doc = _doc(path, chunk)
+    doc.page_content = ("Pump serviced, filters replaced. " * 13)[:400]
+    doc.metadata["score"] = score
+    return doc
+
+
+@pytest.mark.usefixtures("loop_on")
+async def test_merged_context_fits_the_model_context_size(monkeypatch) -> None:
+    """``top_k`` 50 and two rounds cannot overflow ``LLM_NUM_CTX`` (#254).
+
+    Measured on qwen3:14b at 8192: 100 such passages are about 48,000
+    characters, and Ollama evaluated only 4,098 prompt tokens, silently
+    dropping the rest. The merged context is cut to what fits, best scores
+    kept, and both the check and the answer see the cut context.
+    """
+    from app.services.prompt_fence import passage_budget_chars
+
+    monkeypatch.setattr(settings, "llm_num_ctx", 8192)
+    first = [_long_doc("first.md", i, 0.9 - i / 1000) for i in range(50)]
+    more = [_long_doc("more.md", i, 0.5 - i / 1000) for i in range(50)]
+    service, _, judge, answerer, _ = _setup(
+        [_insufficient("more please")],
+        defaults={"raw": first},
+        by_query={("raw", "more please"): more},
+    )
+
+    await service.query(QUESTION, top_k=50)
+
+    budget = passage_budget_chars(QUESTION, None)
+    sent = answerer.contexts[0]
+    assert 0 < len(sent) < 100
+    assert len(sent) * 400 <= budget
+    assert len(judge.seen[0]) <= len(sent)
+    # The better-scored first round is kept before the weaker second one.
+    assert sent.count("first.md") == min(50, len(sent))
 
 
 @pytest.mark.usefixtures("loop_on")

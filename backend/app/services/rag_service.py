@@ -94,7 +94,9 @@ from app.services.prompt_fence import (
     context_block,
     conversation_context_prompt,
     document_block,
+    fit_to_context,
     neutralise_prompt_tags,
+    passage_budget_chars,
 )
 from app.services.retrieval import RetrievalService
 
@@ -416,6 +418,19 @@ class OllamaAnswerer:
                 yield chunk.content
 
 
+def _log_failed_check(exc: Exception) -> None:
+    """Log a failed agentic check as its exception type only (#254).
+
+    No message and no traceback: a schema or JSON failure's message carries
+    the raw model reply, which can quote passages, and logs outlive the
+    trace retention prune.
+    """
+    logger.warning(
+        "Agentic check failed (%s); answering from what was found",
+        type(exc).__name__,
+    )
+
+
 class TraceSink(Protocol):
     """Where finished answer traces go (#184); must not block or raise."""
 
@@ -708,6 +723,8 @@ class RagService:
         ends the loop. With no budget (loop off) the passages pass through.
         """
         tried = [question]
+        room = passage_budget_chars(question, conversation_context)
+        docs = fit_to_context(docs, room)
         while budget is not None and budget.can_search_again():
             query = await self._check(
                 question, docs, tried, budget, trace, conversation_context
@@ -717,12 +734,36 @@ class RagService:
             tried.append(query)
             budget.next_round()
             yield SEARCHING_AGAIN
-            found = await self._timed_search(trace, search(query))
+            found = await self._search_within(trace, search(query), budget)
+            if found is None:
+                break
             docs, added = merge_context(docs, found, context_limit(top_k))
-            trace.extend_tier(added)
+            docs = fit_to_context(docs, room)
+            trace.extend_tier([doc for doc in added if doc in docs])
             if not added:
                 break
         yield docs
+
+    async def _search_within(
+        self,
+        trace: TraceRecorder,
+        retrieval: Awaitable[list[Document]],
+        budget: RoundBudget,
+    ) -> list[Document] | None:
+        """A search again, cut off when the time budget runs out (#254).
+
+        ``AGENTIC_TIME_BUDGET_SECONDS`` covers checks *and* searches again;
+        the check is bounded by :func:`judge_within`, this is the search's
+        half. ``None`` means the budget ran out: the round is marked and the
+        answer is written from the passages already gathered.
+        """
+        try:
+            return await asyncio.wait_for(
+                self._timed_search(trace, retrieval), budget.remaining()
+            )
+        except TimeoutError:
+            trace.mark_search_timed_out()
+            return None
 
     async def _check(
         self,
@@ -741,11 +782,11 @@ class RagService:
         """
         started = self._trace_clock()
 
-        def record(verdict: TraceVerdict, missing: str = "", query: str | None = None):
+        def record(verdict: TraceVerdict, query: str | None = None) -> str | None:
             check_ms = (self._trace_clock() - started) * 1000
-            trace.add_round(
-                verdict=verdict, missing=missing, search_query=query, check_ms=check_ms
-            )
+            # The model's "missing" sentence is never stored, and the query
+            # only as a fingerprint (#254): both can restate passage text.
+            trace.add_round(verdict=verdict, search_query=query, check_ms=check_ms)
             return query
 
         try:
@@ -754,16 +795,16 @@ class RagService:
             )
         except TimeoutError:
             return record("timeout")
-        except Exception:
-            logger.exception("Agentic check failed; answering from what was found")
+        except Exception as exc:
+            _log_failed_check(exc)
             return record("failed")
         if verdict.sufficient:
-            return record("sufficient", verdict.missing)
+            return record("sufficient")
         if budget.remaining() <= 0:
             # The check returned, but no search may start past the cap.
-            return record("timeout", verdict.missing)
+            return record("timeout")
         query = clean_search_query(verdict.search_query, tried)
-        return record("insufficient", verdict.missing, query)
+        return record("insufficient", query)
 
     async def query(
         self,

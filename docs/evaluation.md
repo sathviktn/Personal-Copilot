@@ -451,9 +451,14 @@ score on the same footing.
 of a tier: qwen3 reads the fenced passages and answers
 `{sufficient, missing, search_query}` in a JSON schema; if not sufficient, the
 same tier is searched again with the new query and the new passages join the
-context (capped at twice top-k). Budget per question: `AGENTIC_MAX_ROUNDS`
-(default 2, so at most one search again) and `AGENTIC_TIME_BUDGET_SECONDS`
-(default 30). Medium and High only; Fast never runs it.
+context (capped at twice top-k, and at what fits `LLM_NUM_CTX`, #254). Budget
+per question: `AGENTIC_MAX_ROUNDS` (default 2, so at most one search again)
+and `AGENTIC_TIME_BUDGET_SECONDS` (default 30), which bounds both the check
+and the search again since #254. Medium and High only; Fast never runs it.
+The answer trace keeps each round's verdict and timings and the query as a
+length and hash only; the eval's own `GOLDEN_SET_RESULTS` rows (local files,
+written by the test harness, not the app) still note the query, for
+comparing runs.
 
 ### Why the retrieval tier cannot measure it
 

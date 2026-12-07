@@ -12,6 +12,8 @@ database and no model, so every rule is pinned here with a fake clock:
 * a refusal, a wiki-tier answer and a raw fallback produce different traces.
 """
 
+import hashlib
+
 import pytest
 from langchain_core.documents import Document
 
@@ -281,17 +283,19 @@ def test_disabled_recorder_has_no_trace_id() -> None:
 
 
 def test_rounds_are_recorded_on_their_tier_with_the_passages_they_added() -> None:
-    """A check that searched again: verdict, query, timing and new passages."""
+    """A check that searched again: verdict, query fingerprint, timing, passages.
+
+    The query is model-written from the passages, so the round keeps only
+    its length and a short hash, never the text, and no ``missing`` field
+    at all (#254): a trace holds references, not document content.
+    """
     trace = _recorder(FakeClock(), streamed=False)
     trace.add_tier("raw", [_doc("a.md"), _doc("b.md")])
     trace.add_round(
-        verdict="insufficient",
-        missing="the renewal date",
-        search_query="insurance renewal date",
-        check_ms=812.4,
+        verdict="insufficient", search_query="insurance renewal date", check_ms=812.4
     )
     trace.extend_tier([_doc("c.md")])
-    trace.add_round(verdict="sufficient", missing="", search_query=None, check_ms=5)
+    trace.add_round(verdict="sufficient", search_query=None, check_ms=5)
     trace.record_answer(
         [QuerySource(file_path="c.md", score=0.9, page_number=1, chunk_index=0)]
     )
@@ -300,30 +304,58 @@ def test_rounds_are_recorded_on_their_tier_with_the_passages_they_added() -> Non
 
     (tier,) = built.tiers
     assert tier.passages == 3
+    expected_hash = hashlib.sha256(b"insurance renewal date").hexdigest()[:12]
     assert [r.model_dump() for r in tier.rounds] == [
         {
             "round": 1,
             "verdict": "insufficient",
-            "missing": "the renewal date",
-            "search_query": "insurance renewal date",
+            "search_query_chars": 22,
+            "search_query_hash": expected_hash,
+            "search_timed_out": False,
             "added_passages": 1,
             "check_ms": 812.4,
         },
         {
             "round": 2,
             "verdict": "sufficient",
-            "missing": None,
-            "search_query": None,
+            "search_query_chars": None,
+            "search_query_hash": None,
+            "search_timed_out": False,
             "added_passages": 0,
             "check_ms": 5.0,
         },
     ]
+    assert "insurance" not in built.model_dump_json()
     assert [(p.file_path, p.round, p.rank) for p in built.passages] == [
         ("a.md", 1, 1),
         ("b.md", 1, 2),
         ("c.md", 2, 3),
     ]
     assert [p.cited for p in built.passages] == [False, False, True]
+
+
+def test_query_fingerprint_is_length_and_short_hash() -> None:
+    """Same query, same fingerprint; the text cannot be read back from it."""
+    from app.services.answer_trace import query_fingerprint
+
+    assert query_fingerprint(None) == (None, None)
+    chars, digest = query_fingerprint("Japan trip departure")
+    assert chars == 20 and len(digest) == 12
+    assert query_fingerprint("Japan trip departure") == (chars, digest)
+    assert query_fingerprint("Japan trip return")[1] != digest
+
+
+def test_a_search_cut_off_by_the_time_cap_is_marked_on_its_round() -> None:
+    """The search after a check ran out of budget (#254): said on the round."""
+    trace = _recorder(FakeClock(), streamed=False)
+    trace.add_tier("raw", [_doc("a.md")])
+    trace.add_round(verdict="insufficient", search_query="x y", check_ms=3)
+    trace.mark_search_timed_out()
+    trace.record_refusal()
+
+    (check,) = trace.build().tiers[0].rounds
+    assert check.search_timed_out is True
+    assert check.added_passages == 0
 
 
 def test_a_tier_without_a_check_has_no_rounds() -> None:
@@ -339,7 +371,8 @@ def test_a_tier_without_a_check_has_no_rounds() -> None:
 def test_rounds_without_a_tier_are_ignored() -> None:
     """Defensive: nothing to attach to, nothing recorded, no crash."""
     trace = _recorder(FakeClock(), streamed=False)
-    trace.add_round(verdict="failed", missing="", search_query=None, check_ms=1)
+    trace.add_round(verdict="failed", search_query=None, check_ms=1)
+    trace.mark_search_timed_out()
     trace.extend_tier([_doc("a.md")])
     trace.record_refusal()
     assert trace.build().tiers == []
