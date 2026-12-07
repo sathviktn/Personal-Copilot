@@ -171,6 +171,36 @@ class LocalFolderConnector:
         for file_path in self._iter_files():
             yield from self.load_file(file_path)
 
+    def relative_inside(self, file_path: Path | str) -> str | None:
+        """Return the file's root-relative path, or ``None`` if it leads outside.
+
+        The path is resolved first, so a symlink is judged by where it
+        points: ``None`` means following it would read a file outside the
+        root. Such a file is never read and never indexed (#259): the
+        ingest allowlist (``core/path_policy.py``) checks the folder, and
+        this keeps every file in it inside that folder too.
+
+        Args:
+            file_path: A path found under the root (absolute or root-relative).
+        """
+        resolved = (self.root_path / Path(file_path)).resolve()
+        if not resolved.is_relative_to(self.root_path):
+            return None
+        return resolved.relative_to(self.root_path).as_posix()
+
+    def display_name(self, file_path: Path | str) -> str:
+        """Root-relative name of a path as found, without following links.
+
+        Used to report a skipped link by the name the user sees in the
+        folder, never by its target (which may be any host path).
+        """
+        path = Path(file_path)
+        if path.is_absolute():
+            if not path.is_relative_to(self.root_path):
+                return path.name
+            return path.relative_to(self.root_path).as_posix()
+        return path.as_posix()
+
     def iter_supported_files(self, strict: bool = False) -> Iterable[Path]:
         """Yield files that have a loader, preserving the connector walk order.
 

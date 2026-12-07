@@ -17,7 +17,7 @@ module now provides the two primitives they all share:
 """
 
 import asyncio
-from collections.abc import Callable, Coroutine, Iterator
+from collections.abc import Callable, Coroutine, Iterable, Iterator
 from copy import deepcopy
 from threading import RLock
 from typing import Any
@@ -51,6 +51,22 @@ class StatusStore:
         with self._lock:
             self._status = deepcopy(self._initial)
             self._status.update(overrides)
+
+    def try_claim(self, state: str, busy: Iterable[str]) -> bool:
+        """Reset to ``state`` unless the current state is in ``busy``.
+
+        Check and mark happen under one lock with no ``await`` between, so
+        of two requests racing for the same job exactly one wins (#259).
+        A route that awaited between a separate check and mark let both in.
+
+        Returns:
+            ``True`` if this caller claimed it, ``False`` if already busy.
+        """
+        with self._lock:
+            if self._status["state"] in set(busy):
+                return False
+            self.reset(state=state)
+            return True
 
     def snapshot(self) -> dict:
         """Return an isolated deep copy safe for FastAPI to serialize."""
