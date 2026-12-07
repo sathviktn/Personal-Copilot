@@ -94,8 +94,13 @@ class TraceWriter:
         try:
             async with self._session_factory() as session, session.begin():
                 session.add(trace_record(trace))
-        except Exception:
-            logger.warning("Answer trace %s not saved", trace.id, exc_info=True)
+        except Exception as exc:
+            # The error type only (#258): a database error's text and
+            # traceback can carry the statement's bound parameters, which
+            # include the question.
+            logger.warning(
+                "Answer trace %s not saved: %s", trace.id, type(exc).__name__
+            )
 
     async def wait_for(
         self, trace_id: UUID, timeout: float = TRACE_WRITE_WAIT_SECONDS

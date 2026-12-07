@@ -20,7 +20,7 @@ main() {
   npm run typecheck
   log "build" "running production build as a pre-flight check"
   npm run build
-  log "server" "starting Vite at http://localhost:5173"
+  log "server" "starting Vite at http://localhost:5175"
   npm run dev
 }
 

@@ -15,6 +15,12 @@ on:
     paths: ["frontend/**", ".github/workflows/ci-frontend.yml"]
   workflow_dispatch:
 
+# Least privilege for the run's GITHUB_TOKEN (#258): this workflow only checks
+# the code out. Without a block the token gets the repository default, which
+# can include write access. Guarded by backend/tests/test_ci_workflows.py.
+permissions:
+  contents: read
+
 # One run per workflow and ref. A newer push to a pull request cancels the run
 # for the commit it replaces; scheduled and manual runs always finish (#213).
 concurrency:
@@ -25,9 +31,9 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
         with:
           node-version-file: frontend/.nvmrc  # single source of truth (#14)
           cache: "npm"

@@ -12,10 +12,14 @@ the same downstream chunking, embedding, and pgvector persistence path.
 """
 
 import os
+import zipfile
 from collections.abc import Iterable
 from pathlib import Path
+from typing import Any
 
 from langchain_core.documents import Document
+
+from app.core.config import settings
 
 # The single source of truth for ingestable file types. The watcher and
 # the browser-upload endpoint import THIS set — never redefine it there.
@@ -29,6 +33,51 @@ def raise_walk_error(error: OSError) -> None:
     as "deleted" must not mistake an unreadable folder for an empty one.
     """
     raise error
+
+
+class ArchiveTooLargeError(ValueError):
+    """A .docx / .pptx would inflate past the configured limit (#258)."""
+
+
+def check_archive_expansion(path: str) -> None:
+    """Refuse a zip-based document that would unzip into too much memory.
+
+    .docx and .pptx are zip archives, and python-docx / python-pptx read
+    every part fully into memory before parsing it: a 1 MiB file whose XML
+    inflates to 1 GiB measured ~3 GiB peak RSS (#258). The check reads only
+    the zip directory. Each entry's declared size is a true upper bound,
+    because ``zipfile`` stops at that size and a longer stream fails its
+    CRC check, so an archive cannot lie its way past it.
+
+    The limit is on growth: what the entries add once unzipped beyond what
+    they take on disk, at most ``MAX_UPLOAD_FILE_MB``. Entries stored
+    without compression (images usually are) add nothing, so a deck full
+    of photos is not refused for its photos.
+
+    Args:
+        path: Path to the archive.
+
+    Raises:
+        ArchiveTooLargeError: The growth exceeds the limit.
+        zipfile.BadZipFile: The file is not a zip archive.
+    """
+    with zipfile.ZipFile(path) as archive:
+        entries = archive.infolist()
+    growth = sum(entry.file_size - entry.compress_size for entry in entries)
+    limit = settings.max_upload_file_mb * 1024 * 1024
+    if growth > limit:
+        raise ArchiveTooLargeError(
+            f"{Path(path).name} would unzip to {growth // (1024 * 1024)} MB more "
+            f"than its size on disk; the limit is MAX_UPLOAD_FILE_MB "
+            f"({settings.max_upload_file_mb} MB)"
+        )
+
+
+def _open_presentation(path: str) -> Any:
+    """Parse a .pptx with python-pptx (imported lazily: it is heavy)."""
+    from pptx import Presentation
+
+    return Presentation(path)
 
 
 class TextLoader:
@@ -88,6 +137,7 @@ class DocxLoader:
         """Return one Document with all paragraph and table text."""
         import docx
 
+        check_archive_expansion(self.path)  # before anything is inflated
         parsed = docx.Document(self.path)
         parts = [p.text for p in parsed.paragraphs if p.text.strip()]
         for table in parsed.tables:
@@ -112,10 +162,9 @@ class PptxLoader:
 
     def load(self) -> list[Document]:
         """Return one Document per slide containing all shape text."""
-        from pptx import Presentation
-
+        check_archive_expansion(self.path)  # before anything is inflated
         documents: list[Document] = []
-        for index, slide in enumerate(Presentation(self.path).slides):
+        for index, slide in enumerate(_open_presentation(self.path).slides):
             texts: list[str] = []
             for shape in slide.shapes:
                 text = getattr(shape, "text", "")
