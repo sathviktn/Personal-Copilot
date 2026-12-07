@@ -108,8 +108,9 @@ async def _owning_source_ids(folder_path: Path) -> list[UUID]:
 async def _reconcile_watched_folder(folder_path: Path) -> list[str]:
     """Forget files deleted from each source watching ``folder_path``.
 
-    Runs once when the poll loop starts. A folder that cannot be listed is
-    logged and skipped: deleting nothing is the safe answer (#175).
+    Runs once when the poll loop starts. A folder that cannot be listed, or
+    any other failure, is logged and skipped: deleting nothing is the safe
+    answer (#175), and the loop must still start (#259).
 
     Returns:
         Every removed source-relative path (for logging and tests).
@@ -123,7 +124,10 @@ async def _reconcile_watched_folder(folder_path: Path) -> list[str]:
                     row = await session.get(SourceRecord, source_id)
                     if row is not None:
                         removed += await reconcile_source_row(session, row, present)
-        except (OSError, SQLAlchemyError):
+        except Exception:
+            # Any failure for this folder is logged and skipped: the poll
+            # loop runs after this, and must start whatever went wrong here
+            # (#259; e.g. a listing error nobody anticipated).
             logger.warning(
                 "watcher start: not reconciling %s", folder_path, exc_info=True
             )

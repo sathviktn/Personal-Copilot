@@ -224,6 +224,9 @@ async def test_ingest_folder_orchestrates_files_and_progress(
         def iter_supported_files(self, strict=False):
             return iter(file_paths)
 
+        def relative_inside(self, file_path):
+            return Path(file_path).relative_to(self.root_path).as_posix()
+
     async def fake_ingest_file(
         self,
         file_path,
@@ -322,6 +325,9 @@ async def test_ingest_folder_does_not_swallow_internal_type_errors(
         def iter_supported_files(self, strict=False):
             return iter(file_paths)
 
+        def relative_inside(self, file_path):
+            return Path(file_path).relative_to(self.root_path).as_posix()
+
     async def fake_init_db() -> None:
         return None
 
@@ -396,6 +402,9 @@ async def test_ingest_folder_processes_files_with_bounded_concurrency(
 
         def iter_supported_files(self, strict=False):
             return iter(file_paths)
+
+        def relative_inside(self, file_path):
+            return Path(file_path).relative_to(self.root_path).as_posix()
 
     async def fake_ingest_file(
         self,
