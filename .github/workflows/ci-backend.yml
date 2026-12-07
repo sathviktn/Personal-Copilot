@@ -15,6 +15,12 @@ on:
     paths: ["backend/**", ".github/workflows/ci-backend.yml"]
   workflow_dispatch:
 
+# Least privilege for the run's GITHUB_TOKEN (#258): this workflow only checks
+# the code out. Without a block the token gets the repository default, which
+# can include write access. Guarded by backend/tests/test_ci_workflows.py.
+permissions:
+  contents: read
+
 # One run per workflow and ref. A newer push to a pull request cancels the run
 # for the commit it replaces; scheduled and manual runs always finish (#213).
 concurrency:
@@ -40,9 +46,9 @@ jobs:
           --health-retries 5
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
-      - uses: astral-sh/setup-uv@v10.4.1  # exact: setup-uv publishes no `v10` tag (#67)
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e  # v10.4.1
         with:
           python-version: "3.11"
           # Reuse downloaded wheels between runs; invalidated when the lockfile changes.

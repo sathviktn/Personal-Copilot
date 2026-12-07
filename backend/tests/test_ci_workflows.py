@@ -1,8 +1,9 @@
-"""Guards on the GitHub Actions workflows themselves (#15).
+"""Guards on the GitHub Actions workflows themselves (#15, #258).
 
 Old action majors run on deprecated Node runtimes and miss features such as
 uv's built-in cache. These tests fail if a workflow pins an action below the
-supported major, or if backend CI stops caching uv downloads.
+supported major, pins one to anything but a full commit SHA, runs without a
+``permissions:`` block, or if backend CI stops caching uv downloads.
 """
 
 import re
@@ -21,16 +22,32 @@ MINIMUM_MAJOR = {
     "astral-sh/setup-uv": 10,
 }
 
-# Actions that publish ONLY full version tags (no moving `vN` tag). A bare
-# `@v10` for these fails at "Set up job" before any step runs (#67).
-FULL_VERSION_ONLY = {"astral-sh/setup-uv"}
+# Every action is pinned to a full commit SHA, with the release it stands for
+# in a trailing comment (#258): a tag can be moved to other code after review,
+# a commit cannot. Dependabot (github-actions ecosystem) bumps the SHA and the
+# comment together.
+SHA_PIN = re.compile(r"[0-9a-f]{40}")
+
+# The trailing comment names an exact release (``v10.4.1``, not ``v10``), so a
+# reader sees which version the SHA is without looking it up.
+EXACT_VERSION = re.compile(r"v(\d+)\.\d+\.\d+")
+
+# ``uses: owner/repo@ref  # vX.Y.Z`` on one line. Read from the raw text because
+# YAML parsing drops the comment; the YAML parse below is the cross-check
+# that this line scan misses no step.
+USES_LINE = re.compile(r"^\s*(?:-\s+)?uses:\s*(\S+)(?:\s+#\s*(\S+))?")
+
+
+def _workflow_files() -> list[Path]:
+    """Every workflow file, ``.yml`` and ``.yaml``."""
+    return sorted([*WORKFLOWS.glob("*.yml"), *WORKFLOWS.glob("*.yaml")])
 
 
 def _steps() -> list[tuple[str, dict]]:
     """(workflow file, step) for every step in every workflow, parsed as YAML
     so quoting and comments can't hide or fake a ``uses:`` value."""
     found = []
-    for workflow in sorted([*WORKFLOWS.glob("*.yml"), *WORKFLOWS.glob("*.yaml")]):
+    for workflow in _workflow_files():
         jobs = (yaml.safe_load(workflow.read_text()) or {}).get("jobs", {})
         for job in jobs.values():
             for step in job.get("steps", []):
@@ -38,15 +55,26 @@ def _steps() -> list[tuple[str, dict]]:
     return found
 
 
-def _uses() -> list[tuple[str, str, int]]:
-    """Every ``uses: owner/repo@vN`` as (file, action, major)."""
+def _uses_lines() -> list[tuple[str, str, str, str]]:
+    """Every ``uses:`` line as (file, action, ref, trailing comment or "")."""
     found = []
-    for name, step in _steps():
-        match = re.fullmatch(
-            r"([\w.-]+/[\w.-]+)@v(\d+)(?:\.\S*)?", str(step.get("uses", ""))
-        )
+    for workflow in _workflow_files():
+        for line in workflow.read_text().splitlines():
+            match = USES_LINE.match(line)
+            if match:
+                action, _, ref = match[1].strip("'\"").partition("@")
+                found.append((workflow.name, action, ref, match[2] or ""))
+    return found
+
+
+def _uses() -> list[tuple[str, str, int]]:
+    """Every pinned action as (file, action, major), the major read from the
+    exact release named in the pin's trailing comment."""
+    found = []
+    for name, action, _, comment in _uses_lines():
+        match = EXACT_VERSION.fullmatch(comment)
         if match:
-            found.append((name, match[1], int(match[2])))
+            found.append((name, action, int(match[1])))
     return found
 
 
@@ -73,15 +101,46 @@ def test_backend_ci_caches_uv_downloads() -> None:
         assert with_block.get("cache-dependency-glob") == "backend/uv.lock"
 
 
-def test_actions_without_major_tags_are_pinned_to_full_versions() -> None:
-    """``astral-sh/setup-uv@v10`` doesn't resolve; ``@v10.4.1`` does (#67)."""
-    for name, step in _steps():
-        uses = str(step.get("uses", ""))
-        action = uses.split("@", 1)[0]
-        if action in FULL_VERSION_ONLY:
-            assert re.fullmatch(r"[\w.-]+/[\w.-]+@v\d+\.\d+\.\d+", uses), (
-                f"{name}: {uses} must pin an exact version (no `vN` tag exists)"
-            )
+def test_line_scan_sees_every_uses_step() -> None:
+    """The raw-text scan finds exactly the ``uses:`` values YAML finds, so a
+    reformatted step cannot slip past the pin checks below."""
+    from_yaml = sorted(
+        (name, str(step["uses"])) for name, step in _steps() if "uses" in step
+    )
+    from_lines = sorted(
+        (name, f"{action}@{ref}") for name, action, ref, _ in _uses_lines()
+    )
+    assert from_lines == from_yaml
+
+
+def test_actions_are_pinned_to_commit_shas() -> None:
+    """``uses: owner/repo@<40-hex SHA>  # vX.Y.Z`` and nothing looser (#258).
+
+    A tag (``@v7``) or a branch can be repointed by whoever controls the
+    action's repository; a full commit SHA cannot. The comment keeps the
+    pin readable and is what Dependabot rewrites alongside the SHA.
+    """
+    pins = _uses_lines()
+    assert pins, "no workflow uses an action"
+    for name, action, ref, comment in pins:
+        assert SHA_PIN.fullmatch(ref), f"{name}: {action}@{ref} is not a commit SHA"
+        assert EXACT_VERSION.fullmatch(comment), (
+            f"{name}: {action}@{ref} needs a trailing `# vX.Y.Z` comment"
+        )
+
+
+def test_every_workflow_declares_its_token_permissions() -> None:
+    """A top-level ``permissions:`` block in every workflow (#258).
+
+    Without one a run gets the repository's default ``GITHUB_TOKEN`` scope,
+    which can include write access. Workflows that only read the code get
+    ``contents: read``; one that needs more names it in the file.
+    """
+    for workflow in _workflow_files():
+        parsed = yaml.safe_load(workflow.read_text()) or {}
+        assert isinstance(parsed.get("permissions"), dict), (
+            f"{workflow.name} has no top-level permissions block"
+        )
 
 
 # --- Actions minutes (#213) --------------------------------------------------
@@ -113,6 +172,12 @@ def _triggers(name: str) -> dict:
     workflow = _workflow(name)
     triggers: dict = workflow.get("on", workflow.get(True))
     return triggers
+
+
+@pytest.mark.parametrize("name", TEST_WORKFLOWS)
+def test_test_workflows_only_read_the_repository(name: str) -> None:
+    """Tests and image builds need to check the code out, nothing more (#258)."""
+    assert _workflow(name)["permissions"] == {"contents": "read"}, name
 
 
 @pytest.mark.parametrize("name", TEST_WORKFLOWS)
