@@ -9,6 +9,7 @@
  * rendering.
  */
 import type { HealthResponse, KnowledgeSummary } from "./api/client";
+import { pluralise } from "./text";
 
 /** Overall state of the local services, as the strip shows it. */
 export type LocalState = "checking" | "ok" | "degraded" | "down";
@@ -43,7 +44,7 @@ const LABELS: Record<LocalState, string> = {
 
 /** "1 file" / "39 passages". */
 function countOf(count: number, noun: string): string {
-  return `${count.toLocaleString("en-AU")} ${noun}${count === 1 ? "" : "s"}`;
+  return `${count.toLocaleString("en-AU")} ${pluralise(count, noun)}`;
 }
 
 /** Word the strip from the latest health probe and knowledge summary. */

@@ -76,7 +76,7 @@ describe("useSources", () => {
       label: "My Notes",
       source: { type: "local", folder_path: "/Users/sat/notes" },
     });
-    expect(result.current.sources).toHaveLength(1);
+    await waitFor(() => expect(result.current.sources).toHaveLength(1));
   });
 
   it("syncs a source on demand", async () => {
@@ -140,6 +140,78 @@ describe("useSources", () => {
       await result.current.deleteSource("source-1");
     });
     expect(onIndexChanged).toHaveBeenCalledTimes(2);
+  });
+
+  describe("idle network hygiene (#256)", () => {
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it("loads once under StrictMode's double mount", async () => {
+      vi.useFakeTimers();
+      const list = vi.spyOn(api, "listSources").mockResolvedValue({ sources: [source()] });
+
+      renderHook(() => useSources(pushToast), { reactStrictMode: true });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+
+      expect(list).toHaveBeenCalledTimes(1);
+    });
+
+    it("polls every 2 s while a source syncs and every 30 s when idle", async () => {
+      vi.useFakeTimers();
+      const list = vi
+        .spyOn(api, "listSources")
+        .mockResolvedValueOnce({ sources: [source({ status: "syncing" })] })
+        .mockResolvedValue({ sources: [source({ status: "done" })] });
+
+      renderHook(() => useSources(pushToast));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(list).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2000);
+      });
+      expect(list).toHaveBeenCalledTimes(2);
+
+      // Done now: the next poll waits the idle interval.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(29_999);
+      });
+      expect(list).toHaveBeenCalledTimes(2);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1);
+      });
+      expect(list).toHaveBeenCalledTimes(3);
+    });
+
+    it("polls fast right after a sync starts, without waiting for the idle tick", async () => {
+      vi.useFakeTimers();
+      const list = vi
+        .spyOn(api, "listSources")
+        .mockResolvedValueOnce({ sources: [source({ status: "done" })] })
+        .mockResolvedValue({ sources: [source({ status: "syncing" })] });
+      vi.spyOn(api, "syncSource").mockResolvedValue(source({ status: "syncing" }));
+
+      const { result } = renderHook(() => useSources(pushToast));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+
+      await act(async () => {
+        await result.current.syncSource("source-1");
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(list).toHaveBeenCalledTimes(2);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2000);
+      });
+      expect(list).toHaveBeenCalledTimes(3);
+    });
   });
 
   it("toasts once when a source finishes syncing successfully", async () => {

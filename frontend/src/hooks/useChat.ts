@@ -59,11 +59,8 @@ import {
   upsertAssistantMessage,
 } from "../conversationState";
 import type { Conversation, Message } from "../conversationState";
+import { errorMessage } from "../text";
 
-/** Readable text for a failed answer (ApiError already carries `detail`). */
-function errorText(err: unknown): string {
-  return err instanceof Error ? err.message : "query failed";
-}
 
 /**
  * Stream the answer, or fall back to the JSON endpoint when the stream
@@ -521,9 +518,9 @@ export function useChat(): UseChatResult {
           persist(text, []);
         }
       } else if (text) {
-        patch({ content: text, streaming: false, error: errorText(err) });
+        patch({ content: text, streaming: false, error: errorMessage(err, "query failed") });
       } else {
-        patch({ content: `Error: ${errorText(err)}`, streaming: false });
+        patch({ content: `Error: ${errorMessage(err, "query failed")}`, streaming: false });
       }
     } finally {
       abortRef.current = null;

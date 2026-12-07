@@ -13,17 +13,29 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { api } from "../api/client";
+import type { UseGmailResult } from "../hooks/useGmail";
 import type { AppSettings } from "./SettingsPage";
 import { SettingsPage } from "./SettingsPage";
 
 vi.mock("./GmailCard", () => ({ GmailCard: () => null }));
+
+/** The shell's one Gmail instance, as it looks while Gmail is off. */
+const GMAIL_OFF: UseGmailResult = {
+  status: null,
+  disabled: true,
+  error: null,
+  busy: null,
+  connect: vi.fn(),
+  syncNow: vi.fn(),
+  disconnect: vi.fn(),
+};
 
 const unset: AppSettings = { chunkSize: null, chunkOverlap: null, theme: "light" };
 
 function renderPage(settings: AppSettings = unset) {
   const onSave = vi.fn();
   render(
-    <SettingsPage settings={settings} onSave={onSave} onClose={vi.fn()} onToast={vi.fn()} />,
+    <SettingsPage settings={settings} onSave={onSave} onClose={vi.fn()} gmail={GMAIL_OFF} />,
   );
   return { onSave };
 }
@@ -34,6 +46,7 @@ describe("SettingsPage", () => {
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     cleanup();
     vi.restoreAllMocks();
   });
@@ -128,6 +141,20 @@ describe("SettingsPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
     expect(onSave).toHaveBeenCalledWith({ chunkSize: null, chunkOverlap: 390, theme: "light" });
+  });
+
+  it("leaves no 'Saved' timer running after it closes (#256)", async () => {
+    vi.useFakeTimers();
+    renderPage();
+    await vi.advanceTimersByTimeAsync(0);
+
+    fireEvent.click(screen.getByRole("button", { name: /Dark/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(screen.getByText(/Saved/)).toBeInTheDocument();
+    cleanup();
+
+    expect(vi.getTimerCount()).toBe(0);
+    vi.useRealTimers();
   });
 
   it("still renders when the defaults request fails", async () => {

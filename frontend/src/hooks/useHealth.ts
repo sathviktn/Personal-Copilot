@@ -6,13 +6,19 @@
  * probe is normalised to a synthetic "down" response rather than surfacing an
  * error, because health is advisory UI only — the rest of the app keeps
  * working and reports its own request errors.
+ *
+ * Since #256 the probe runs on the shared sequential poller (`polling.ts`):
+ * one request under StrictMode's double mount, none while the tab is hidden,
+ * and one as soon as it is shown again. `/health` also carries the
+ * `features` flags the shell reads to skip Gmail and Drive requests.
  */
 import { useEffect, useState } from "react";
 import { api } from "../api/client";
 import type { HealthResponse } from "../api/client";
+import { IDLE_POLL_INTERVAL_MS, startSequentialPolling } from "../polling";
 
-/** How often to re-probe `/health`. */
-const HEALTH_INTERVAL_MS = 30_000;
+/** How often to re-probe `/health`: the shared idle cadence (30 s). */
+const HEALTH_INTERVAL_MS = IDLE_POLL_INTERVAL_MS;
 
 /**
  * Poll backend health for the lifetime of the component.
@@ -38,11 +44,10 @@ export function useHealth(): HealthResponse | null {
         }
       }
     }
-    probe();
-    const id = setInterval(probe, HEALTH_INTERVAL_MS);
+    const stop = startSequentialPolling(probe, HEALTH_INTERVAL_MS);
     return () => {
       cancelled = true;
-      clearInterval(id);
+      stop();
     };
   }, []);
 

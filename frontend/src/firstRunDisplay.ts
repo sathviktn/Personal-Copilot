@@ -25,6 +25,7 @@ import type {
   KnowledgeFile,
   ModelStatus,
 } from "./api/client";
+import { basename } from "./text";
 
 /** State of one readiness row. */
 export type ReadinessState = "ready" | "not_ready" | "checking";
@@ -132,11 +133,6 @@ export function readinessRows(health: HealthResponse | null): ReadinessRow[] {
   ];
 }
 
-/** True when every readiness row is `ready`. */
-export function isReady(rows: ReadinessRow[]): boolean {
-  return rows.every((row) => row.state === "ready");
-}
-
 /** One-line state of an ingest job for step 2. */
 export function ingestProgressLine(status: IngestStatus): string {
   if (status.state === "error") {
@@ -144,12 +140,6 @@ export function ingestProgressLine(status: IngestStatus): string {
   }
   const label = status.folder_label ?? "your files";
   return `Indexing ${label}: ${status.documents_done} of ${status.documents} files`;
-}
-
-/** File name of a stored path (forward or back slashes). */
-function basename(path: string): string {
-  const parts = path.replace(/\\/g, "/").split("/");
-  return parts[parts.length - 1] || path;
 }
 
 /**

@@ -1,8 +1,10 @@
 /**
  * Settings-page Gmail card: connect, status, sync now, disconnect & delete (#82).
  *
- * A small container — all requests and polling live in `hooks/useGmail.ts`;
- * this file only decides what to show for each state:
+ * Presentational — all requests and polling live in `hooks/useGmail.ts`,
+ * whose one instance the shell owns and passes down (#256: the card used to
+ * start a second status poll of its own). This file only decides what to
+ * show for each state:
  *
  * - **disabled** (backend 404): how to turn Gmail on, and no buttons.
  * - **not connected**: a single *Connect Gmail* action, and never a
@@ -22,14 +24,13 @@
 import { useState } from "react";
 import { AlertTriangle, Link2, Loader2, Mail, RefreshCw, Trash2 } from "lucide-react";
 import type { GmailStatus } from "../api/client";
-import { useGmail } from "../hooks/useGmail";
-import type { GmailToast } from "../hooks/useGmail";
+import type { UseGmailResult } from "../hooks/useGmail";
 import { buttonClass, cardClass, cx, dialogBackdropClass, dialogPanelClass } from "./ui/styles";
 
 /** Props for {@link GmailCard}. */
 export interface GmailCardProps {
-  /** Shell toast callback (`useToasts().pushToast`). */
-  onToast: GmailToast;
+  /** The shell's one `useGmail` instance. */
+  gmail: UseGmailResult;
 }
 
 /** Latest of the two sync timestamps, formatted for the user's locale. */
@@ -166,8 +167,7 @@ function StatusRows({ status }: { status: GmailStatus }) {
 }
 
 /** The Gmail section of the Settings page. */
-export function GmailCard({ onToast }: GmailCardProps) {
-  const gmail = useGmail(onToast);
+export function GmailCard({ gmail }: GmailCardProps) {
   const [confirming, setConfirming] = useState(false);
   const { status, busy } = gmail;
   const muted = "text-xs text-text-muted";
