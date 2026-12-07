@@ -159,6 +159,72 @@ async def test_failed_write_is_logged_and_swallowed(
     assert await _count() == 0
 
 
+async def test_failed_write_logs_the_error_type_not_its_text(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """No traceback and no exception text (#258).
+
+    A database error can carry the statement's bound parameters, which
+    include the question; the log names the trace and the error type only.
+    """
+
+    def broken_factory() -> Any:
+        raise ValueError("Where do I live? (bound parameter)")
+
+    writer = TraceWriter(session_factory=broken_factory)
+    with caplog.at_level(logging.WARNING):
+        writer.submit(_trace())
+        await writer.drain()
+
+    (record,) = [r for r in caplog.records if r.name == trace_store.logger.name]
+    assert record.exc_info is None
+    assert "ValueError" in record.getMessage()
+    assert "Where do I live?" not in caplog.text
+
+
+async def test_a_nul_byte_in_the_question_loses_the_trace() -> None:
+    """Measured for #258: Postgres text cannot hold U+0000, so the INSERT
+    fails and the trace is dropped (the answer itself was already sent).
+    This is why every API and MCP input refuses NUL at the boundary."""
+    writer = TraceWriter()
+    writer.submit(_trace(question="Where do I\x00 live?"))
+    await writer.drain()
+
+    assert await _count() == 0
+
+
+async def test_trace_written_during_an_admin_clear_survives_unlinked() -> None:
+    """The admin clear racing an in-flight trace write (#258).
+
+    The clear runs its DELETEs in one transaction; the trace INSERT runs in
+    its own and sets no foreign key (the trace is linked to its message
+    later). Forced interleaving: the clear has deleted but not committed
+    when the write commits. Neither blocks nor fails; the new trace is not
+    in the clear's snapshot, so it survives, unlinked, and is removed by the
+    next clear or by retention pruning. docs/security.md records this.
+    """
+    from app.core.database import AsyncSessionLocal
+    from app.services import admin_data
+
+    writer = TraceWriter()
+    writer.submit(_trace())  # an earlier answer's trace, already stored
+    await writer.drain()
+    during = _trace()
+
+    async with AsyncSessionLocal() as session, session.begin():
+        removed = await admin_data._clear_conversations(session)
+        writer.submit(during)
+        await asyncio.wait_for(writer.drain(), timeout=10)  # not blocked
+
+    assert removed["traces"] == 1
+    (row,) = await _rows()
+    assert row.id == during.id
+    assert (row.conversation_id, row.message_id) == (None, None)
+
+    await admin_data.clear_conversations()
+    assert await _count() == 0
+
+
 async def test_wait_for_an_unknown_trace_returns_at_once() -> None:
     await TraceWriter().wait_for(uuid4())
 

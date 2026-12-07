@@ -17,6 +17,7 @@ from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from pydantic import (
+    AfterValidator,
     AwareDatetime,
     BaseModel,
     ConfigDict,
@@ -25,6 +26,22 @@ from pydantic import (
     field_validator,
     model_validator,
 )
+
+
+def reject_nul(value: str) -> str:
+    """Refuse U+0000 in text that may be stored in Postgres (#258).
+
+    Postgres ``text`` cannot hold a NUL byte: the INSERT fails, so a trace
+    or chat message carrying one would be lost after the answer was sent.
+    No user types a NUL, so refusing it with a 422 loses nothing.
+    """
+    if "\x00" in value:
+        raise ValueError("must not contain a NUL character")
+    return value
+
+
+#: Request text that is stored, or may be: refuses NUL at the boundary.
+NulFreeStr = Annotated[str, AfterValidator(reject_nul)]
 
 
 class LocalSourceConfig(BaseModel):
@@ -58,7 +75,7 @@ class QueryRequest(BaseModel):
 
     # The user's natural-language question. Context-window limits are
     # enforced implicitly by retrieval.
-    question: str = Field(min_length=1)
+    question: NulFreeStr = Field(min_length=1)
 
     # Retrieval depth mode. Phase 2 still sends this through RagService,
     # which maps it to top-k/context-window behavior internally.
@@ -67,8 +84,8 @@ class QueryRequest(BaseModel):
     # Recent chat/artifact hints from the frontend. These are used only
     # to improve retrieval for vague follow-ups like "who is that person?";
     # final answers must still come from retrieved document chunks.
-    conversation_context: str | None = None
-    artifact_files: list[str] = Field(default_factory=list)
+    conversation_context: NulFreeStr | None = None
+    artifact_files: list[NulFreeStr] = Field(default_factory=list)
 
     @field_validator("question")
     @classmethod
@@ -202,7 +219,7 @@ class HealthResponse(BaseModel):
 class SourceCreateRequest(BaseModel):
     """Body of ``POST /sources``: a durable, named connection to add."""
 
-    label: str = Field(min_length=1, max_length=255)
+    label: NulFreeStr = Field(min_length=1, max_length=255)
     source: SourceConfig
 
 
@@ -233,7 +250,7 @@ class ConversationCreateRequest(BaseModel):
 
     # Optional explicit title; untitled chats get "New chat" and are
     # auto-titled from the first user message.
-    title: str | None = None
+    title: NulFreeStr | None = None
 
 
 class MessageCreateRequest(BaseModel):
@@ -242,7 +259,7 @@ class MessageCreateRequest(BaseModel):
     # Only end-user-visible turns are persisted; system prompts are
     # rebuilt per query and never stored.
     role: Literal["user", "assistant"]
-    content: str = Field(min_length=1)
+    content: NulFreeStr = Field(min_length=1)
     sources: list[QuerySource] = Field(default_factory=list)
     # The ``trace_id`` the answer came back with (#184). On an assistant
     # message it links that trace to this message and its conversation, so

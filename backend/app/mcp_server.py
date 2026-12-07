@@ -99,8 +99,10 @@ READ_ONLY = ToolAnnotations(
 T = TypeVar("T")
 
 #: Input text must contain a non-space character (blank questions cost a
-#: model call for nothing; POST /query rejects them the same way).
-NOT_BLANK = r"\S"
+#: model call for nothing; POST /query rejects them the same way) and no NUL
+#: byte (#258: Postgres text cannot hold one, so the answer's trace would be
+#: lost; the API refuses it too).
+TEXT_INPUT = r"^[^\x00]*[^\x00\s][^\x00]*$"
 
 
 async def _guarded(name: str, call: Awaitable[T]) -> T:
@@ -116,7 +118,7 @@ def _search_tool(tools: KnowledgeTools) -> Callable[..., Awaitable[SearchResult]
     """The ``search_documents`` handler; its signature is the input schema."""
 
     async def search_documents(
-        query: Annotated[str, Field(pattern=NOT_BLANK, description="Search text.")],
+        query: Annotated[str, Field(pattern=TEXT_INPUT, description="Search text.")],
         top_k: Annotated[
             int | None,
             Field(ge=1, description="How many passages (capped by the server)."),
@@ -131,7 +133,9 @@ def _ask_tool(tools: KnowledgeTools) -> Callable[..., Awaitable[AskResult]]:
     """The ``ask_documents`` handler."""
 
     async def ask_documents(
-        question: Annotated[str, Field(pattern=NOT_BLANK, description="The question.")],
+        question: Annotated[
+            str, Field(pattern=TEXT_INPUT, description="The question.")
+        ],
         mode: Annotated[
             AskMode, Field(description="fast: brief; high: thorough.")
         ] = "medium",
