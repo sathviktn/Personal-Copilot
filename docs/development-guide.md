@@ -1,9 +1,110 @@
 # Development Guide
-> Last Updated: 2026-12-04
+> Last Updated: 2026-12-07
 > Status: Active
 
 ## Overview
 How to set up a new machine, then run the Personal Copilot test suite, lint checks, dev servers and Docker stack. Tuned on an M5 MacBook (24 GB); smaller machines pick a smaller model tier (below).
+
+## Quick start in detail
+
+The README keeps the three-command path; this is the full version, moved here
+in the front-page rewrite (#280).
+
+The shortest path: install the prerequisites, run `make setup`, then run one command.
+
+### Prerequisites
+
+| Tool | Version | Why |
+|---|---|---|
+| macOS on Apple Silicon | tested on an M5 MacBook, 24 GB | Linux and Windows are planned, not yet supported ([#282](https://github.com/sathviktn/personal-copilot/issues/282)) |
+| [Docker Desktop](https://docs.docker.com/get-docker/) | any recent, with Compose v2 | Postgres + pgvector (and the whole stack on the Compose path) |
+| [Ollama](https://ollama.com/download) | **0.23 or newer** | Runs the models on the host (Apple Silicon gets the native MLX runtime that way); never inside Docker |
+| `git`, `make`, `python3` | `python3` 3.9 or newer (macOS ships it) | `make setup` is a standard-library Python script |
+| [`uv`](https://docs.astral.sh/uv/) | any recent | Backend dependencies (it fetches Python 3.11 itself if needed) |
+| Node.js | **26** (the major in `frontend/.nvmrc`; `nvm install 26`) | Frontend dependencies and the dev server |
+
+`make setup` checks every one of these and prints the fix for anything missing. The Compose path itself only uses Docker and Ollama; `uv` and Node are for the dev servers and the tests.
+
+### Set up
+
+```bash
+git clone https://github.com/sathviktn/personal-copilot.git
+cd personal-copilot
+ollama serve        # skip if the Ollama app is already running
+make setup-check    # optional: report only, downloads and changes nothing
+make setup
+```
+
+The checks and what `make setup` changes are described under "First run" below; the recommended model per memory size is under "Model tiers".
+
+Expected downloads on a first run: the models in "Model tiers", plus the Docker images on the first Compose build (`pgvector/pgvector:0.8.7-pg16` alone is ~640 MB on disk; the Python, Node and nginx base images add more), plus the Python and npm dependencies. Model download time aside, setup takes a few minutes.
+
+**Ready looks like this:** the last lines of `make setup` are
+
+```
+Ready. Open http://localhost:3000 once the stack is up.
+Dev servers instead: make dev-postgres, then make dev-be and make dev-fe.
+Next: make compose-up
+```
+
+If a line says `[FAIL]`, it names the problem and the fix; fix it and run `make setup` again. A second run changes nothing and says so.
+
+### Run it with Docker Compose (recommended)
+
+```bash
+make compose-up     # first build takes a few minutes; stop with Ctrl+C
+```
+
+Open **http://localhost:3000** (API: `http://localhost:8000`). Then:
+
+1. Check the health dot in the sidebar is green (Ollama ✓ DB ✓). From a terminal, `curl -s localhost:8000/health` shows `"ollama":true` and `"db":true`.
+2. Drop documents into `./workspace/` (gitignored, so your data stays local). Supported: `.md`, `.txt`, `.pdf`, `.docx`, `.pptx`.
+3. Under **Sources**, add a local folder with the path **`/workspace`**. That is `./workspace` as the container sees it; a host path such as `/Users/you/…` does not exist inside the container and is refused. (Or use **Upload** to send a folder from the browser.)
+4. Ask a question. Citations appear under each answer. Chats and the index survive `docker compose down` / `up` (they live in the `postgres_data` volume; only `down -v` deletes them).
+
+Compose needs no `.env`; if one exists, Compose still pins the database, Ollama URL, CORS and ingest folder itself. `make compose-check` validates the Compose file and builds both images without starting anything.
+
+### Or run the dev servers (hot reload)
+
+Three terminals, from the repo root:
+
+```bash
+make dev-postgres   # Postgres + pgvector on 127.0.0.1:5432
+make dev-be         # syncs deps, runs ruff + the backend tests (~1 min), then the API on :8000
+make dev-fe         # installs, lints, type-checks and builds, then Vite on :5175
+```
+
+Open **http://localhost:5175**; Vite proxies the API, so the browser only needs that URL. On this path the backend runs on your machine, so Sources takes a host path such as `~/Documents/notes` (anything under your home folder or `DOCS_FOLDER`; see `ALLOWED_INGEST_ROOTS`).
+
+### Tests and checks
+
+The quick versions; the full list, with what each one needs, is under "Run commands" below.
+
+```bash
+# tests (DB/Ollama-gated tests auto-skip when those aren't running)
+cd backend && uv run pytest tests/ -v
+cd frontend && npx vitest run
+
+# golden-set RAG evaluation (slow; needs Ollama + Postgres; see docs/evaluation.md)
+cd backend && uv run pytest -m eval -v
+make eval-retrieval-compare FLAG=HYBRID_SEARCH_ENABLED   # retrieval only, seconds
+
+# lint / typecheck (the frontend's full gate is one line, under "Run commands")
+cd backend && uv run ruff check . && uv run mypy app
+```
+
+### Troubleshooting
+
+| Symptom | Fix |
+|---|---|
+| `[FAIL] Ollama  not reachable`, or the health dot shows Ollama ✗ | Start it: `ollama serve` (or open the Ollama app), then rerun `make setup-check` |
+| `[FAIL] Models  missing: …`, or the chat says to run `ollama pull` | `make setup` pulls them, or run the `ollama pull …` commands it prints |
+| `[FAIL] Docker  installed, but the daemon is not running` | Start Docker Desktop and wait until it says it is running |
+| `[warn] Ports  8000 in use` (or 3000, 5175, 5432), or `address already in use` on start | Something else holds the port: `lsof -nP -iTCP:8000 -sTCP:LISTEN` shows what. A stack you started earlier? `docker compose ls`, then stop it |
+| `[FAIL] Node  found v24…, need 26` | `nvm install 26 && nvm use 26` |
+| On Linux, the backend container cannot reach Ollama | Ollama listens on `127.0.0.1` only, which containers cannot reach through `host.docker.internal`; make it listen on the Docker bridge too (for example `OLLAMA_HOST=0.0.0.0`, behind a firewall, since that exposes Ollama's unauthenticated API to your network). Linux is not yet tested by the project |
+
+> 🔒 **Network exposure:** the API has no authentication (single-user, local-first), so Compose publishes the UI and API on `127.0.0.1` only — other devices on your Wi-Fi can't reach them. Postgres (default `copilot/copilot` credentials) is not published at all; `make dev-postgres` adds the `docker-compose.dev.yml` override, which exposes it on `127.0.0.1:5432` for a host-run backend and tests. See the [threat model](security.md) for what else is (and isn't) defended.
 
 ## First run: `make setup`
 
@@ -72,23 +173,9 @@ the Ollama library listing.
 
 ## Environment Variables
 
-`backend/app/core/config.py` defines a Pydantic `Settings` singleton. It reads `../.env` and `.env`, so the same repo-root file works whether commands are launched from the repo root or from `backend/`.
-
-| Field | Default | Notes |
-|---|---|---|
-| `chunk_size` | `400` | Characters per chunk (LangChain `len` measure) |
-| `chunk_overlap` | `50` | Characters of overlap between adjacent chunks |
-| `ollama_base_url` | `http://localhost:11434` | Local Ollama daemon — **minimum version 0.23** (tested; check with `ollama --version` or `ollama_version` in `GET /health`) |
-| `embed_model` | `nomic-embed-text` | Pulled via `ollama pull nomic-embed-text` (768-dim) |
-| `llm_model` | `qwen3:14b` | Pulled via `ollama pull qwen3:14b`. A reasoning model: every call site passes `reasoning=False` (Ollama's `think` parameter) so it answers directly; the `/no_think` prompt marker alone is ignored by current Ollama and costs ~20 s per answer (#155) |
-| `llm_num_ctx` | `8192` | One context size for every chat-model call (#158); the model tiers above lower it on small machines |
-| `postgres_dsn` | `postgresql://copilot:copilot@localhost:5432/copilot` | Docker-compose default |
-| `hybrid_search_enabled` | `true` | Fuse pgvector + Postgres full-text rankings with RRF |
-| `rrf_k` | `60` | RRF constant (Cormack et al., SIGIR 2009) |
-| `hyde_enabled` | `false` | Embed an LLM-written hypothetical answer instead of the question |
-| `contextual_retrieval_enabled` | `false` | At ingest, the chat model writes a situating line per raw chunk, used for retrieval only (#169); sync each source after flipping ([ingestion-pipeline.md](ingestion-pipeline.md#contextual-retrieval-169-off-by-default)) |
-
-Pydantic Settings is **case-insensitive** and uses `AliasChoices` for repo-friendly env names, so `EMBEDDING_MODEL`, `DATABASE_URL`, `CHUNK_SIZE`, and `CHUNK_OVERLAP` from `.env.example` bind to the internal field names.
+Moved to [configuration.md](configuration.md) (#280): the settings you are
+most likely to change, and how `Settings` in `backend/app/core/config.py`
+reads them (field names, aliases, the minimum Ollama version).
 
 ## Run commands
 
@@ -244,6 +331,38 @@ native arm64 runner it validates the Compose file, builds both images, starts
 the stack and checks `/health` (database up, so migrations ran) and the
 frontend's security headers. There is no Ollama in CI, so the answer path stays
 a manual check.
+
+## Project layout
+
+Moved here from the README (#280). The file-by-file map is the project tree
+in `CLAUDE.md`.
+
+```
+backend/
+  app/
+    api/          one route module per feature (health, ingest, wiki, watcher,
+                  google_drive, gmail, query, conversations, sources, reminders)
+    core/         config, async DB bootstrap, shared background-job primitives
+    services/     ingestion, retrieval, rag_service, wiki_compiler, watcher,
+                  + the proactive layer: gmail_auth, gmail_sync, gmail_pipeline,
+                  bill_prefilter, fact_extractor, fact_validators,
+                  reminder_planner, reminder_scheduler, gmail_data
+    connectors/   local folder + experimental Google Drive + read-only Gmail
+    models/       ORM (chunks, conversations, sources, email facts, reminders,
+                  Gmail sync state) + Pydantic schemas
+    migrations/   Alembic revisions, applied on startup
+  tests/          1,632 backend tests, plus tests/eval/ golden and injection
+                  sets (pytest -m eval)
+frontend/
+  src/            thin App shell + hooks/ (useChat, useHealth, …) + components/
+  e2e/            Playwright browser tests against a fake backend
+scripts/          setup_local.py (make setup), model_tiers.json, dev runners
+infra/docker/     docker-compose.yml + ARM64 Dockerfiles
+docs/             architecture, api, ingestion-pipeline, wiki-compiler,
+                  connectors, development-guide, security, proactive-assistant,
+                  demo-gmail-reminders, evaluation, mcp, research.md, adr/
+workspace/        your notes — gitignored, never committed
+```
 
 ## Related
 - [Architecture](architecture.md)

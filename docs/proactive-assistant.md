@@ -5,6 +5,41 @@
 >
 > This is the design document, kept current as each piece shipped. For a shorter tour see [architecture.md](architecture.md#proactive-layer-phase-3--m5); to try it, follow [demo-gmail-reminders.md](demo-gmail-reminders.md); the measured numbers are under [Evaluation results](#evaluation-results).
 
+## In short
+
+The README's summary of this layer, moved here in the front-page rewrite
+(#280); the README now lists it in one line under "Honest limits".
+
+The rest of the app is *reactive*: it answers when you ask. The proactive layer (Phase 3, [ADR-009](adr/adr-009-proactive-assistant.md)) works before you ask. It reads your Gmail, notices bills, and shows each one in an **Upcoming** panel the day before it is due (09:00 Melbourne time by default), with the sentence it read the amount and date from and a link back to the email.
+
+```mermaid
+flowchart LR
+    G[📧 Gmail<br/>read-only] --> S[Sync<br/>every 15 min]
+    S --> P[Pre-filter<br/>regex, no LLM]
+    P --> X[qwen3:14b<br/>structured extraction]
+    X --> V[Validators<br/>evidence must be in the email]
+    V --> R[(Reminders)]
+    R --> U[🔔 Upcoming panel<br/>Due · Upcoming · Needs your check · Later]
+```
+
+**The privacy promises** — each one is enforced in code and covered by a test ([threat model](security.md#7-proactive-layer-gmail--m5)):
+
+- **Read-only.** The only Google permission requested is `gmail.readonly`. The app cannot send, label, archive or delete mail.
+- **Local-only.** Emails are interpreted by the local Ollama model. No cloud LLM, no parsing service, no telemetry.
+- **Bodies are never stored.** An email body lives in memory for the seconds it takes to read it. What is kept is the bill's fields, the sender/subject/date, and one short evidence quote.
+- **Off by default.** Until you set `GMAIL_ENABLED=true`, every Gmail route is a `404` and no Google call is made.
+- **One-click delete.** *Disconnect & delete Gmail data* revokes the Google grant, deletes the token file and removes every Gmail-derived row.
+- **Honest about doubt.** The model does not get to decide a reminder is trustworthy: deterministic validators do. Anything uncertain waits under *Needs your check* instead of being scheduled, and once you confirm or correct a bill, re-reading the email never overrides you.
+
+**How to enable** (about 10 minutes, once):
+
+1. In Google Cloud, create an OAuth client, keep the consent screen in **Testing** with yourself as the only test user, add the `gmail.readonly` scope, and register `http://localhost:8000/gmail/auth/callback` as a redirect URI.
+2. In `.env`, set `GMAIL_ENABLED=true`, `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, then restart the backend.
+3. Open **Settings → Integrations → Gmail**, click **Connect Gmail**, approve, then **Sync now**.
+4. Open **Upcoming** in the sidebar.
+
+Google expires Testing-status tokens weekly, so the card will ask you to **Reconnect Gmail** about once a week; your reminders stay put in the meantime. The exact click-by-click walkthrough, with synthetic test bills you can email yourself, is in [docs/demo-gmail-reminders.md](demo-gmail-reminders.md). Measured extraction quality on the 30-email golden set (field accuracy 100 %, zero false reminders, 88 % recall) is recorded in [docs/proactive-assistant.md](#evaluation-results).
+
 ## Goal
 
 Read the user's Gmail (read-only), notice bills, and remind the user the

@@ -6,9 +6,14 @@ and each one below was found wrong in the pre-1.0 review:
 
 * Test counts drifted: the README said "860+" while the suite had grown past
   1,400. Now the project tree in ``CLAUDE.md`` (its ``←`` lines) is the one
-  place that states the current counts, and every count the README states
-  must match it. Release notes in "Current Status" keep their own
-  at-release counts; those are history, not current figures.
+  place that states the current counts, and every count the public docs state
+  must match it. Since the README rewrite (#280) the front page states no
+  counts (the badges show the tests passing); the sentence that did moved
+  with the design principles to ``docs/architecture.md``, so that document
+  must state all three, and the README, the architecture doc and the
+  development guide (which took the project layout) may state no other.
+  Release notes in "Current Status" keep their own at-release counts; those
+  are history, not current figures.
 * The README promised "No hallucinations. No cloud." Neither holds as a
   guarantee (a hostile document can still steer an answer, #252; the MCP
   server and the Google integrations send data out when enabled), so the
@@ -22,10 +27,16 @@ and each one below was found wrong in the pre-1.0 review:
 import re
 from pathlib import Path
 
+import pytest
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 README = REPO_ROOT / "README.md"
 CLAUDE_MD = REPO_ROOT / "CLAUDE.md"
 EVALUATION = REPO_ROOT / "docs" / "evaluation.md"
+ARCHITECTURE = REPO_ROOT / "docs" / "architecture.md"
+DEV_GUIDE = REPO_ROOT / "docs" / "development-guide.md"
+# Documents that state current test counts (or held README text that did).
+COUNT_DOCS = (README, ARCHITECTURE, DEV_GUIDE)
 
 # "1,627 backend tests", "571 Vitest tests", "20 Playwright tests".
 COUNT_KINDS = {
@@ -55,28 +66,42 @@ def test_claude_md_tree_states_each_test_count_once() -> None:
         )
 
 
-def test_readme_test_counts_match_claude_md() -> None:
-    """Every count the README states equals the one in ``CLAUDE.md``'s tree."""
-    readme = README.read_text()
+def test_architecture_states_test_counts_matching_claude_md() -> None:
+    """The moved "TDD throughout" row states every count, equal to the tree."""
+    text = ARCHITECTURE.read_text()
     for kind in COUNT_KINDS:
-        stated = _counts(readme, kind)
-        assert stated, f"README states no {kind} test count"
+        stated = _counts(text, kind)
+        assert stated, f"docs/architecture.md states no {kind} test count"
         assert stated == _tree_counts(kind), (
-            f"README {kind} count {sorted(stated)} != "
+            f"docs/architecture.md {kind} count {sorted(stated)} != "
             f"CLAUDE.md tree {sorted(_tree_counts(kind))}"
         )
 
 
-def test_readme_makes_no_absolute_grounding_or_privacy_claim() -> None:
-    """The guarantees the tests do not hold stay out of the README (#257)."""
-    readme = README.read_text()
+@pytest.mark.parametrize("doc", COUNT_DOCS, ids=lambda p: p.name)
+def test_public_docs_state_no_stale_test_count(doc: Path) -> None:
+    """Any count the README or a guide states equals the one in the tree."""
+    text = doc.read_text()
+    for kind in COUNT_KINDS:
+        stale = _counts(text, kind) - _tree_counts(kind)
+        assert not stale, f"{doc.name} states stale {kind} count {sorted(stale)}"
+
+
+@pytest.mark.parametrize("doc", (README, ARCHITECTURE), ids=lambda p: p.name)
+def test_docs_make_no_absolute_grounding_or_privacy_claim(doc: Path) -> None:
+    """The guarantees the tests do not hold stay out (#257).
+
+    The README's feature list moved to ``docs/architecture.md`` (#280), so
+    the check follows it there.
+    """
+    readme = doc.read_text()
     for claim in (
         "No hallucinations",
         "No data leaves your machine",
         "Nothing is sent to any cloud API",
         "100% local",
     ):
-        assert claim not in readme, f"README still claims {claim!r}"
+        assert claim not in readme, f"{doc.name} still claims {claim!r}"
 
 
 def _performance_rows(text: str) -> list[str]:

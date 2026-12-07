@@ -462,16 +462,31 @@ def _assert_tier_table(doc: Path) -> None:
     assert "make setup" in text
 
 
-@pytest.mark.parametrize("doc", [DEV_GUIDE, README], ids=lambda p: p.name)
-def test_docs_tier_table_matches_the_data(doc: Path) -> None:
-    _assert_tier_table(doc)
+def test_docs_tier_table_matches_the_data() -> None:
+    """The tier table lives in the development guide.
+
+    The README carried a copy until #280; the front page now links to the
+    guide instead, so the one remaining table is checked here.
+    """
+    _assert_tier_table(DEV_GUIDE)
+
+
+def _section(text: str, heading: str) -> str:
+    """One ``## `` section of a Markdown document, heading included."""
+    start = text.index(heading)
+    end = text.find("\n## ", start + 1)
+    return text[start:] if end == -1 else text[start:end]
 
 
 def test_readme_quickstart_leads_with_make_setup() -> None:
-    """#208: the quickstart starts with ``make setup`` and splits both run paths."""
-    readme = README.read_text()
-    quickstart = readme[readme.index("## 🚀 Quick start") :]
-    quickstart = quickstart[: quickstart.index("\n## ", 1)]
+    """#208: the README's quick path runs ``make setup`` before Compose."""
+    try_it = _section(README.read_text(), "## Try it")
+    assert try_it.index("make setup") < try_it.index("make compose-up")
+
+
+def test_dev_guide_quick_start_leads_with_make_setup() -> None:
+    """#208, moved in #280: the detailed quick start splits both run paths."""
+    quickstart = _section(DEV_GUIDE.read_text(), "## Quick start in detail")
     assert quickstart.index("make setup") < quickstart.index("make compose-up")
     assert "make dev-be" in quickstart and "make dev-fe" in quickstart
     assert "Troubleshooting" in quickstart
