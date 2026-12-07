@@ -150,7 +150,8 @@ def test_every_workflow_declares_its_token_permissions() -> None:
 # Branches that receive promotions. The test workflows run where they gate
 # one: pull requests into these branches, and pushes to them (#215). A pull
 # request into a phase branch is gated by the full local checks instead; the
-# repo stays private until 1.0.0, so every minute spent there is metered.
+# repo stays private until the owner makes it public, so every minute spent
+# there is metered.
 PROMOTION_BRANCHES = ["main", "develop"]
 
 # Workflows that run the test suites or build the images.
