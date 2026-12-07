@@ -18,9 +18,13 @@ from fastapi.testclient import TestClient
 from langchain_core.documents import Document
 from ollama import ResponseError
 
-import app.api.query as query_api
 from app.core.config import settings
 from app.services.model_errors import MODEL_UNAVAILABLE
+
+# monkeypatch targets: the production wiring builds these (#255).
+RETRIEVAL_TARGET = "app.services.rag_service.RetrievalService"
+CHAT_MODEL_TARGET = "app.services.chat_model.ChatOllama"
+
 
 NOT_FOUND = ResponseError("model 'qwen3:notpulled' not found", 404)
 
@@ -93,8 +97,8 @@ def _assert_names_the_pull_commands(message: str) -> None:
 def test_query_names_the_pull_commands_when_the_chat_model_is_missing(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(query_api, "RetrievalService", _OneChunk)
-    monkeypatch.setattr(query_api, "ChatOllama", _chat_raising(NOT_FOUND))
+    monkeypatch.setattr(RETRIEVAL_TARGET, _OneChunk)
+    monkeypatch.setattr(CHAT_MODEL_TARGET, _chat_raising(NOT_FOUND))
 
     resp = client.post("/query", json={"question": "Plot?"})
 
@@ -105,7 +109,7 @@ def test_query_names_the_pull_commands_when_the_chat_model_is_missing(
 def test_query_names_the_pull_commands_when_the_embedding_model_is_missing(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(query_api, "RetrievalService", _EmbeddingNotPulled)
+    monkeypatch.setattr(RETRIEVAL_TARGET, _EmbeddingNotPulled)
 
     resp = client.post("/query", json={"question": "Plot?"})
 
@@ -116,8 +120,8 @@ def test_query_names_the_pull_commands_when_the_embedding_model_is_missing(
 def test_stream_names_the_pull_commands_when_a_model_is_missing(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(query_api, "RetrievalService", _OneChunk)
-    monkeypatch.setattr(query_api, "ChatOllama", _chat_raising(NOT_FOUND))
+    monkeypatch.setattr(RETRIEVAL_TARGET, _OneChunk)
+    monkeypatch.setattr(CHAT_MODEL_TARGET, _chat_raising(NOT_FOUND))
 
     _assert_names_the_pull_commands(_stream_error(client))
 
@@ -126,10 +130,8 @@ def test_other_ollama_errors_keep_the_generic_message(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Only a 404 means "not pulled"; a 500 from Ollama is something else."""
-    monkeypatch.setattr(query_api, "RetrievalService", _OneChunk)
-    monkeypatch.setattr(
-        query_api, "ChatOllama", _chat_raising(ResponseError("boom", 500))
-    )
+    monkeypatch.setattr(RETRIEVAL_TARGET, _OneChunk)
+    monkeypatch.setattr(CHAT_MODEL_TARGET, _chat_raising(ResponseError("boom", 500)))
 
     resp = client.post("/query", json={"question": "Plot?"})
 

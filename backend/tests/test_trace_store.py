@@ -26,13 +26,17 @@ from fastapi.testclient import TestClient
 from langchain_core.documents import Document
 from sqlalchemy import delete, func, select
 
-import app.api.query as query_api
 from app.core.config import settings
 from app.models.answer_trace import AnswerTraceRecord
 from app.models.conversation import ConversationRecord
 from app.models.schemas import AnswerTrace, TraceTimings
 from app.services import trace_store
 from app.services.trace_store import TracePruner, TraceWriter, prune_traces
+
+# monkeypatch targets: the production wiring builds these (#255).
+RETRIEVAL_TARGET = "app.services.rag_service.RetrievalService"
+CHAT_MODEL_TARGET = "app.services.chat_model.ChatOllama"
+
 
 UTC = timezone.utc
 NOW = datetime(2026, 12, 4, 9, 0, tzinfo=UTC)
@@ -289,8 +293,8 @@ class _FakeModel:
 def tracing_on(monkeypatch: pytest.MonkeyPatch) -> None:
     """Tracing on, with fake retrieval and model behind the real routes."""
     monkeypatch.setattr(settings, "trace_retention_days", 30)
-    monkeypatch.setattr(query_api, "RetrievalService", _FakeRetrieval)
-    monkeypatch.setattr(query_api, "ChatOllama", _FakeModel)
+    monkeypatch.setattr(RETRIEVAL_TARGET, _FakeRetrieval)
+    monkeypatch.setattr(CHAT_MODEL_TARGET, _FakeModel)
 
 
 def _app_client() -> TestClient:

@@ -32,9 +32,14 @@ from pydantic import BaseModel, Field
 
 from app.core.config import settings
 from app.models.schemas import QuerySource, SourceListResponse
-from app.services.rag_service import MODE_CONFIGS, REFUSAL, RagService, Retriever
+from app.services.rag_service import (
+    MODE_CONFIGS,
+    REFUSAL,
+    RagService,
+    Retriever,
+    production_rag_service,
+)
 from app.services.retrieval import RetrievalService
-from app.services.trace_store import trace_sink
 
 #: Said in every tool description and in every search / ask result.
 UNTRUSTED_NOTICE = (
@@ -74,11 +79,6 @@ class AskResult(BaseModel):
     notice: str = UNTRUSTED_NOTICE
 
 
-def _default_rag() -> RagService:
-    """The production answer service, wired exactly as ``POST /query`` wires it."""
-    return RagService(trace_sink=trace_sink())
-
-
 async def _default_sources() -> SourceListResponse:
     """``GET /sources`` itself; imported lazily to keep this module light."""
     from app.api.sources import list_sources
@@ -105,7 +105,7 @@ class KnowledgeTools:
     def __init__(
         self,
         retriever: Retriever | None = None,
-        rag_factory: Callable[[], RagService] = _default_rag,
+        rag_factory: Callable[[], RagService] = production_rag_service,
         sources_reader: Callable[[], Awaitable[SourceListResponse]] = (
             _default_sources
         ),

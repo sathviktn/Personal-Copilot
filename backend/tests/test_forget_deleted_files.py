@@ -28,6 +28,9 @@ from langchain_core.messages import BaseMessage
 
 from tests.eval.test_golden_set_fast import HashEmbeddings
 
+# monkeypatch targets: the production wiring builds these (#255).
+ANSWERER_TARGET = "app.services.rag_service.OllamaAnswerer"
+
 GYM_PLAN = "Current squat working weight is 92.5 kg for five sets of five."
 BIO = "Sat builds Personal Copilot, a local-first assistant."
 
@@ -528,11 +531,10 @@ async def test_deleted_file_is_no_longer_answerable(
     client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """After delete + sync, the only-that-file question gets the refusal."""
-    import app.api.query as query_module
     import app.services.retrieval as retrieval_module
     from app.services.rag_service import REFUSAL
 
-    monkeypatch.setattr(query_module, "OllamaAnswerer", _GymAnswerer)
+    monkeypatch.setattr(ANSWERER_TARGET, _GymAnswerer)
     monkeypatch.setattr(
         retrieval_module, "_get_embeddings_for_running_loop", lambda: HashEmbeddings()
     )

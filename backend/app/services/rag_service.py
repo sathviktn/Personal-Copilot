@@ -16,7 +16,8 @@ never a dependency.
 Model "thinking" is switched off at the API, not in the prompt (#155).
 ``qwen3`` is a reasoning model and writes a hidden chain of thought before
 its answer unless the Ollama ``think`` parameter is false, which
-``ChatOllama`` exposes as ``reasoning=False``. The ``/no_think`` marker in
+``ChatOllama`` exposes as ``reasoning=False`` (set once, in
+:func:`app.services.chat_model.local_chat_model`). The ``/no_think`` marker in
 the prompts is kept for older Ollama builds but current ones ignore it; on
 the reference machine that cost about 20 s per answer.
 
@@ -61,7 +62,6 @@ from typing import Any, Protocol
 
 from langchain_core.documents import Document
 from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
-from langchain_ollama import ChatOllama
 
 from app.core.config import settings
 from app.models.schemas import (
@@ -89,6 +89,7 @@ from app.services.answer_stream import (
     token_event,
 )
 from app.services.answer_trace import TraceRecorder
+from app.services.chat_model import local_chat_model
 from app.services.citations import citation_path, citations_from_documents
 from app.services.prompt_fence import (
     context_block,
@@ -97,6 +98,7 @@ from app.services.prompt_fence import (
     passage_budget_chars,
 )
 from app.services.retrieval import RetrievalService
+from app.services.trace_store import trace_sink
 
 REFUSAL = "I don't have that information in your documents."
 GREETING_RESPONSE = "Hi, how can I help you?"
@@ -281,21 +283,16 @@ class HydeGenerator(Protocol):
 class OllamaHyde:
     """HyDE passage generator backed by the local Ollama model."""
 
-    def __init__(self, chat_model=ChatOllama) -> None:
+    def __init__(self, chat_model: Any = None) -> None:
         self.chat_model = chat_model
 
     async def generate(self, question: str) -> str:
         """Ask the local LLM for a short hypothetical answer passage."""
-        llm = self.chat_model(
-            model=settings.llm_model,
-            base_url=settings.ollama_base_url,
+        llm = local_chat_model(
             # Slight temperature: a fully deterministic hypothetical adds
             # nothing over the question when the model is unsure.
             temperature=0.3,
-            # Shared size, not a smaller one: a different num_ctx would
-            # reload the model before the answer call that follows (#158).
-            num_ctx=settings.llm_num_ctx,
-            reasoning=False,  # no hidden chain of thought (#155)
+            chat_model=self.chat_model,
         )
         response = await llm.ainvoke(
             [
@@ -344,7 +341,7 @@ class Answerer(Protocol):
 class OllamaAnswerer:
     """Grounded answer generator backed by local Ollama."""
 
-    def __init__(self, chat_model=ChatOllama) -> None:
+    def __init__(self, chat_model: Any = None) -> None:
         self.chat_model = chat_model
 
     def _messages(
@@ -368,15 +365,7 @@ class OllamaAnswerer:
 
     def _llm(self) -> Any:
         """Build the chat model with the settings every answer shares."""
-        return self.chat_model(
-            model=settings.llm_model,
-            base_url=settings.ollama_base_url,
-            temperature=0,
-            num_ctx=settings.llm_num_ctx,  # same for every mode (#158)
-            # The API switch, not the prompt's /no_think marker, is what
-            # stops qwen3 thinking: ~2 s instead of ~25 s per answer (#155).
-            reasoning=False,
-        )
+        return local_chat_model(chat_model=self.chat_model)
 
     async def answer(
         self,
@@ -933,3 +922,14 @@ class RagService:
             trace.mark_first_token()
             yield token_event(tail)
         yield done_event(self._response(trace, question, gate.text.strip(), docs))
+
+
+def production_rag_service() -> RagService:
+    """The answer service as ``POST /query``, its stream and MCP all run it.
+
+    One wiring for every entry point (#255): pgvector retrieval, the local
+    Ollama answerer, HyDE and the sufficiency check from their defaults,
+    and answer traces (#184) unless ``TRACE_RETENTION_DAYS`` is 0. Built per
+    request, so a retention change applies to the next question.
+    """
+    return RagService(trace_sink=trace_sink())

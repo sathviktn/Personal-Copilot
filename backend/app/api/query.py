@@ -24,18 +24,11 @@ from collections.abc import AsyncIterator
 
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import StreamingResponse
-from langchain_ollama import ChatOllama
 
 from app.models.schemas import QueryRequest, QueryResponse
 from app.services.answer_stream import StreamEvent, error_event
 from app.services.model_errors import failure_message
-from app.services.rag_service import (
-    MODE_CONFIGS,
-    OllamaAnswerer,
-    RagService,
-)
-from app.services.retrieval import RetrievalService
-from app.services.trace_store import trace_sink
+from app.services.rag_service import MODE_CONFIGS, production_rag_service
 
 logger = logging.getLogger(__name__)
 
@@ -50,18 +43,6 @@ def _mode_top_k(req: QueryRequest) -> int:
     return MODE_CONFIGS[req.mode]["top_k"]
 
 
-def _rag_service() -> RagService:
-    """The production wiring: pgvector retrieval + the local Ollama model.
-
-    Answers are traced (#184) unless ``TRACE_RETENTION_DAYS`` is 0.
-    """
-    return RagService(
-        retriever=RetrievalService(),
-        answerer=OllamaAnswerer(chat_model=ChatOllama),
-        trace_sink=trace_sink(),
-    )
-
-
 @router.post("/query", response_model=QueryResponse)
 async def query(req: QueryRequest) -> QueryResponse:
     """Retrieve top-k chunks, format the prompt, call the LLM.
@@ -72,7 +53,7 @@ async def query(req: QueryRequest) -> QueryResponse:
     early return inside ``RagService``.
     """
     try:
-        return await _rag_service().query(
+        return await production_rag_service().query(
             req.question,
             top_k=_mode_top_k(req),
             mode=req.mode,
@@ -112,7 +93,7 @@ async def query_stream(req: QueryRequest) -> StreamingResponse:
     fails. A refusal is never streamed in part: it only ever arrives whole,
     in ``done``, with no sources. Closing the connection stops generation.
     """
-    events = _rag_service().stream(
+    events = production_rag_service().stream(
         req.question,
         top_k=_mode_top_k(req),
         mode=req.mode,

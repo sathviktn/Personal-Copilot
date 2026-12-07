@@ -19,14 +19,36 @@ tokens, so the model lost most of its context, rules included.
 
 import html
 import re
+from collections.abc import Callable
 
 from langchain_core.documents import Document
 
 from app.core.config import settings
 
-# Delimiter tags the prompts emit. Any look-alike inside untrusted text is
-# neutralised so a chunk can't close its block and pose as the question.
-_PROMPT_TAG = re.compile(r"<(?=\s*/?\s*(?:context|document|conversation)\b)", re.I)
+
+def tag_escaper(*names: str) -> Callable[[str], str]:
+    """A function that defangs open/close look-alikes of the given tag names.
+
+    Shared by every fenced prompt (#255): this module's answer prompt, the
+    contextual-retrieval prompt (``<document>``/``<passage>``) and the bill
+    extractor (``<email>``). Only the ``<`` is escaped, to ``&lt;``, so
+    ``</ Email >`` reads as text while ``<emailer>`` and other angle
+    brackets stay as written. Matching is case-insensitive and tolerates
+    whitespace after ``<`` and around ``/``.
+
+    Args:
+        names: Tag names to defang (regex-safe words, e.g. ``"email"``).
+
+    Returns:
+        ``text -> text`` with every matching ``<`` escaped.
+    """
+    pattern = re.compile(rf"<(?=\s*/?\s*(?:{'|'.join(names)})\b)", re.I)
+    return lambda text: pattern.sub("&lt;", text)
+
+
+# Delimiter tags the answer prompt emits. Any look-alike inside untrusted text
+# is neutralised so a chunk can't close its block and pose as the question.
+_escape_prompt_tags = tag_escaper("context", "document", "conversation")
 # Chat-template special tokens (qwen3: ``<|im_start|>``, ``<|im_end|>``,
 # ``<|endoftext|>``; other models use the same ``<|...|>`` shape). Written
 # verbatim into a prompt they can be read as real turn boundaries, so a file
@@ -42,7 +64,7 @@ def neutralise_prompt_tags(text: str) -> str:
     the model can no longer mistake injected tags for real delimiters.
     Chat-template tokens of the ``<|...|>`` shape are escaped the same way.
     """
-    return _CHAT_TOKEN.sub("&lt;", _PROMPT_TAG.sub("&lt;", text))
+    return _CHAT_TOKEN.sub("&lt;", _escape_prompt_tags(text))
 
 
 def document_block(index: int, doc: Document) -> str:

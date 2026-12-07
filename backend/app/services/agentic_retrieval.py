@@ -42,10 +42,10 @@ from typing import Any, Final, Protocol
 
 from langchain_core.documents import Document
 from langchain_core.messages import HumanMessage, SystemMessage
-from langchain_ollama import ChatOllama
 from pydantic import BaseModel
 
 from app.core.config import settings
+from app.services.chat_model import local_chat_model
 from app.services.prompt_fence import context_block, conversation_context_prompt
 
 #: Longest rewritten query kept, in characters.
@@ -235,7 +235,7 @@ class SufficiencyJudge(Protocol):
 class OllamaSufficiencyJudge:
     """Schema-constrained, deterministic check by the local chat model."""
 
-    def __init__(self, chat_model: Any = ChatOllama) -> None:
+    def __init__(self, chat_model: Any = None) -> None:
         self.chat_model = chat_model
 
     async def judge(
@@ -245,13 +245,8 @@ class OllamaSufficiencyJudge:
         conversation_context: str | None = None,
     ) -> Verdict:
         """Ask ``LLM_MODEL`` for a :class:`Verdict` with the chat settings."""
-        llm = self.chat_model(
-            model=settings.llm_model,
-            base_url=settings.ollama_base_url,
-            temperature=0,
-            num_ctx=settings.llm_num_ctx,  # one size for every call (#158)
-            format=CHECK_JSON_SCHEMA,
-            reasoning=False,  # thinking would precede the JSON (#155)
+        llm = local_chat_model(
+            json_schema=CHECK_JSON_SCHEMA, chat_model=self.chat_model
         )
         response = await llm.ainvoke(
             [

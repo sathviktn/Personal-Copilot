@@ -21,10 +21,13 @@ from test_google_drive_auth import FakeGoogleDriveHttpClient
 
 import app.api.health as health_api
 import app.api.ingest as ingest_api
-import app.api.query as query_api
 import app.api.watcher as watcher_api
 import app.api.wiki as wiki_api
 from app.core.jobs import SingletonTask
+
+# monkeypatch targets: the production wiring builds these (#255).
+RETRIEVAL_TARGET = "app.services.rag_service.RetrievalService"
+CHAT_MODEL_TARGET = "app.services.chat_model.ChatOllama"
 
 
 class FakeEmbeddings:
@@ -1590,8 +1593,8 @@ def test_query_returns_503_when_ollama_generation_fails(
         async def ainvoke(self, messages):
             raise ConnectionError("ollama down")
 
-    monkeypatch.setattr(query_api, "RetrievalService", FakeRetrievalService)
-    monkeypatch.setattr(query_api, "ChatOllama", BrokenChatOllama)
+    monkeypatch.setattr(RETRIEVAL_TARGET, FakeRetrievalService)
+    monkeypatch.setattr(CHAT_MODEL_TARGET, BrokenChatOllama)
 
     resp = client.post("/query", json={"question": "What project?"})
 
@@ -1617,7 +1620,7 @@ def test_query_returns_503_when_retrieval_embedding_fails(
         ) -> list[Document]:
             raise ConnectionError("ollama down during embedding")
 
-    monkeypatch.setattr(query_api, "RetrievalService", BrokenRetrievalService)
+    monkeypatch.setattr(RETRIEVAL_TARGET, BrokenRetrievalService)
 
     resp = client.post("/query", json={"question": "What project?"})
 
@@ -1669,7 +1672,7 @@ def test_query_uses_mode_top_k_when_mode_present(
             observed["top_k"] = top_k
             return []
 
-    monkeypatch.setattr(query_api, "RetrievalService", FakeRetrievalService)
+    monkeypatch.setattr(RETRIEVAL_TARGET, FakeRetrievalService)
 
     resp = client.post(
         "/query",
@@ -1742,8 +1745,8 @@ def test_query_prioritizes_current_artifacts_then_keeps_global_fallback(
                 {"content": "Kian Shivanna is the person in the report."},
             )()
 
-    monkeypatch.setattr(query_api, "RetrievalService", FakeRetrievalService)
-    monkeypatch.setattr(query_api, "ChatOllama", FakeChatOllama)
+    monkeypatch.setattr(RETRIEVAL_TARGET, FakeRetrievalService)
+    monkeypatch.setattr(CHAT_MODEL_TARGET, FakeChatOllama)
 
     resp = client.post(
         "/query",
@@ -1812,8 +1815,8 @@ def test_query_includes_conversation_context_as_non_authoritative_prompt_hint(
                 {"content": "Kian Shivanna is the person in the report."},
             )()
 
-    monkeypatch.setattr(query_api, "RetrievalService", FakeRetrievalService)
-    monkeypatch.setattr(query_api, "ChatOllama", FakeChatOllama)
+    monkeypatch.setattr(RETRIEVAL_TARGET, FakeRetrievalService)
+    monkeypatch.setattr(CHAT_MODEL_TARGET, FakeChatOllama)
 
     resp = client.post(
         "/query",

@@ -16,8 +16,11 @@ import pytest
 from fastapi.testclient import TestClient
 from langchain_core.documents import Document
 
-import app.api.query as query_api
 from app.services.rag_service import REFUSAL
+
+# monkeypatch targets: the production wiring builds these (#255).
+RETRIEVAL_TARGET = "app.services.rag_service.RetrievalService"
+CHAT_MODEL_TARGET = "app.services.chat_model.ChatOllama"
 
 
 class _FakeRetrieval:
@@ -84,8 +87,8 @@ def client() -> TestClient:
 
 
 def _patch(monkeypatch: pytest.MonkeyPatch, pieces: list[str | Exception]) -> None:
-    monkeypatch.setattr(query_api, "RetrievalService", _FakeRetrieval)
-    monkeypatch.setattr(query_api, "ChatOllama", _streaming_model(pieces))
+    monkeypatch.setattr(RETRIEVAL_TARGET, _FakeRetrieval)
+    monkeypatch.setattr(CHAT_MODEL_TARGET, _streaming_model(pieces))
 
 
 def test_stream_returns_unbuffered_event_stream(

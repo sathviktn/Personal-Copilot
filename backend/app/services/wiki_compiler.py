@@ -29,10 +29,10 @@ from typing import Protocol
 
 from langchain_core.documents import Document
 from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
-from langchain_ollama import ChatOllama
 
 from app.core.config import settings
 from app.core.database import AsyncSessionLocal
+from app.services.chat_model import local_chat_model
 from app.services.ingestion import IngestService, chunk_documents
 from app.services.prompt_fence import context_block
 from app.services.reconcile import forget_orphan_wiki_pages
@@ -145,19 +145,12 @@ class OllamaWikiLLM:
     """Local Ollama-backed wiki page generator."""
 
     async def ainvoke(self, messages: list[BaseMessage]) -> str:
-        """Call the configured local LLM with a deterministic temperature."""
-        llm = ChatOllama(
-            model=settings.llm_model,
-            base_url=settings.ollama_base_url,
-            temperature=0,
-            # Without this Ollama uses its default size, which reloads the
-            # model chat is using, and back again afterwards (#158).
-            num_ctx=settings.llm_num_ctx,
-            # Compile makes one call per source file, so hidden thinking
-            # multiplies; the prompt's /no_think marker alone is ignored
-            # by current Ollama (#155).
-            reasoning=False,
-        )
+        """Call the local chat model (deterministic, thinking off, shared size).
+
+        Compile makes one call per source file, so hidden thinking would
+        multiply here (#155); :func:`local_chat_model` switches it off.
+        """
+        llm = local_chat_model()
         response = await llm.ainvoke(messages)
         return str(response.content).strip()
 
