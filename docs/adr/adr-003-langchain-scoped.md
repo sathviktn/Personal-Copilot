@@ -1,5 +1,8 @@
 # ADR-003: LangChain for loading only, hand-rolled retrieval
+
 > Status: Accepted | Date: 2026-05-18
+>
+> **Status update (#18, #257):** the loaders listed below were later replaced by small hand-rolled loaders (`pypdf`, `python-docx`, `python-pptx`, stdlib text) in `app/connectors/local_folder.py`, and `langchain-community` was removed. The rest of this decision (splitter and Ollama clients only, hand-written retrieval SQL) still holds. The text below is the original record.
 
 ## Context
 LangChain ships a `PGVector` vector store that wraps Postgres + pgvector behind its `VectorStore` interface — `from_documents`, `similarity_search_with_score`, the lot. On paper it's the obvious fit: we use Postgres + pgvector (see [ADR-001: pgvector](adr-001-pgvector.md)), we already have LangChain in deps for document loaders, and the wrapper would save us writing SQL.

@@ -30,9 +30,9 @@ directions are in `directions/index.html` (open it in a browser) with PNG render
 
 See `directions/index.html`. A. Margin (calm editorial), B. Index (crisp technical),
 C. Hearth (warm personal). Fonts in the mockup are local stand-ins; the named fonts are all
-SIL OFL 1.1 and would be self-hosted (no CSP change: `font-src 'self'` covers them).
+SIL OFL 1.1; the chosen direction's IBM Plex is self-hosted through `@fontsource` (no CSP change: `font-src 'self'` covers it).
 
-## Chosen: B. Index (2026-12-04)
+## Chosen: B. Index (2026-12-04, shipped in v0.9.0: #236, #239)
 
 Built in `frontend/src/index.css` (tokens), `frontend/src/components/ui/` (primitives) and every
 component. `screens/after/` holds the same shots as `screens/before/`, from the same fake backend.

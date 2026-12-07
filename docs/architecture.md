@@ -2,12 +2,12 @@
 
 Personal Copilot is a local-first retrieval-augmented generation system, deliberately built as one modular monolith (FastAPI + Postgres/pgvector + Ollama), not microservices — see [ADR-007](adr/adr-007-descoping.md) for why that's the right call at solo, single-user scale.
 
-## Phase 2 Core Flow
+## Core Flow
 
 ```text
 workspace/
-  -> SourceConnector / LocalFolderConnector
-  -> Markdown/PDF loaders
+  -> LocalFolderConnector (or the experimental Drive connector)
+  -> hand-rolled loaders: text, pypdf, python-docx, python-pptx (#18)
   -> chunk_documents()
   -> OllamaEmbeddings(nomic-embed-text)
   -> ChunkRecord(namespace="raw") rows in PostgreSQL + pgvector
@@ -16,7 +16,8 @@ workspace/
   -> hybrid retrieval: pgvector cosine + Postgres full-text, RRF-fused
   -> RagService wiki-first/raw-fallback routing (optional HyDE probe;
      optional agentic check → search again with a rewritten query, #171)
-  -> ChatOllama(qwen3:14b) with strict grounding prompt
+  -> ChatOllama(qwen3:14b) with strict grounding prompt; passages fenced as
+     untrusted data and the rules restated after them (#252)
   -> FastAPI QueryResponse (POST /query), or the same answer as
      Server-Sent Events (POST /query/stream: status → tokens → done),
      with a refusal gate so a refusal is never streamed in part (#167)
@@ -146,14 +147,14 @@ manual end-to-end walkthrough is [demo-gmail-reminders.md](demo-gmail-reminders.
 | 001 | Backend language | Python 3.11 | 3.12, Node.js, Go | Best library compat for LangChain, FastAPI, pgvector in 2026 |
 | 002 | Package manager | uv | pip, poetry, conda | 100x faster than pip; lockfile for reproducible installs |
 | 003 | Web framework | FastAPI | Flask, Django, Express | Async-native; built-in Pydantic v2 validation; auto-docs |
-| 004 | LLM orchestration | LangChain v0.3+ | LlamaIndex, Haystack, raw SDK | Ready-made RAG building blocks; best connector ecosystem |
+| 004 | LLM orchestration | LangChain 1.x, used narrowly: `langchain-core`, `langchain-ollama`, `langchain-text-splitters` | LlamaIndex, Haystack, raw SDK | The text splitter and the Ollama clients are worth borrowing; loaders are hand-rolled (#18) and retrieval is hand-written SQL ([ADR-003](adr/adr-003-langchain-scoped.md)) |
 | 005 | Local model runner | Ollama (MLX) | OpenAI API, HuggingFace, LM Studio | Runs on M5 GPU; zero cost; 100% private; easy model swap |
-| 006 | Embedding model | Nomic Embed v2 | OpenAI text-embedding-3-small, BGE-M3 | Free, local, top-10 MTEB quality, 8K context, runs on CPU |
+| 006 | Embedding model | `nomic-embed-text` (v1.5, 768-dim) via Ollama | OpenAI text-embedding-3-small, BGE-M3 | Free, local, strong MTEB quality; the `vector(768)` column is tied to it ([ADR-004](adr/adr-004-ollama-local.md)) |
 | 007 | LLM (generation) | qwen3:14b | llama3.3, gemma3, gpt-4o-mini | Best instruction-following + reasoning locally on 24GB M5 |
 | 008 | Vector store | pgvector (Postgres) | Qdrant, Pinecone, ChromaDB | One DB for everything; SQL joins; typed metadata columns |
 | 009 | Frontend | React + TypeScript + Vite | Streamlit, Gradio, Vue, Next.js | Production-grade; AU market standard; type-safe |
 | 010 | Containers | Docker + Compose (ARM64) | Manual install, Podman, Kubernetes | One-command setup; identical env on any machine; native M5; K8s/Terraform deliberately descoped (ADR-007) |
-| 013 | CI/CD | GitHub Actions | CircleCI, Jenkins, GitLab CI | Free for public repos; native GitHub integration; badges |
+| 013 | CI/CD | GitHub Actions | CircleCI, Jenkins, GitLab CI | Native GitHub integration. Test workflows run once per promotion PR (`phase-N` → `develop` → `main`); the security scan runs on every PR and weekly; issue PRs into a phase branch are gated by the full local checks (#213, #215, #220) |
 | 014 | Testing | Pytest + small DeepEval golden set | unittest, RAGAS, manual | TDD discipline + lightweight LLM-as-judge eval |
 
 (Old rows 011 — Kubernetes and 012 — Terraform were removed when the roadmap

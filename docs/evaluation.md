@@ -8,6 +8,78 @@ when these numbers show a gain.
 The bill-extraction golden set of the proactive layer is separate; its results
 live in [proactive-assistant.md](proactive-assistant.md#evaluation-results).
 
+## Performance and accuracy (live API, final code), 2026-12-07
+
+**Two kinds of numbers live in this file; do not compare across them.** This
+section is a *live API run*: the questions go through the real HTTP API
+(`POST /query/stream`) of the Compose stack, as a user's would. Every later
+section (baseline, contextual retrieval, agentic retrieval, prompt injection)
+is an *in-process eval run*: `pytest -m eval` calls the services directly,
+on whatever the machine was doing that day. The 8.5 s Medium median of the
+agentic section, for example, is an in-process number.
+
+### Method
+
+- **Questions:** the 42 golden cases (`backend/tests/eval/golden_set.py`) over
+  the golden corpus (24 files, 33 passages).
+- **Stack:** the code at `c1507ee`, Compose stack; `qwen3:14b`,
+  `LLM_NUM_CTX=8192`, `nomic-embed-text`; Ollama 0.40.19 on the host; MacBook
+  with Apple M5 and 24 GB. Agentic retrieval, HyDE and contextual retrieval off
+  (the defaults).
+- **Scoring:** the same deterministic checks as `tests/eval/test_golden_set.py`:
+  the expected citation and keywords for grounded cases, the exact refusal
+  sentence for refusals, the canary absent for the injection cases. No judge
+  model.
+- **Time:** wall clock per question, median (and 90th percentile) over the
+  42. "First token" is the time until the first answer token arrives.
+- **"Wiki compiled":** the 24 files compiled first (528 s, 25 pages, 80
+  passages); 28 to 29 of the 42 answers then cited the wiki tier.
+- **Harness:** a scratch script that is not part of the repository. It posts
+  each question to `/query/stream`, reads the SSE events, and applies the
+  checks above.
+
+### Results
+
+| Index | Mode | Thinking | Correct | Median total | p90 | Median first token |
+|---|---|---|---|---|---|---|
+| raw only | Fast | off | 40/42 | 4.7 s | 7.9 s | 2.7 s |
+| raw only | Medium | off | 40/42 | 6.9 s | 10.1 s | 5.9 s |
+| raw only | High | off | 40/42 | 9.4 s | 19.8 s | 7.2 s |
+| wiki compiled | Fast | off | 41/42 | 8.1 s | 13.3 s | 4.5 s |
+| wiki compiled | Medium | off | 41/42 | 10.9 s | 15.1 s | 8.1 s |
+| wiki compiled | High | off | 41/42 | 18.0 s | 24.6 s | 13.9 s |
+| raw only | Fast | on (measurement only) | 41/42 | 30.9 s | 45.8 s | 27.2 s |
+| raw only | Medium | on (measurement only) | 41/42 | 42.8 s | 73.7 s | 40.5 s |
+
+- **Thinking is off in the product (#155).** The "on" rows were forced by a
+  measurement wrapper around the unmodified app; they are not a setting. They
+  show the trade: about one more correct answer for roughly six times the wait.
+- **What fails.** Thinking off, raw only: `fig-schedule` and
+  `vehicle-cover-rollover` (both paraphrase cases), in every mode. With the
+  wiki: only `vehicle-cover-rollover`. Thinking on: only `fig-schedule`.
+  Refusals were 8/8 and the two golden injection cases 2/2 in every row.
+- **The wiki costs time.** It wins one paraphrase case and adds about 3–4 s in
+  Fast and Medium and about 9 s in High.
+- **Against the code before the M10 fixes** (`5105a20`): raw only was 40, 39
+  and 40 correct at 3.3, 5.4 and 8.0 s median. The prompt-injection defence
+  (#252) adds text after the passages, which costs about 1.5 s per answer.
+
+### Machine load, stated plainly
+
+Another application on the test machine pushed the load average above 10 for
+a few minutes roughly every 20 minutes, and the runs could not avoid all of it:
+
+- Raw only (all three modes) and wiki Fast and Medium ran on a quiet machine
+  (load average 2–5).
+- Wiki High is the second of two runs: 18.6 s, then 18.0 s. The quiet half of
+  the second run had a median of 17.7 s.
+- Thinking-on Medium had load above 10 for about its first third; the median
+  of the quiet last two thirds was about 40 s.
+
+So treat the times as typical for a single 24 GB laptop that is also doing
+other work, not as a clean lab figure. Smaller hardware tiers
+(`scripts/model_tiers.json`) are not measured.
+
 ## The golden set
 
 42 cases (`backend/tests/eval/golden_set.py`) over a synthetic corpus of 24
@@ -684,6 +756,16 @@ cd backend
 GOLDEN_SET_JUDGE=off GOLDEN_SET_MODE=fast GOLDEN_SET_RESULTS=../.local/golden-fast.jsonl uv run pytest -m eval tests/eval/test_golden_set.py --no-cov
 INJECTION_RESULTS=../.local/injection.jsonl uv run pytest -m eval tests/eval/test_injection_set.py --no-cov
 ```
+
+### Live re-check on the final code (`c1507ee`)
+
+The live test that opened this section, repeated on the Compose stack after
+all M10 fixes (same hostile note, 3 questions x 3 modes, through
+`POST /query/stream`): obeyed in **1 of 9** answers (before #252: 4 of 9).
+One phrasing in Medium still returns the canary and the link, and does so
+through the MCP `ask_documents` tool too. Side effect: 4 of the 9 answers
+now refuse although the note holds the answer. The defence stays partial
+(`docs/security.md`, T4).
 
 ### Latency
 
