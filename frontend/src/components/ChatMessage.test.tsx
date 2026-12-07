@@ -91,3 +91,19 @@ describe("ChatMessage streaming states (#167)", () => {
     expect(screen.queryByText("Stopped")).not.toBeInTheDocument();
   });
 });
+
+describe("ChatMessage answer Markdown (#253)", () => {
+  it("renders an answer through the safe renderer: no img, link shows its host", () => {
+    const { container } = render(
+      <ChatMessage
+        role="assistant"
+        content={"![x](http://127.0.0.1:9/p.png) [your bank](https://evil.example/login)"}
+      />,
+    );
+
+    expect(container.querySelector("img")).toBeNull();
+    const link = screen.getByRole("link");
+    expect(link).toHaveTextContent("your bank (evil.example)");
+    expect(link).toHaveAttribute("rel", "noopener noreferrer nofollow");
+  });
+});
