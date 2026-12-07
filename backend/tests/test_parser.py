@@ -80,9 +80,7 @@ def test_markdown_loads_as_string(vault: Path) -> None:
     from app.connectors.local_folder import LocalFolderConnector
 
     connector = LocalFolderConnector(root_path=vault)
-    md_docs = [
-        d for d in _load_all(connector) if d.metadata["source"].endswith(".md")
-    ]
+    md_docs = [d for d in _load_all(connector) if d.metadata["source"].endswith(".md")]
 
     assert len(md_docs) == 1
     assert isinstance(md_docs[0].page_content, str)
@@ -169,9 +167,7 @@ def test_file_metadata_preserved(vault: Path) -> None:
     from app.connectors.local_folder import LocalFolderConnector
 
     connector = LocalFolderConnector(root_path=vault)
-    md_docs = [
-        d for d in _load_all(connector) if d.metadata["source"].endswith(".md")
-    ]
+    md_docs = [d for d in _load_all(connector) if d.metadata["source"].endswith(".md")]
 
     assert len(md_docs) == 1
     assert md_docs[0].metadata["source"] == "notes.md"

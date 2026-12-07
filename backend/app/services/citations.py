@@ -11,7 +11,7 @@ The rule, in order:
 
 1. **Map to the user's document.** A raw chunk cites its ``file_path``. A
    wiki chunk cites the raw file its page was compiled from
-   (:func:`~app.services.wiki_compiler.origin_of_wiki_path`); the corpus
+   (:func:`~app.services.wiki_paths.origin_of_wiki_path`); the corpus
    index has no single origin and is cited as itself.
 2. **One source per file.** Passages are grouped by that path; the source
    keeps the best passage's score and location plus a ``passages`` count.
@@ -51,7 +51,7 @@ from langchain_core.documents import Document
 
 from app.core.config import settings
 from app.models.schemas import QuerySource
-from app.services.wiki_compiler import origin_of_wiki_path
+from app.services.wiki_paths import origin_of_wiki_path
 
 
 @dataclass

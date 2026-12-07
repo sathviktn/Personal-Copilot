@@ -72,8 +72,6 @@ Queues a raw document re-index. Returns immediately; the actual work runs as a F
 {"status": "started"}
 ```
 
-Phase 1 payloads such as `{"folder_path": "/abs/path", "source_type": "local"}` remain supported for compatibility.
-
 **Folder allowlist (#25):** a local `folder_path` must resolve (after following symlinks and `..`) to somewhere inside `ALLOWED_INGEST_ROOTS` — by default `DOCS_FOLDER` plus the user's home directory. Anything else returns `403` and no job starts. Inside an allowed folder, individual files that are symlinks pointing outside it are skipped.
 
 Google Drive ingestion uses the same endpoint with a typed source payload:
@@ -513,7 +511,7 @@ Retrieved chunks are treated as **untrusted data** (#27): each is wrapped in a `
 ```json
 {
   "question": "What are Sat's skills?",
-  "top_k": 5
+  "mode": "medium"
 }
 ```
 
@@ -548,7 +546,7 @@ Retrieved chunks are treated as **untrusted data** (#27): each is wrapped in a `
 | Field | Type | Default | Constraints |
 |---|---|---|---|
 | `question` | string | required | |
-| `top_k` | int | `5` | `1 <= top_k <= 50` |
+| `mode` | `"fast"` \| `"medium"` \| `"high"` | `"medium"` | sets top-k: 5 / 10 / 20 |
 
 ## `POST /query/stream`
 

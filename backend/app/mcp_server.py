@@ -44,7 +44,6 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
-from app.api.query import _failure_message
 from app.core.config import APP_VERSION, settings
 from app.models.schemas import SourceListResponse
 from app.services import trace_store
@@ -55,6 +54,7 @@ from app.services.mcp_tools import (
     KnowledgeTools,
     SearchResult,
 )
+from app.services.model_errors import failure_message
 
 logger = logging.getLogger(__name__)
 
@@ -108,7 +108,7 @@ async def _guarded(name: str, call: Awaitable[T]) -> T:
         return await call
     except Exception as exc:
         logger.error("MCP tool %s failed: %s", name, exc)
-        raise ToolError(_failure_message(exc)) from exc
+        raise ToolError(failure_message(exc)) from exc
 
 
 def _search_tool(tools: KnowledgeTools) -> Callable[..., Awaitable[SearchResult]]:

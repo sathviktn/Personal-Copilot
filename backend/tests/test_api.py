@@ -355,29 +355,6 @@ async def test_lifespan_removes_orphan_upload_temp_dirs(
         assert unrelated.exists()
 
 
-def test_ingest_endpoint_accepts_folder(
-    require_db,
-    client: TestClient,
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-) -> None:
-    """POST /ingest returns {'status': 'started'} (work happens in background)."""
-    import app.services.ingestion as ingestion_module
-
-    monkeypatch.setattr(ingestion_module, "get_embeddings", lambda: FakeEmbeddings())
-    vault = tmp_path / "ingest-corpus"
-    vault.mkdir()
-    (vault / "notes.md").write_text(
-        "# Notes\n\nSat works on local RAG.",
-        encoding="utf-8",
-    )
-
-    resp = client.post("/ingest", json={"folder_path": str(vault)})
-
-    assert resp.status_code in (200, 202)
-    assert resp.json().get("status") == "started"
-
-
 def test_ingest_endpoint_accepts_typed_local_source(
     require_db,
     client: TestClient,
@@ -1179,7 +1156,6 @@ async def test_run_uploaded_ingest_records_failure_and_cleans_temp(
 @pytest.mark.asyncio
 async def test_ingest_initializes_status_before_background_task() -> None:
     """Polling immediately after POST /ingest should see the new running job."""
-    from app.models.schemas import IngestRequest
 
     ingest_api._ingest_status.complete(
         {"documents": 2, "chunks": 4, "files": [{"file_path": "old.md"}]}
@@ -1187,7 +1163,7 @@ async def test_ingest_initializes_status_before_background_task() -> None:
     background = FakeBackgroundTasks()
 
     resp = await ingest_api.ingest(
-        IngestRequest(folder_path="/tmp/new-vault"),
+        _local_request("/tmp/new-vault"),
         background,
     )
 
@@ -1251,13 +1227,12 @@ async def test_ingest_rejects_google_drive_when_disabled(
 @pytest.mark.asyncio
 async def test_ingest_rejects_concurrent_job() -> None:
     """A second folder ingest must not start while one is already running."""
-    from app.models.schemas import IngestRequest
 
     ingest_api._ingest_status.reset(state="running", folder_label="active")
 
     with pytest.raises(HTTPException) as exc_info:
         await ingest_api.ingest(
-            IngestRequest(folder_path="/tmp/new-vault"),
+            _local_request("/tmp/new-vault"),
             FakeBackgroundTasks(),
         )
 
@@ -1526,9 +1501,7 @@ def test_query_endpoint_returns_answer(
     require_ollama, seeded_db, client: TestClient
 ) -> None:
     """POST /query returns an answer string and source citations."""
-    resp = client.post(
-        "/query", json={"question": "What are Sat's skills?", "top_k": 5}
-    )
+    resp = client.post("/query", json={"question": "What are Sat's skills?"})
 
     assert resp.status_code == 200
     body = resp.json()
@@ -1583,54 +1556,6 @@ def test_query_request_rejects_blank_questions(question: str) -> None:
 
     with pytest.raises(ValidationError):
         QueryRequest(question=question)
-
-
-def test_query_uses_explicit_top_k_when_mode_omitted(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Legacy callers can still set top_k without also sending mode."""
-
-    observed: dict[str, int] = {}
-
-    class FakeRetrievalService:
-        async def retrieve(
-            self,
-            question: str,
-            top_k: int,
-            namespace: str | None = None,
-            file_paths: list[str] | None = None,
-        ) -> list[Document]:
-            observed["top_k"] = top_k
-            return [
-                Document(
-                    page_content="Sat works on Personal Copilot.",
-                    metadata={
-                        "file_path": "notes.md",
-                        "page_number": 1,
-                        "chunk_index": 0,
-                        "score": 0.99,
-                    },
-                )
-            ]
-
-    class FakeChatOllama:
-        def __init__(self, **kwargs) -> None:
-            pass
-
-        async def ainvoke(self, messages):
-            return type(
-                "FakeResponse",
-                (),
-                {"content": "Sat works on Personal Copilot."},
-            )()
-
-    monkeypatch.setattr(query_api, "RetrievalService", FakeRetrievalService)
-    monkeypatch.setattr(query_api, "ChatOllama", FakeChatOllama)
-
-    resp = client.post("/query", json={"question": "What project?", "top_k": 3})
-
-    assert resp.status_code == 200
-    assert observed["top_k"] == 3
 
 
 def test_query_returns_503_when_ollama_generation_fails(
@@ -1729,7 +1654,7 @@ async def test_ingest_upload_rejects_bad_chunk_settings() -> None:
 def test_query_uses_mode_top_k_when_mode_present(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Current UI mode should drive top_k even when top_k is also sent."""
+    """The mode decides top_k; a stray ``top_k`` from old clients is ignored."""
 
     observed: dict[str, int] = {}
 
@@ -1824,7 +1749,7 @@ def test_query_prioritizes_current_artifacts_then_keeps_global_fallback(
         "/query",
         json={
             "question": "who is that person?",
-            "top_k": 2,
+            "mode": "fast",
             "conversation_context": "We just ingested the OT FCA report.",
             "artifact_files": ["Kian Shivanna's OT FCA report.pdf"],
         },
@@ -1834,15 +1759,16 @@ def test_query_prioritizes_current_artifacts_then_keeps_global_fallback(
     assert observed == [
         {
             "question": "who is that person?",
-            "top_k": 2,
+            "top_k": 5,
             "file_paths": ["Kian Shivanna's OT FCA report.pdf"],
         },
-        {"question": "who is that person?", "top_k": 6, "file_paths": None},
+        {"question": "who is that person?", "top_k": 15, "file_paths": None},
     ]
     sources = resp.json()["sources"]
     assert [source["file_path"] for source in sources] == [
         "Kian Shivanna's OT FCA report.pdf",
         "older/profile.md",
+        "older/notes.md",
     ]
 
 
@@ -1945,9 +1871,7 @@ def test_query_grounded_answer(require_ollama, seeded_db, client: TestClient) ->
     """
     from app.services.rag_service import REFUSAL
 
-    resp = client.post(
-        "/query", json={"question": "What are Sat's skills?", "top_k": 5}
-    )
+    resp = client.post("/query", json={"question": "What are Sat's skills?"})
 
     assert resp.status_code == 200
     body = resp.json()

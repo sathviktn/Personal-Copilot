@@ -36,14 +36,7 @@ from app.core.database import AsyncSessionLocal
 from app.services.ingestion import IngestService, chunk_documents
 from app.services.prompt_fence import context_block
 from app.services.reconcile import forget_orphan_wiki_pages
-
-# Re-exported: callers (citations, tests) import the path helpers from here.
-from app.services.wiki_paths import (  # noqa: F401
-    WIKI_INDEX_PATH,
-    WIKI_PATH_PREFIX,
-    origin_of_wiki_path,
-    wiki_page_path,
-)
+from app.services.wiki_paths import WIKI_INDEX_PATH, wiki_page_path
 
 logger = logging.getLogger(__name__)
 

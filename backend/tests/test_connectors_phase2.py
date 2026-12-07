@@ -25,18 +25,18 @@ def test_local_source_config_parses_discriminated_ingest_request(
     assert req.source.folder_path == str(tmp_path)
 
 
-def test_legacy_ingest_payload_is_preserved_for_phase_1_clients(
-    tmp_path: Path,
-) -> None:
-    """Old `{folder_path, source_type}` clients still coerce to local source."""
-    from app.models.schemas import IngestRequest, LocalSourceConfig
+def test_phase_1_ingest_payload_is_rejected(tmp_path: Path) -> None:
+    """The Phase 1 `{folder_path, source_type}` shape is gone (#255).
 
-    req = IngestRequest.model_validate(
-        {"folder_path": str(tmp_path), "source_type": "local"}
-    )
+    Every client sends the typed ``source`` object, so the untyped shape now
+    fails validation instead of being coerced.
+    """
+    from app.models.schemas import IngestRequest
 
-    assert isinstance(req.source, LocalSourceConfig)
-    assert req.source.folder_path == str(tmp_path)
+    with pytest.raises(ValidationError):
+        IngestRequest.model_validate(
+            {"folder_path": str(tmp_path), "source_type": "local"}
+        )
 
 
 def test_google_drive_source_builds_real_connector() -> None:

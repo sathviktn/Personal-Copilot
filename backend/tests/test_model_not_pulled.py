@@ -20,6 +20,7 @@ from ollama import ResponseError
 
 import app.api.query as query_api
 from app.core.config import settings
+from app.services.model_errors import MODEL_UNAVAILABLE
 
 NOT_FOUND = ResponseError("model 'qwen3:notpulled' not found", 404)
 
@@ -132,5 +133,5 @@ def test_other_ollama_errors_keep_the_generic_message(
 
     resp = client.post("/query", json={"question": "Plot?"})
 
-    assert resp.json()["detail"] == query_api.MODEL_UNAVAILABLE
-    assert _stream_error(client) == query_api.MODEL_UNAVAILABLE
+    assert resp.json()["detail"] == MODEL_UNAVAILABLE
+    assert _stream_error(client) == MODEL_UNAVAILABLE
