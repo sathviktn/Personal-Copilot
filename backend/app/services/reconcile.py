@@ -50,11 +50,12 @@ def present_relative_paths(folder_path: Path | str) -> set[str]:
             the tree cannot be listed. Callers must then delete nothing.
     """
     connector = LocalFolderConnector(root_path=Path(folder_path))
-    root = connector.root_path
-    return {
-        path.resolve().relative_to(root).as_posix()
-        for path in connector.iter_supported_files(strict=True)
-    }
+    # A link that points outside the folder is not "present" (#259): it is
+    # never ingested, so any chunk still filed under its name is forgotten.
+    relative = map(
+        connector.relative_inside, connector.iter_supported_files(strict=True)
+    )
+    return {path for path in relative if path is not None}
 
 
 def _owned_raw(source_id: UUID) -> tuple:

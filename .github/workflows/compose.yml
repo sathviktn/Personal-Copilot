@@ -15,7 +15,7 @@ on:
   # Runs only where it gates a promotion: pull requests into `develop` or
   # `main`. A pull request into a phase branch is gated by the full local
   # checks instead (CLAUDE.md "Git Workflow"): the repo is private until
-  # 1.0.0, so Actions minutes are metered (#213, #215).
+  # the owner makes it public, so Actions minutes are metered (#213, #215).
   #
   # No `push` trigger (#220): the pull-request run tests the merge of head
   # into base, which is the tree the merge then puts on the branch, so a push
@@ -37,6 +37,12 @@ on:
       - ".github/workflows/compose.yml"
   workflow_dispatch:
 
+# Least privilege for the run's GITHUB_TOKEN (#258): this workflow only checks
+# the code out. Without a block the token gets the repository default, which
+# can include write access. Guarded by backend/tests/test_ci_workflows.py.
+permissions:
+  contents: read
+
 # One run per workflow and ref. A newer push to a pull request cancels the run
 # for the commit it replaces; scheduled and manual runs always finish (#213).
 concurrency:
@@ -53,7 +59,7 @@ jobs:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
       - name: Validate the Compose file (no env file, as on a fresh clone)
         run: $COMPOSE config --quiet

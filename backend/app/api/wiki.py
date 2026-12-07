@@ -14,14 +14,15 @@ from datetime import datetime, timezone
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException
 from langchain_core.documents import Document
-from sqlalchemy import func, select
+from sqlalchemy import select
 
 from app.core.config import settings
 from app.core.database import AsyncSessionLocal
 from app.core.jobs import SingletonTask, StatusStore
 from app.models.chunk import ChunkRecord
 from app.models.schemas import WikiCompileResponse, WikiStatusResponse
-from app.services.wiki_compiler import WIKI_INDEX_PATH, WikiCompiler
+from app.services.knowledge_index import read_wiki_freshness
+from app.services.wiki_compiler import WikiCompiler
 
 logger = logging.getLogger(__name__)
 
@@ -142,58 +143,23 @@ async def compile_wiki(background: BackgroundTasks) -> WikiCompileResponse:
     return WikiCompileResponse(status="started")
 
 
-async def _namespace_freshness() -> dict[str, datetime]:
-    """Return the newest ``indexed_at`` per chunk namespace (``raw``/``wiki``).
-
-    Every successful compile rewrites the wiki rows (the index page carries
-    a fresh ``updated:`` stamp), so the wiki maximum is the last compile
-    time. Deletions do not bump the raw maximum; they are caught by
-    :func:`_has_wiki_index` instead (#175).
-    """
-    async with AsyncSessionLocal() as session:
-        rows = await session.execute(
-            select(ChunkRecord.namespace, func.max(ChunkRecord.indexed_at))
-            .where(ChunkRecord.namespace.in_(("raw", "wiki")))
-            .group_by(ChunkRecord.namespace)
-        )
-        return {namespace: newest for namespace, newest in rows.all()}
-
-
-async def _has_wiki_index() -> bool:
-    """Whether the compiled corpus index exists.
-
-    Removing a document deletes its wiki page *and* the index that still
-    lists it (``app.services.reconcile``). A wiki without its index is
-    therefore one that has lost a page since the last compile: stale until
-    recompiled, which survives a restart because it is read from the table.
-    """
-    async with AsyncSessionLocal() as session:
-        found = await session.execute(
-            select(ChunkRecord.id)
-            .where(
-                ChunkRecord.namespace == "wiki",
-                ChunkRecord.file_path == WIKI_INDEX_PATH,
-            )
-            .limit(1)
-        )
-        return found.first() is not None
-
-
 async def _staleness() -> dict:
-    """Build the #52 staleness fields; unknown (``None``) if the DB fails."""
+    """Build the #52 staleness fields; unknown (``None``) if the DB fails.
+
+    The rule itself lives in :class:`app.services.knowledge_index.WikiFreshness`,
+    shared with the Indexed files view (#255).
+    """
     try:
-        newest = await _namespace_freshness()
-        has_index = await _has_wiki_index()
+        async with AsyncSessionLocal() as session:
+            freshness = await read_wiki_freshness(session)
     except Exception:
         # Status is polled every few seconds; a DB hiccup must not break it.
         logger.warning("could not read wiki staleness", exc_info=True)
         return {"stale": None}
-    raw, wiki_at = newest.get("raw"), newest.get("wiki")
     return {
-        "stale": raw is not None
-        and (wiki_at is None or raw > wiki_at or not has_index),
-        "raw_updated_at": raw,
-        "wiki_updated_at": wiki_at,
+        "stale": freshness.stale,
+        "raw_updated_at": freshness.raw_at,
+        "wiki_updated_at": freshness.wiki_at,
     }
 
 

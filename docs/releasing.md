@@ -19,26 +19,40 @@ One number, three places that must agree, one tag per release.
 
 ## Versioning policy
 
-Semantic Versioning on a **0.x** line until the whole product is finished.
+**1.0.0 is cut (2026-12-07): the core product is complete.** It shipped once the
+core was done: answer quality (M8), the open security P1s (M3), agentic
+retrieval with the MCP server (M9) and the pre-1.0 hardening pass (M10),
+followed by one full end-to-end round (owner decision, 2026-12-04: "the final
+product is about getting the core features ready; the connectors can always
+wait").
 
-- **0.x** means "pre-1.0: the API may still change between minors". Each
-  milestone that lands on `main` bumps the **minor** (0.6 → 0.7 → 0.8 → …), in
-  the order milestones land. Minors are not capped at 9: 0.9 is followed by 0.10.
-- **Patch** (0.7.0 → 0.7.1) is for hotfixes promoted straight to `main`.
-- **1.0.0** is the final product, cut once and only when the core product is
-  done: answer quality (M8), the open security P1s (M3) and agentic retrieval
-  with the MCP server (M9), followed by one full end-to-end round. No
-  intermediate milestone is released as 1.0.0, however complete the base app
-  feels (owner decision, 2026-12-04). The proactive layer (Gmail, Google Drive,
-  desktop notifications) is not part of that bar: it stays experimental and off
-  by default, and continues after 1.0 (owner decision, 2026-12-04: "the final
-  product is about getting the core features ready; the connectors can always
-  wait"). Milestone titles carry no `v1.x` labels. At 1.0 the public API and
-  config are promised stable.
+From 1.0.0 on, versions follow normal Semantic Versioning:
 
-Why not reset to 0.0.1? SemVer's 0.x range already means "not stable yet", and
-the existing tag `v0.5.0` plus five CHANGELOG sections are real history; a reset
-would make the CHANGELOG lie about what shipped when.
+- **What is promised stable:** the HTTP API documented in `docs/api.md`, the
+  settings documented in CLAUDE.md's "Environment Variables" block, the MCP
+  tools in `docs/mcp.md`, and the database schema through its Alembic
+  migrations (an upgrade never needs a wipe).
+- **Major** (1.x → 2.0.0): a breaking change to any of those, such as a removed
+  or renamed route, field or setting, or a changed default that changes what
+  data leaves the machine.
+- **Minor** (1.0 → 1.1): new features and new settings, added without breaking
+  the above; a milestone that lands on `main` is normally a minor.
+- **Patch** (1.0.0 → 1.0.1): fixes only, including hotfixes promoted straight to
+  `main`.
+- **Not covered:** the proactive layer (Gmail reminders, Google Drive, and
+  desktop notifications when they come) stays **experimental** and off by
+  default. Its routes and settings may still change in a minor until it drops
+  the experimental label; the CHANGELOG says so when it does.
+
+Milestone titles carry no version labels. Never re-tag or move a released
+tag.
+
+The repository is still private; going public is a separate owner decision and
+does not need a version bump.
+
+Before 1.0.0 the project used a **0.x** line, where each milestone bumped the
+minor (0.5 → 0.9) and the API could change between minors. The CHANGELOG keeps
+that history as it shipped.
 
 ## Release procedure
 

@@ -19,6 +19,7 @@ on:
     - cron: "0 20 * * 0"  # Mondays 06:00/07:00 Melbourne
   workflow_dispatch:
 
+# Least privilege (#258): the scans only read the checkout and the lockfiles.
 permissions:
   contents: read
 
@@ -37,15 +38,15 @@ jobs:
     name: pip-audit, npm audit, gitleaks
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           fetch-depth: 0  # gitleaks scans every commit, not just the tip
 
-      - uses: astral-sh/setup-uv@v10.4.1  # exact: setup-uv publishes no `v10` tag (#67)
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e  # v10.4.1
         with:
           python-version: "3.11"
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
         with:
           node-version-file: frontend/.nvmrc
 

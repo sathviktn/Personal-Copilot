@@ -45,14 +45,12 @@ import hashlib
 import html
 import json
 import logging
-import re
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Annotated, Any, Final, Literal, Protocol
 from uuid import UUID
 
 from langchain_core.messages import HumanMessage, SystemMessage
-from langchain_ollama import ChatOllama
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
@@ -60,7 +58,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.models.email_fact import EmailFactRecord
+from app.services.chat_model import local_chat_model
 from app.services.fact_validators import Confidence, validate_bill
+from app.services.prompt_fence import tag_escaper
 
 logger = logging.getLogger(__name__)
 
@@ -180,12 +180,8 @@ SYSTEM_PROMPT: Final = (
 )
 
 # Defang tags that could close our fence or open a fake one inside the email.
-_PROMPT_TAG: Final = re.compile(r"<(?=\s*/?\s*email\b)", re.I)
-
-
-def _neutralise(text: str) -> str:
-    """Escape the ``<`` of any ``<email>``/``</email>`` look-alike in untrusted text."""
-    return _PROMPT_TAG.sub("&lt;", text)
+# The prompt bytes are pinned (tests/test_prompt_pins.py, #255).
+_neutralise: Final = tag_escaper("email")
 
 
 def build_user_prompt(message: ExtractionInput) -> str:
@@ -226,17 +222,7 @@ class OllamaFactLLM:
 
     async def generate(self, system: str, user: str) -> str:
         """Call ``settings.llm_model`` with ``format=FACT_JSON_SCHEMA``."""
-        llm = ChatOllama(
-            model=settings.llm_model,
-            base_url=settings.ollama_base_url,
-            temperature=0,
-            # The shared size (#158): bills are short and 8k leaves room for
-            # long HTML-stripped statements; a size of its own would make a
-            # background sync reload the model chat is using.
-            num_ctx=settings.llm_num_ctx,
-            format=FACT_JSON_SCHEMA,
-            reasoning=False,  # qwen3 thinking would precede the JSON
-        )
+        llm = local_chat_model(json_schema=FACT_JSON_SCHEMA)
         response = await llm.ainvoke(
             [SystemMessage(content=system), HumanMessage(content=user)]
         )

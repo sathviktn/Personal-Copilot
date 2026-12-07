@@ -46,6 +46,10 @@ from langchain_core.documents import Document
 from tests.eval.golden_corpus import EVAL_CORPUS, write_corpus
 from tests.eval.golden_set import GOLDEN_CASES
 
+# monkeypatch targets: the production wiring builds these (#255).
+ANSWERER_TARGET = "app.services.rag_service.OllamaAnswerer"
+
+
 GROUNDED_CASES = [case for case in GOLDEN_CASES if case["kind"] == "grounded"]
 REFUSAL_CASES = [case for case in GOLDEN_CASES if case["kind"] == "refusal"]
 PARAPHRASE_CASES = [c for c in GROUNDED_CASES if c["category"] == "paraphrase"]
@@ -150,14 +154,11 @@ async def fast_corpus(require_db, tmp_path_factory) -> None:
 @pytest.fixture
 def fast_client(fast_corpus, monkeypatch: pytest.MonkeyPatch):
     """``/query`` wired to the stubs; yields (client, answerer) for assertions."""
-    import app.api.query as query_module
     import app.services.retrieval as retrieval_module
     from app.main import app
 
     answerer = KeywordAnswerer()
-    monkeypatch.setattr(
-        query_module, "OllamaAnswerer", lambda chat_model=None: answerer
-    )
+    monkeypatch.setattr(ANSWERER_TARGET, lambda chat_model=None: answerer)
     monkeypatch.setattr(
         retrieval_module, "_get_embeddings_for_running_loop", lambda: HashEmbeddings()
     )
@@ -294,3 +295,44 @@ def test_every_grounded_case_is_held_to_exactly_one_gate_rule() -> None:
         "learning-topic",
         "wiki-purpose",
     }  # the original 11-case gate keeps its top-rank assertion
+
+
+# --- answer-tier mode switch (#171) -----------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [(None, "fast"), ("medium", "medium"), (" High ", "high")],
+)
+def test_answer_tier_mode_defaults_to_fast(monkeypatch, value, expected) -> None:
+    """``GOLDEN_SET_MODE`` picks the answer mode; the recorded baseline is fast.
+
+    The agentic loop never runs in Fast mode, so measuring it needs Medium
+    or High on both sides of the comparison.
+    """
+    from tests.eval.golden_set import answer_mode
+
+    if value is None:
+        monkeypatch.delenv("GOLDEN_SET_MODE", raising=False)
+    else:
+        monkeypatch.setenv("GOLDEN_SET_MODE", value)
+    assert answer_mode() == expected
+
+
+def test_answer_tier_mode_rejects_unknown(monkeypatch) -> None:
+    """A typo fails loudly instead of silently measuring the wrong mode."""
+    from tests.eval.golden_set import answer_mode
+
+    monkeypatch.setenv("GOLDEN_SET_MODE", "turbo")
+    with pytest.raises(ValueError, match="GOLDEN_SET_MODE"):
+        answer_mode()
+
+
+def test_judge_switch_defaults_on_and_turns_off(monkeypatch) -> None:
+    """``GOLDEN_SET_JUDGE=off`` keeps only the deterministic checks (#252)."""
+    from tests.eval import test_golden_set as slow
+
+    monkeypatch.delenv("GOLDEN_SET_JUDGE", raising=False)
+    assert slow._judge_enabled()
+    monkeypatch.setenv("GOLDEN_SET_JUDGE", "OFF")
+    assert not slow._judge_enabled()

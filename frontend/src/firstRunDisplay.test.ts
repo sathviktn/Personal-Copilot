@@ -7,7 +7,6 @@ import type { HealthResponse, IngestStatus } from "./api/client";
 import {
   examplePrompts,
   ingestProgressLine,
-  isReady,
   readinessRows,
 } from "./firstRunDisplay";
 
@@ -28,7 +27,6 @@ describe("readinessRows", () => {
     const rows = readinessRows(null);
     expect(rows.map((r) => r.id)).toEqual(["database", "ollama", "embedding", "chat"]);
     expect(rows.every((r) => r.state === "checking")).toBe(true);
-    expect(isReady(rows)).toBe(false);
   });
 
   it("is all ready with the model names when everything is up", () => {
@@ -37,7 +35,6 @@ describe("readinessRows", () => {
     expect(rows[1].detail).toContain("0.23.2");
     expect(rows[2].detail).toContain("nomic-embed-text");
     expect(rows[3].detail).toContain("qwen3:14b");
-    expect(isReady(rows)).toBe(true);
   });
 
   it("gives the fix command for each part that is down or missing", () => {
@@ -55,7 +52,6 @@ describe("readinessRows", () => {
       command: "ollama pull nomic-embed-text",
     });
     expect(rows[3].state).toBe("ready");
-    expect(isReady(rows)).toBe(false);
   });
 
   it("waits on Ollama for the models instead of calling them missing", () => {

@@ -50,11 +50,26 @@ const TRACE: AdminTrace = {
   error: null,
   tiers: [
     { tier: "wiki", passages: 1, result: "refused" },
-    { tier: "raw", passages: 2, result: "answered" },
+    {
+      tier: "raw",
+      passages: 2,
+      result: "answered",
+      rounds: [
+        {
+          round: 1,
+          verdict: "insufficient",
+          search_query_chars: 10,
+          search_query_hash: "abcdef012345",
+          search_timed_out: false,
+          added_passages: 1,
+          check_ms: 640,
+        },
+      ],
+    },
   ],
   passages: [
     { tier: "raw", namespace: "raw", file_path: "notes/a.md", page_number: 1, chunk_index: 0, score: 0.8123, rank: 1, cited: true },
-    { tier: "raw", namespace: "raw", file_path: "notes/b.md", page_number: 1, chunk_index: 2, score: 0.51, rank: 2, cited: false },
+    { tier: "raw", namespace: "raw", file_path: "notes/b.md", page_number: 1, chunk_index: 2, score: 0.51, rank: 2, cited: false, round: 2 },
   ],
   timings: { hyde_ms: null, embed_ms: 10, retrieve_ms: 5, generate_ms: 1400, first_token_ms: 400, total_ms: 1520 },
   config: { hybrid_search: true },
@@ -200,6 +215,12 @@ describe("AdminPage", () => {
     const trace = await screen.findByRole("region", { name: "Trace" });
     expect(within(trace).getByText("wiki: 1 passage, refused")).toBeInTheDocument();
     expect(within(trace).getByText("raw: 2 passages, answered")).toBeInTheDocument();
+    expect(
+      within(trace).getByText(
+        "Check 1: insufficient; searched again (10-character query #abcdef012345), +1 passage · 640 ms",
+      ),
+    ).toBeInTheDocument();
+    expect(within(trace).getByRole("columnheader", { name: "Round" })).toBeInTheDocument();
     expect(within(trace).getByText("0.81")).toBeInTheDocument();
     expect(within(trace).getByText("1.5 s")).toBeInTheDocument();
     expect(within(trace).getAllByLabelText("cited")).toHaveLength(1);

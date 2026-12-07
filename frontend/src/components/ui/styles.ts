@@ -7,7 +7,7 @@
  *     already carry roles, refs and test hooks; a helper such as
  *     `buttonClass("secondary")` restyles them without changing the DOM, so
  *     accessible names, roles and the Playwright specs keep working. The
- *     thin components in `Button.tsx` / `Badge.tsx` use the same recipes.
+ *     thin components in `Badge.tsx` use the same recipes.
  *   - **Tokens only.** Every colour is a semantic token from `index.css`
  *     (`bg-surface-raised`, `text-text-muted`, `bg-accent`, ...), so the
  *     recipes are theme-agnostic: no `dark` argument anywhere.

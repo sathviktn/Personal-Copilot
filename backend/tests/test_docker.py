@@ -155,8 +155,11 @@ def test_uv_and_nginx_are_pinned_to_exact_versions() -> None:
     """Tool and server images use exact versions so Dependabot bumps are explicit."""
     refs = {ref.rsplit(":", 1)[0]: _tag(ref) for _, ref in _image_refs()}
     assert re.fullmatch(r"\d+\.\d+\.\d+", refs["ghcr.io/astral-sh/uv"])
-    nginx = re.fullmatch(r"(\d+)\.(\d+)\.\d+-alpine", refs["nginx"])
-    assert nginx, refs["nginx"]
+    # The unprivileged build of the official image (#258): same nginx, run as
+    # a non-root user listening on 8080.
+    nginx_ref = refs["nginxinc/nginx-unprivileged"]
+    nginx = re.fullmatch(r"(\d+)\.(\d+)\.\d+-alpine", nginx_ref)
+    assert nginx, nginx_ref
     assert (int(nginx[1]), int(nginx[2])) >= (1, 30), "nginx below current stable"
 
 

@@ -44,6 +44,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings
 from app.core.database import AsyncSessionLocal
 from app.models.email_fact import EmailFactRecord
 from app.models.reminder import REMINDER_STATES, ReminderRecord
@@ -66,7 +67,20 @@ from app.services.reminder_planner import (
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter()
+
+def _require_gmail_enabled() -> None:
+    """404 every reminder route while Gmail is off (#256).
+
+    Reminders only come from Gmail, so with it off there is nothing to
+    list and the UI no longer asks (it reads ``features`` from
+    ``/health``). Checked per request, like ``/gmail/*``, so flipping the
+    setting needs no other change.
+    """
+    if not settings.gmail_enabled:
+        raise HTTPException(status_code=404, detail="Gmail integration is disabled")
+
+
+router = APIRouter(dependencies=[Depends(_require_gmail_enabled)])
 
 #: States a reminder is "open" in, i.e. not yet handled by the user.
 OPEN_STATES = frozenset({"needs_review", "scheduled", "due", "snoozed"})

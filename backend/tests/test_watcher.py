@@ -286,3 +286,39 @@ def test_watcher_scan_ignores_other_stat_os_errors(
     monkeypatch.setattr(Path, "stat", fake_stat)
 
     assert service._scan_files() == {}
+
+
+async def test_paths_the_batch_returns_are_retried_on_a_later_poll(
+    tmp_path: Path,
+) -> None:
+    """#264: a path ``on_batch`` hands back stays pending and is retried after
+    the debounce window, without another edit; one that is handled is not."""
+    from app.services.watcher import WatcherService
+
+    clock = FakeClock()
+    batches: list[list[Path]] = []
+    answers = [[], None]  # popped from the end: skip once, then handled
+
+    def on_batch(paths: list[Path]) -> list[Path] | None:
+        batches.append(paths)
+        return paths if answers.pop() is None else []
+
+    note = tmp_path / "a.md"
+    note.write_text("1", encoding="utf-8")
+    service = WatcherService(
+        folder_path=tmp_path, on_batch=on_batch, debounce_seconds=1.0, clock=clock
+    )
+    service.start()
+    note.write_text("22", encoding="utf-8")
+
+    await service.poll_once()  # change seen; folder not quiet yet
+    clock.now = 1.0
+    await service.poll_once()  # flush: the batch skips the path
+    await service.poll_once()  # retry waits for the debounce window again
+    assert batches == [[note]]
+    clock.now = 2.0
+    await service.poll_once()  # retried without another edit
+    clock.now = 10.0
+    await service.poll_once()  # handled: nothing left to retry
+
+    assert batches == [[note], [note]]

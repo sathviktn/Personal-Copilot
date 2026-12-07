@@ -304,6 +304,20 @@ describe("useReminders", () => {
     vi.restoreAllMocks();
   });
 
+  it("makes no request while Gmail is off (#256)", async () => {
+    vi.useFakeTimers();
+    const list = vi.spyOn(remindersApi, "listReminders").mockResolvedValue({ reminders: [] });
+
+    const { result } = renderHook(() => useReminders(pushToast, false));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5 * 60_000);
+    });
+
+    expect(list).not.toHaveBeenCalled();
+    expect(result.current.loading).toBe(false);
+    expect(result.current.reminders).toEqual([]);
+  });
+
   it("loads reminders on mount and exposes them grouped", async () => {
     const list = vi.spyOn(remindersApi, "listReminders").mockResolvedValue({
       reminders: [
@@ -350,6 +364,9 @@ describe("useReminders", () => {
       .mockResolvedValue({ reminders: [] });
 
     const { unmount } = renderHook(() => useReminders(pushToast));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0); // first poll is deferred (#256)
+    });
     expect(list).toHaveBeenCalledTimes(1);
 
     await act(async () => {

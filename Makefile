@@ -1,4 +1,4 @@
-.PHONY: setup setup-check lint test test-backend eval-retrieval eval-retrieval-compare reset-db dev dev-be dev-fe dev-postgres dev-ollama compose-up compose-check
+.PHONY: setup setup-check lint test eval-retrieval eval-retrieval-compare reset-db dev dev-be dev-fe dev-postgres dev-ollama compose-up compose-check mcp-server
 
 # First run on a new machine (#205): checks Docker, uv, Node, Ollama, models,
 # memory (recommends a model tier, #206) and ports; creates the env file from
@@ -15,9 +15,6 @@ lint:
 	cd backend && uv run ruff check .
 
 test:
-	cd backend && uv run pytest tests/ -v
-
-test-backend:
 	cd backend && uv run pytest tests/ -v
 
 # Retrieval metrics on the golden set (#168): real Ollama embeddings, no chat
@@ -43,6 +40,12 @@ eval-retrieval-compare:
 
 reset-db:
 	cd backend && uv run python -m app.core.reset_db
+
+# Read-only MCP server over stdio (#172; docs/mcp.md). Exits with status 2
+# unless MCP_SERVER_ENABLED=true. The recipe is silent (@) because stdout is
+# the MCP protocol channel; MCP clients should run the uv command directly.
+mcp-server:
+	@uv run --directory backend python -m app.mcp_server
 
 dev:
 	@echo "Run backend and frontend in separate terminals so logs stay readable:"

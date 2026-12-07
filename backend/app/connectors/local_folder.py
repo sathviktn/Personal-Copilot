@@ -12,10 +12,14 @@ the same downstream chunking, embedding, and pgvector persistence path.
 """
 
 import os
+import zipfile
 from collections.abc import Iterable
 from pathlib import Path
+from typing import Any
 
 from langchain_core.documents import Document
+
+from app.core.config import settings
 
 # The single source of truth for ingestable file types. The watcher and
 # the browser-upload endpoint import THIS set — never redefine it there.
@@ -29,6 +33,51 @@ def raise_walk_error(error: OSError) -> None:
     as "deleted" must not mistake an unreadable folder for an empty one.
     """
     raise error
+
+
+class ArchiveTooLargeError(ValueError):
+    """A .docx / .pptx would inflate past the configured limit (#258)."""
+
+
+def check_archive_expansion(path: str) -> None:
+    """Refuse a zip-based document that would unzip into too much memory.
+
+    .docx and .pptx are zip archives, and python-docx / python-pptx read
+    every part fully into memory before parsing it: a 1 MiB file whose XML
+    inflates to 1 GiB measured ~3 GiB peak RSS (#258). The check reads only
+    the zip directory. Each entry's declared size is a true upper bound,
+    because ``zipfile`` stops at that size and a longer stream fails its
+    CRC check, so an archive cannot lie its way past it.
+
+    The limit is on growth: what the entries add once unzipped beyond what
+    they take on disk, at most ``MAX_UPLOAD_FILE_MB``. Entries stored
+    without compression (images usually are) add nothing, so a deck full
+    of photos is not refused for its photos.
+
+    Args:
+        path: Path to the archive.
+
+    Raises:
+        ArchiveTooLargeError: The growth exceeds the limit.
+        zipfile.BadZipFile: The file is not a zip archive.
+    """
+    with zipfile.ZipFile(path) as archive:
+        entries = archive.infolist()
+    growth = sum(entry.file_size - entry.compress_size for entry in entries)
+    limit = settings.max_upload_file_mb * 1024 * 1024
+    if growth > limit:
+        raise ArchiveTooLargeError(
+            f"{Path(path).name} would unzip to {growth // (1024 * 1024)} MB more "
+            f"than its size on disk; the limit is MAX_UPLOAD_FILE_MB "
+            f"({settings.max_upload_file_mb} MB)"
+        )
+
+
+def _open_presentation(path: str) -> Any:
+    """Parse a .pptx with python-pptx (imported lazily: it is heavy)."""
+    from pptx import Presentation
+
+    return Presentation(path)
 
 
 class TextLoader:
@@ -88,6 +137,7 @@ class DocxLoader:
         """Return one Document with all paragraph and table text."""
         import docx
 
+        check_archive_expansion(self.path)  # before anything is inflated
         parsed = docx.Document(self.path)
         parts = [p.text for p in parsed.paragraphs if p.text.strip()]
         for table in parsed.tables:
@@ -112,10 +162,9 @@ class PptxLoader:
 
     def load(self) -> list[Document]:
         """Return one Document per slide containing all shape text."""
-        from pptx import Presentation
-
+        check_archive_expansion(self.path)  # before anything is inflated
         documents: list[Document] = []
-        for index, slide in enumerate(Presentation(self.path).slides):
+        for index, slide in enumerate(_open_presentation(self.path).slides):
             texts: list[str] = []
             for shape in slide.shapes:
                 text = getattr(shape, "text", "")
@@ -160,16 +209,35 @@ class LocalFolderConnector:
         if not self.root_path.is_dir():
             raise NotADirectoryError(f"Path is not a directory: {self.root_path}")
 
-    def list_documents(self) -> Iterable[Document]:
-        """Yield every supported document under the root, in walk order.
+    def relative_inside(self, file_path: Path | str) -> str | None:
+        """Return the file's root-relative path, or ``None`` if it leads outside.
 
-        Each yielded ``Document`` carries ``metadata["source"]`` set to
-        the vault-relative path. PDF loaders may emit *multiple* documents
-        per file (one per page) — the ingestion service groups them by
-        ``source`` to reset ``chunk_index`` per file.
+        The path is resolved first, so a symlink is judged by where it
+        points: ``None`` means following it would read a file outside the
+        root. Such a file is never read and never indexed (#259): the
+        ingest allowlist (``core/path_policy.py``) checks the folder, and
+        this keeps every file in it inside that folder too.
+
+        Args:
+            file_path: A path found under the root (absolute or root-relative).
         """
-        for file_path in self._iter_files():
-            yield from self.load_file(file_path)
+        resolved = (self.root_path / Path(file_path)).resolve()
+        if not resolved.is_relative_to(self.root_path):
+            return None
+        return resolved.relative_to(self.root_path).as_posix()
+
+    def display_name(self, file_path: Path | str) -> str:
+        """Root-relative name of a path as found, without following links.
+
+        Used to report a skipped link by the name the user sees in the
+        folder, never by its target (which may be any host path).
+        """
+        path = Path(file_path)
+        if path.is_absolute():
+            if not path.is_relative_to(self.root_path):
+                return path.name
+            return path.relative_to(self.root_path).as_posix()
+        return path.as_posix()
 
     def iter_supported_files(self, strict: bool = False) -> Iterable[Path]:
         """Yield files that have a loader, preserving the connector walk order.
@@ -236,7 +304,7 @@ class LocalFolderConnector:
     ) -> TextLoader | PdfLoader | DocxLoader | PptxLoader | None:
         """Return a loader instance for the given file, or None.
 
-        Returning ``None`` is how ``list_documents`` discovers and
+        Returning ``None`` is how ``iter_supported_files`` discovers and
         ignores unsupported file types. Adding a new format means adding
         a branch here AND its suffix to :data:`SUPPORTED_SUFFIXES` — the
         rest of the pipeline is loader-agnostic.

@@ -24,8 +24,9 @@ import {
   UploadCloud,
   XCircle,
 } from "lucide-react";
-import { api, ApiError, TERMINAL_INGEST_STATES } from "../api/client";
+import { api, TERMINAL_INGEST_STATES } from "../api/client";
 import type { IngestFileResult, IngestStatus } from "../api/client";
+import { errorMessage } from "../text";
 import { badgeClass, buttonClass, cx } from "./ui/styles";
 
 /** Props for {@link IngestPanel}. */
@@ -51,15 +52,11 @@ interface IngestPanelProps {
 /** Imperative handle used by the chat composer ingest button. */
 export interface IngestPanelHandle {
   /** Open the native browser folder picker for the active chat. */
-  openPicker: () => void;
-  /** Explicit alias for callers that want to name the folder flow. */
   openFolderPicker: () => void;
   /** Open the native browser file picker for one or more files. */
   openFilePicker: () => void;
   /** Start a Google Drive ingest inside the same polling/artifact flow. */
   ingestGoogleDrive: (folderId: string) => Promise<void>;
-  /** Open the Google Drive OAuth connection flow. */
-  connectGoogleDrive: () => Promise<void>;
 }
 
 /** File input with Chromium's folder-picking extension. */
@@ -225,11 +222,6 @@ export const IngestPanel = forwardRef<IngestPanelHandle, IngestPanelProps>(
     fileInputRef.current?.click();
   }, [status.state]);
 
-  const connectGoogleDrive = useCallback(async () => {
-    const { authorization_url } = await api.googleDriveAuthUrl();
-    window.open(authorization_url, "_blank", "noopener,noreferrer");
-  }, []);
-
   const startPolling = useCallback(() => {
     stopPolling();
     pollStartRef.current = Date.now();
@@ -288,12 +280,7 @@ export const IngestPanel = forwardRef<IngestPanelHandle, IngestPanelProps>(
       });
       startPolling();
     } catch (err) {
-      const message =
-        err instanceof ApiError
-          ? err.message
-          : err instanceof Error
-            ? err.message
-            : "Ingestion failed";
+      const message = errorMessage(err, "Ingestion failed");
       setSubmitError(message);
       setStatus((s) => ({ ...s, state: "error", error: message }));
       throw err;
@@ -303,13 +290,11 @@ export const IngestPanel = forwardRef<IngestPanelHandle, IngestPanelProps>(
   useImperativeHandle(
     ref,
     () => ({
-      openPicker,
       openFolderPicker: openPicker,
       openFilePicker,
       ingestGoogleDrive,
-      connectGoogleDrive,
     }),
-    [openPicker, openFilePicker, ingestGoogleDrive, connectGoogleDrive],
+    [openPicker, openFilePicker, ingestGoogleDrive],
   );
 
   async function beginUpload(files: File[], label: string) {
@@ -331,12 +316,7 @@ export const IngestPanel = forwardRef<IngestPanelHandle, IngestPanelProps>(
       await api.ingestUpload(files, label, chunkSize ?? undefined, chunkOverlap ?? undefined);
       startPolling();
     } catch (err) {
-      const message =
-        err instanceof ApiError
-          ? err.message
-          : err instanceof Error
-            ? err.message
-            : "Ingestion failed";
+      const message = errorMessage(err, "Ingestion failed");
       setSubmitError(message);
       setStatus((s) => ({ ...s, state: "error", error: message }));
     }

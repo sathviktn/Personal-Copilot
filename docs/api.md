@@ -22,7 +22,7 @@ Liveness + dependency probe. Always returns `200`; the body's bool fields say wh
 ```json
 {
   "status": "ok",
-  "version": "0.9.0",
+  "version": "1.0.0",
   "ollama": true,
   "ollama_version": "0.23.2",
   "db": true,
@@ -39,9 +39,12 @@ Liveness + dependency probe. Always returns `200`; the body's bool fields say wh
   "models": [
     { "role": "embedding", "name": "nomic-embed-text", "present": true },
     { "role": "chat", "name": "qwen3:14b", "present": false }
-  ]
+  ],
+  "features": { "gmail": false, "google_drive": false }
 }
 ```
+
+`features` (#256) says which optional integrations are switched on: `gmail` is `GMAIL_ENABLED`, `google_drive` is `GOOGLE_DRIVE_ENABLED`. They are configuration, read on every request, not a probe of Google. The frontend reads them to decide what to ask for: while `gmail` is `false` it sends no `/gmail/*` or `/reminders` request at all, and while `google_drive` is `false` no `/google-drive/*` request (this replaced the build-time `VITE_ENABLE_GOOGLE_DRIVE` switch, which could disagree with the backend).
 
 `ollama_version` comes from Ollama's `/api/version` and is `null` when Ollama is unreachable. The minimum supported Ollama is **0.23**.
 
@@ -71,8 +74,6 @@ Queues a raw document re-index. Returns immediately; the actual work runs as a F
 ```json
 {"status": "started"}
 ```
-
-Phase 1 payloads such as `{"folder_path": "/abs/path", "source_type": "local"}` remain supported for compatibility.
 
 **Folder allowlist (#25):** a local `folder_path` must resolve (after following symlinks and `..`) to somewhere inside `ALLOWED_INGEST_ROOTS` — by default `DOCS_FOLDER` plus the user's home directory. Anything else returns `403` and no job starts. Inside an allowed folder, individual files that are symlinks pointing outside it are skipped.
 
@@ -288,7 +289,7 @@ GET  /watcher/status
 }
 ```
 
-Watcher events re-ingest raw documents. A debounced wiki rebuild is scheduled afterwards only when `WIKI_AUTO_COMPILE_ENABLED=true` (default `false`); otherwise refresh the wiki with `POST /wiki/compile`.
+Watcher events re-ingest raw documents. A file inside a source folder is written as that source's file (same path and `source_id` as its sync; innermost source for nested ones), retried on a later poll while that source syncs or is being deleted (#264), and a file in no source is indexed relative to the watched folder with no source (#260, [ingestion-pipeline.md](ingestion-pipeline.md)). A debounced wiki rebuild is scheduled afterwards only when `WIKI_AUTO_COMPILE_ENABLED=true` (default `false`); otherwise refresh the wiki with `POST /wiki/compile`.
 
 ## Sources Endpoints
 
@@ -299,11 +300,14 @@ restarts, sync independently in the background, and own the chunks they
 produced, so refreshing or deleting one never touches another's data.
 
 ```http
-POST   /sources              {"label", "source": {...}}  -> 201 summary (403 if outside ALLOWED_INGEST_ROOTS)
+POST   /sources              {"label", "source": {...}}  -> 201 summary (403 if outside ALLOWED_INGEST_ROOTS, 404 for a Drive source while Drive is disabled)
 GET    /sources              -> {"sources": [...]}
-POST   /sources/{id}/sync    -> 200 summary (409 if already syncing, 403 if outside ALLOWED_INGEST_ROOTS)
-DELETE /sources/{id}         -> 204 (chunks cascade)
+POST   /sources/{id}/sync    -> 200 summary (409 if already syncing or being deleted, 403 if outside ALLOWED_INGEST_ROOTS, 404 for a Drive source while Drive is disabled)
+DELETE /sources/{id}         -> 204 (chunks cascade; 409 while the source syncs)
 ```
+
+Every `/sources/{id}` route answers `404 {"detail": "Source not found"}` for
+an unknown **or malformed** id (#259).
 
 ```json
 {
@@ -324,10 +328,28 @@ DELETE /sources/{id}         -> 204 (chunks cascade)
 - `status` is `idle` | `syncing` | `done` | `error`. A sync where some
   files failed to embed reports `error` (with a count + reason), not
   `done` — a source is never silently marked healthy when it isn't.
+- One request at a time per source (#259). A sync claims the source
+  before it does anything else, so of two simultaneous `sync` requests one
+  starts and the other gets `409`. `DELETE` while the source syncs is
+  refused with `409 {"detail": "This source is syncing. Wait for it to
+  finish, then delete it."}`: deleting under a running sync would leave the
+  passages it keeps writing, owned by no source. Wait for `done` or
+  `error`, then delete. A sync requested while a delete runs also gets
+  `409`.
+- A file in a local source that is a symlink pointing **outside** the
+  source folder is never read (#259). It is skipped and reported, the rest
+  of the folder is ingested, and the source ends in `error` with a message
+  such as `1 of 3 file(s) skipped: outside.md (link points outside the
+  folder)`. A link to a file inside the folder is ingested as usual.
+- `error` names files relative to the source folder; the source folder's
+  own path is removed from loader and filesystem messages, and a skipped
+  link is named by its name in the folder, never by its target. The same
+  text reaches the MCP `list_sources` tool.
 - v1 scope: sources sync on demand (creation, or the manual `sync`
-  endpoint) — there is no automatic per-source file watcher yet. The
-  existing global watcher (`/watcher/*`) still covers the older
-  single-folder `/ingest` flow.
+  endpoint) — there is no per-source watcher. The global watcher
+  (`/watcher/*`) follows the folder it watches; a change to a file inside a
+  source folder updates that source's rows (#260). While it writes, the
+  source answers `409` to `sync` and `DELETE`, as during a sync.
 
 ## Indexed Files Endpoints
 
@@ -422,7 +444,7 @@ DELETE /conversations/{id}                 -> 204 (messages and linked answer tr
 
 ## Reminders Endpoints
 
-Bill reminders planned from Gmail facts ([ADR-009](adr/adr-009-proactive-assistant.md), [design §5–6](proactive-assistant.md), #79). These routes are always mounted, whatever `GMAIL_ENABLED` says: on an install that never enabled Gmail the list is empty, and if Gmail is switched off later the existing reminders are still listed but nothing moves them to `due`, because the scheduler loop only runs while Gmail is enabled. Each item is a reminder joined with the `email_facts` row that grounds it, so the UI can show the evidence quote and open the original email.
+Bill reminders planned from Gmail facts ([ADR-009](adr/adr-009-proactive-assistant.md), [design §5–6](proactive-assistant.md), #79). Like `/gmail/*`, every `/reminders` route returns `404` (`"Gmail integration is disabled"`) while `GMAIL_ENABLED=false` (#256): the check runs per request, so it follows the setting without a restart. If Gmail is switched off after reminders were planned, the rows stay in the database untouched (switch Gmail back on to see them, or clear them with `DELETE /admin/reminders`). Each item is a reminder joined with the `email_facts` row that grounds it, so the UI can show the evidence quote and open the original email.
 
 ```http
 GET   /reminders                              -> {"reminders": [...]} ordered by remind_at (every state except dismissed)
@@ -492,7 +514,7 @@ Retrieved chunks are treated as **untrusted data** (#27): each is wrapped in a `
 ```json
 {
   "question": "What are Sat's skills?",
-  "top_k": 5
+  "mode": "medium"
 }
 ```
 
@@ -527,7 +549,7 @@ Retrieved chunks are treated as **untrusted data** (#27): each is wrapped in a `
 | Field | Type | Default | Constraints |
 |---|---|---|---|
 | `question` | string | required | |
-| `top_k` | int | `5` | `1 <= top_k <= 50` |
+| `mode` | `"fast"` \| `"medium"` \| `"high"` | `"medium"` | sets top-k: 5 / 10 / 20 |
 
 ## `POST /query/stream`
 
@@ -537,7 +559,7 @@ Response: `200`, `Content-Type: text/event-stream`, `Cache-Control: no-cache`, `
 
 | Event | Data | When |
 |---|---|---|
-| `status` | `{"stage": "searching" \| "answering"}` | Before the first token: `searching` once, `answering` before each model call (it can repeat; treat it as idempotent) |
+| `status` | `{"stage": "searching" \| "searching_again" \| "answering"}` | Before the first token: `searching` once; `searching_again` before each agentic search with a rewritten query (only with `AGENTIC_RETRIEVAL_ENABLED`, Medium and High, #171); `answering` before each answer call (it can repeat; treat it as idempotent). A client should ignore a stage it does not know |
 | `token` | `{"text": "..."}` | A text delta to append |
 | `done` | `{"answer": "...", "sources": [...], "trace_id": "..." \| null}` | Last event on success. Exactly the `POST /query` response; `answer` is authoritative (replace the streamed text with it) and `sources` arrive only here |
 | `error` | `{"message": "..."}` | Last event on failure (e.g. Ollama stopped). Tokens already sent stay; the exception text is only logged server-side |
@@ -632,15 +654,17 @@ Every question asked through `POST /query` or `POST /query/stream` records one t
   "error": null,
   "tiers": [
     {"tier": "wiki", "passages": 1, "result": "refused"},
-    {"tier": "raw", "passages": 2, "result": "answered"}
+    {"tier": "raw", "passages": 2, "result": "answered", "rounds": [
+      {"round": 1, "verdict": "insufficient", "search_query_chars": 19, "search_query_hash": "5f0c1d2e9a7b", "search_timed_out": false, "added_passages": 1, "check_ms": 2104.6}
+    ]}
   ],
   "passages": [
     {"tier": "wiki", "namespace": "wiki", "file_path": "wiki/bike.md", "page_number": 1, "chunk_index": 0, "score": 0.64, "rank": 1, "cited": false},
     {"tier": "raw", "namespace": "raw", "file_path": "bike.md", "page_number": 1, "chunk_index": 0, "score": 0.71, "rank": 1, "cited": true},
-    {"tier": "raw", "namespace": "raw", "file_path": "garage.md", "page_number": 2, "chunk_index": 3, "score": 0.52, "rank": 2, "cited": false}
+    {"tier": "raw", "namespace": "raw", "file_path": "garage.md", "page_number": 2, "chunk_index": 3, "score": 0.52, "rank": 2, "cited": false, "round": 2}
   ],
   "timings": {"hyde_ms": null, "embed_ms": 41.0, "retrieve_ms": 12.5, "generate_ms": 2210.3, "first_token_ms": 1460.2, "total_ms": 2265.1},
-  "config": {"hybrid_search": true, "hyde": false, "llm_model": "qwen3:14b", "embed_model": "nomic-embed-text", "retrieval_min_score": 0.5},
+  "config": {"hybrid_search": true, "hyde": false, "llm_model": "qwen3:14b", "embed_model": "nomic-embed-text", "retrieval_min_score": 0.5, "agentic_retrieval": true, "agentic_max_rounds": 2},
   "conversation_id": "1d2e3f40-5a6b-4c7d-8e9f-a0b1c2d3e4f5",
   "message_id": "7a8b9c0d-1e2f-4a3b-8c4d-5e6f7a8b9c0d"
 }
@@ -648,14 +672,25 @@ Every question asked through `POST /query` or `POST /query/stream` records one t
 
 - `outcome`: `answered`, `refused` (every tier empty or refused), `greeting` (canned small-talk reply, nothing retrieved), `error` (`error` holds the exception type, never its message) or `stopped` (the client closed the stream before `done`).
 - `tiers`: each routing tier retrieved, in order (`artifact` = this chat's uploads, `wiki`, `raw`), with `result` `empty`, `refused`, `answered` or `unfinished` (failed or stopped mid-answer). A refusal, a wiki answer and a raw fallback are told apart by `outcome`, `answer_tier` and `wiki_refused` alone.
-- `passages`: **references, never text**: namespace, path, page, chunk index, cosine `score`, `rank` (1-based position in the tier's context: the RRF-fused rank with hybrid search on) and `cited` (its file is among the answer's citations). Read the text with `GET /admin/chunks` while the file is still indexed; once it is deleted from its source, the reference stops resolving.
+- `tiers[].rounds` (#171): the agentic checks run on that tier, empty when the loop is off (and on traces written before it). Each has the `round` whose passages were judged, the `verdict` (`sufficient`, `insufficient`, `failed` for an unusable reply or a model error, `timeout` when `AGENTIC_TIME_BUDGET_SECONDS` ran out), the query searched next as `search_query_chars` (its length after cleaning) and `search_query_hash` (the first 12 hex digits of its SHA-256), both `null` if no search followed (sufficient, failed, timed out, or no new usable query), `search_timed_out` when that search was cut off by the time budget, how many new passages that search `added_passages`, and `check_ms`. The query text and the model's "what is missing" sentence are not stored (#254): the model writes both while reading the passages, so they can restate document content, and a trace holds references only. The fingerprint still shows that a search happened and whether two rounds searched the same thing. Traces stored before #254 are scrubbed to this shape by the startup prune pass. Check time is not one of the stage timings below, so with the loop on the stages add up to `total_ms` minus the rounds' `check_ms`.
+- `passages`: **references, never text**: namespace, path, page, chunk index, cosine `score`, `rank` (1-based position in the tier's context: the RRF-fused rank with hybrid search on) and `cited` (its file is among the answer's citations), plus `round` (the agentic round whose search found it; 1 = the ordinary search, #171). Read the text with `GET /admin/chunks` while the file is still indexed; once it is deleted from its source, the reference stops resolving.
 - `timings` (milliseconds): `hyde_ms` (`null` unless HyDE ran), `embed_ms`, `retrieve_ms` (search only, embedding excluded) and `generate_ms` (every model call, refused tiers included) add up to `total_ms` apart from a little bookkeeping time. `first_token_ms` is when the first visible token of a streamed answer went out (`null` for `POST /query`).
 - `conversation_id` / `message_id`: set once the answer is saved with its `trace_id` (see Conversation Endpoints); `null` otherwise.
 
 Traces are kept for `TRACE_RETENTION_DAYS` (default 30) and pruned at startup and every `TRACE_PRUNE_INTERVAL_MINUTES` (default 60). `TRACE_RETENTION_DAYS=0` turns tracing off (responses carry `trace_id: null`) and the next prune deletes every stored trace.
 
+## MCP tools (not HTTP)
+
+The opt-in MCP server (#172) is not an HTTP route: an MCP client starts
+`python -m app.mcp_server` and talks to it over stdio. Its three read-only
+tools mirror endpoints above: `search_documents` (passages from the hybrid
+retriever, raw namespace), `ask_documents` (the `POST /query` answer path, plus
+a `refused` flag) and `list_sources` (`GET /sources`). Inputs, outputs, setup
+and the privacy trade-off: [mcp.md](mcp.md).
+
 ## Related
 - [Architecture](architecture.md)
+- [MCP server](mcp.md)
 - [Ingestion Pipeline](ingestion-pipeline.md)
 - [Wiki Compiler](wiki-compiler.md)
 - [Development Guide](development-guide.md)

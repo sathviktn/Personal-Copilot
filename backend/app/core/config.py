@@ -19,16 +19,24 @@ Two non-obvious design choices live here:
    like ``EMBEDDING_MODEL`` and ``DATABASE_URL`` (industry-standard names),
    while the Python code uses shorter snake_case (``embed_model``,
    ``postgres_dsn``). Both bind to the same field; neither has to change.
+   Two fields also accept an older spelling, kept so an existing env file
+   keeps working (#255): ``EMBED_MODEL`` for ``EMBEDDING_MODEL`` and
+   ``POSTGRES_DSN`` for ``DATABASE_URL``. The documented names are the
+   second ones; when both are set, the first name in ``AliasChoices`` wins.
 """
 
 import tomllib
 from datetime import time
 from pathlib import Path
-from typing import Self
+from typing import Literal, Self
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import AliasChoices, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+#: Chat modes the agentic retrieval loop may run in (#171); never ``fast``.
+AgenticMode = Literal["medium", "high"]
+AGENTIC_MODES: tuple[AgenticMode, ...] = ("medium", "high")
 
 
 def _read_project_version() -> str:
@@ -177,6 +185,46 @@ class Settings(BaseSettings):
         default=False,
         validation_alias=AliasChoices(
             "CONTEXTUAL_RETRIEVAL_ENABLED", "contextual_retrieval_enabled"
+        ),
+    )
+
+    # Agentic retrieval (#171): before answering, the chat model judges
+    # whether the retrieved passages are enough; if not, it writes a new
+    # search query and the tier is searched again, the new passages added
+    # to the context. Off by default until the golden set shows a gain
+    # (docs/evaluation.md). Never runs in Fast mode.
+    agentic_retrieval_enabled: bool = Field(
+        default=False,
+        validation_alias=AliasChoices(
+            "AGENTIC_RETRIEVAL_ENABLED", "agentic_retrieval_enabled"
+        ),
+    )
+    # Searches per question, the first one included: 2 = at most one search
+    # again. Each round past the first costs one model call (the check)
+    # plus one retrieval, so the cap is low and hard.
+    agentic_max_rounds: int = Field(
+        default=2,
+        ge=1,
+        le=5,
+        validation_alias=AliasChoices("AGENTIC_MAX_ROUNDS", "agentic_max_rounds"),
+    )
+    # Wall-clock cap on the loop (checks + searches again), in seconds. A
+    # check still running when it runs out is abandoned and the answer is
+    # written from the passages found so far.
+    agentic_time_budget_seconds: float = Field(
+        default=30.0,
+        gt=0,
+        le=600,
+        validation_alias=AliasChoices(
+            "AGENTIC_TIME_BUDGET_SECONDS", "agentic_time_budget_seconds"
+        ),
+    )
+    # Chat modes the loop runs in when enabled. Fast is never allowed: its
+    # point is one search and one short answer.
+    agentic_retrieval_modes: list[AgenticMode] = Field(
+        default_factory=lambda: list(AGENTIC_MODES),
+        validation_alias=AliasChoices(
+            "AGENTIC_RETRIEVAL_MODES", "agentic_retrieval_modes"
         ),
     )
 
@@ -436,18 +484,58 @@ class Settings(BaseSettings):
         validation_alias=AliasChoices("ADMIN_API_TOKEN", "admin_api_token"),
     )
 
-    # CORS origins allowed to call the local API. The default covers
-    # Vite's common dev ports and the Docker Compose nginx frontend (:3000,
-    # see infra/docker/docker-compose.yml) on localhost and loopback;
-    # deployments can override this with a JSON list in ``CORS_ORIGINS``.
+    # MCP server (#172): read-only search / ask / list-sources tools for MCP
+    # clients such as Claude Desktop and Claude Code, over stdio only (the
+    # client starts ``python -m app.mcp_server``; nothing listens on the
+    # network). Off by default because whatever client the user connects
+    # receives passages of their documents, and a cloud assistant as the
+    # client takes them off the machine (docs/mcp.md, docs/security.md).
+    # While off, the entry point exits before serving anything.
+    mcp_server_enabled: bool = Field(
+        default=False,
+        validation_alias=AliasChoices("MCP_SERVER_ENABLED", "mcp_server_enabled"),
+    )
+    # Size caps on what one tool call can return to the client's model:
+    # the search hit count when the client asks for none, the most it may
+    # ask for, and the longest passage text per hit (characters; longer
+    # passages are cut and flagged ``truncated``). Chunks are CHUNK_SIZE
+    # characters, so the passage cap only bites on unusually long chunks.
+    mcp_search_top_k: int = Field(
+        default=5,
+        ge=1,
+        validation_alias=AliasChoices("MCP_SEARCH_TOP_K", "mcp_search_top_k"),
+    )
+    mcp_search_max_top_k: int = Field(
+        default=10,
+        ge=1,
+        le=50,  # the same ceiling POST /query puts on top_k
+        validation_alias=AliasChoices("MCP_SEARCH_MAX_TOP_K", "mcp_search_max_top_k"),
+    )
+    mcp_passage_max_chars: int = Field(
+        default=1000,
+        ge=100,
+        validation_alias=AliasChoices("MCP_PASSAGE_MAX_CHARS", "mcp_passage_max_chars"),
+    )
+
+    # Root log level, applied at startup by the API lifespan and the MCP
+    # server (app.core.log_config, #255). Case-insensitive; anything else
+    # fails at startup instead of silently logging at the wrong level.
+    log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = Field(
+        default="INFO",
+        validation_alias=AliasChoices("LOG_LEVEL", "log_level"),
+    )
+
+    # CORS origins allowed to call the local API. The default is exactly the
+    # two frontends the project serves (#258): the Vite dev server (:5175,
+    # vite.config.ts) and the Docker Compose nginx build (:3000, see
+    # infra/docker/docker-compose.yml), each on localhost and loopback. The
+    # Origin guard on writes uses the same list, so any other local dev
+    # server is refused; to add one, set ``CORS_ORIGINS`` to a JSON list that
+    # repeats these and names the extra origin.
     cors_origins: list[str] = Field(
         default=[
             "http://localhost:5175",
             "http://127.0.0.1:5175",
-            "http://localhost:5173",
-            "http://localhost:5174",
-            "http://127.0.0.1:5173",
-            "http://127.0.0.1:5174",
             "http://localhost:3000",
             "http://127.0.0.1:3000",
         ],
@@ -457,13 +545,21 @@ class Settings(BaseSettings):
     # Host names the API answers to (#99, S2: DNS rebinding). A page that
     # rebinds its own hostname to 127.0.0.1 still sends that hostname as
     # ``Host``, so anything outside this list gets 400. Compared without the
-    # port and case-insensitively (``localhost:8000`` passes). ``backend`` is
-    # the Compose service name, for container-to-container calls. ``["*"]``
-    # switches the check off. Enforced in ``app.core.request_guards``.
+    # port and case-insensitively (``localhost:8000`` passes). Loopback names
+    # only (#258): the Compose service name ``backend`` is not needed, since
+    # nginx never proxies the API and the browser calls localhost:8000
+    # directly. ``["*"]`` switches the check off. Enforced in
+    # ``app.core.request_guards``.
     allowed_hosts: list[str] = Field(
-        default=["localhost", "127.0.0.1", "[::1]", "backend"],
+        default=["localhost", "127.0.0.1", "[::1]"],
         validation_alias=AliasChoices("ALLOWED_HOSTS", "allowed_hosts"),
     )
+
+    @field_validator("log_level", mode="before")
+    @classmethod
+    def _normalise_log_level(cls, value: object) -> object:
+        """Accept ``debug`` / `` Info `` the way the logging module spells them."""
+        return value.strip().upper() if isinstance(value, str) else value
 
     @field_validator("reminder_timezone")
     @classmethod

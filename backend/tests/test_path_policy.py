@@ -128,7 +128,13 @@ def test_symlinked_file_escaping_the_vault_is_not_ingested(
     (allowed / "ok.md").write_text("# Ok\n\nfine", encoding="utf-8")
     (allowed / "leak.md").symlink_to(outside / "secret.md")
 
-    docs = list(LocalFolderConnector(allowed).list_documents())
+    connector = LocalFolderConnector(allowed)
+    # The walk-then-load path ``IngestService.ingest_folder`` takes.
+    docs = [
+        doc
+        for path in connector.iter_supported_files()
+        for doc in connector.load_file(path)
+    ]
 
     assert [d.metadata["source"] for d in docs] == ["ok.md"]
 

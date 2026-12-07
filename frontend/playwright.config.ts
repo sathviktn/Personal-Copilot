@@ -42,7 +42,6 @@ export default defineConfig({
       // Process env beats Vite's env files, so these override any local
       // developer settings that would otherwise leak into the test.
       VITE_API_URL: "",
-      VITE_ENABLE_GOOGLE_DRIVE: "false",
     },
   },
 });

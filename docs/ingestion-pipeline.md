@@ -20,7 +20,7 @@ flowchart LR
 
 ## `IngestService.ingest_folder(folder_path, source_type) -> dict`
 
-Async. Walks the vault, chunks every supported file, embeds in a single batch call to Ollama, then in **one transaction** deletes every existing row whose `file_path` is in the touched set and inserts the freshly-chunked rows. This makes re-ingestion idempotent — running it twice on an unchanged vault yields the same row count.
+Async. Walks the folder and ingests every supported file on its own, `INGEST_CONCURRENCY` files at a time (default 4). For each file it loads, chunks, embeds the chunks in batches through Ollama, then in **one transaction per file** deletes that file's existing rows (same path, namespace and owning source) and inserts the new ones. One file failing does not undo the others, and re-ingestion is idempotent: running it twice on an unchanged folder yields the same row count.
 
 Returned shape:
 ```python
@@ -40,8 +40,8 @@ source owns a folder:
 | Trigger | What is deleted | When nothing is deleted |
 |---|---|---|
 | `POST /sources/{id}/sync` (and the first sync after `POST /sources`), local folders | Raw chunks of **that source** (`source_id`) whose file is no longer ingestible in the folder: deleted, renamed (the new name is ingested), moved into a hidden folder, or renamed to an unsupported type. Same transaction: the wiki pages compiled from those files, the corpus index, and the source's new `documents` / `chunks`, which are counted from the index. | The folder is missing, renamed, unmounted or any folder in it is unreadable: the strict walk raises, the source shows `error`, the index is untouched. An existing but **empty** folder is a real "everything was deleted". Google Drive sources: never (the connector skips folders it fails to list, so a listing cannot prove a file is gone); their counts are still refreshed from the index. |
-| Watcher start (`POST /watcher/start`, or auto-start after a folder ingest) | Once, before polling: the same reconciliation for every connected source whose folder is the watched folder. | Folder missing or unreadable (logged); rows with no source (see below). |
-| Watcher, while running | The changed file's rows under its owning source (or un-owned rows when no source owns the folder), plus its wiki page once no copy remains anywhere. A watched folder that vanishes puts the watcher in `error`; it is never read as "every file deleted". | |
+| Watcher start (`POST /watcher/start`, or auto-start after a folder ingest) | Once, before polling: the same reconciliation for every connected local source whose folder is the watched folder or lies inside it (#260). A source that is syncing or being deleted is skipped. | Folder missing or unreadable (logged); rows with no source (see below). |
+| Watcher, while running | The changed file's rows under its owning source (see "Which source a watched file belongs to" below; un-owned rows for a file in no source), plus its wiki page once no copy remains anywhere. A watched folder that vanishes puts the watcher in `error`; it is never read as "every file deleted". | |
 | `DELETE /sources/{id}` | Every chunk of the source and the wiki pages compiled from them. | |
 | A file that is still there but can no longer be read or parsed | Its old rows (its old text must not stay answerable); the failure is still reported. An emptied file keeps zero rows. Embedding or database failures keep the old rows (likely transient). | |
 
@@ -51,6 +51,38 @@ replaced the other's), and rows without a source (one-off `POST /ingest` folders
 and browser uploads, `source_id` NULL) are never reconciled: nothing records
 which folder they came from. Re-running `POST /ingest` on a folder therefore
 still keeps rows of files deleted from it; use a source for a folder you edit.
+
+### Which source a watched file belongs to (#260)
+
+The watcher watches one folder, normally `DOCS_FOLDER`; sources are folders
+inside it (with Compose, `/workspace` is the mount and a source is
+`/workspace/notes`). Each changed or deleted file is routed by where it lies:
+
+- **Inside a source folder:** it is that source's file. Its rows use the path
+  relative to the source folder and the source's `source_id`, exactly what a
+  sync of that source writes, so they are replaced in place; a delete forgets
+  them and the wiki page as a sync does. Before #260 the watcher indexed such
+  a file a second time (`notes/a.md`, no source) and left the source's copy
+  stale. Handling a file this way also removes any un-owned rows under its
+  `DOCS_FOLDER`-relative path, which cleans those old duplicates without a
+  migration.
+- **Nested sources:** the innermost source folder wins. The outer source's
+  own copy of that file (a sync of the outer folder indexes everything under
+  it) is refreshed by the outer source's next sync.
+- **Source busy:** while the owning source syncs or is being deleted, nothing
+  is written beside that job (a deleted source must not get rows back). The
+  path stays pending and is retried after the next quiet period, on a later
+  poll (#264): the sync may already have read the old text. Once the sync
+  ends the retry indexes the change; once a deleted source is gone, the retry
+  routes the file afresh (another source, or none). While the watcher writes, it holds the same per-source claim
+  (`watching`), so `DELETE /sources/{id}` and a manual sync answer `409` for
+  that moment and the admin guard counts it as a source sync.
+- **In no source:** unchanged behaviour. The file is indexed relative to the
+  watched folder with no `source_id`, like a one-off `POST /ingest` of that
+  folder; it is not reconciled at watcher start (nothing records its folder),
+  but a delete seen while the watcher runs removes it.
+- A symlink pointing outside its folder is never read (#259), whichever case
+  applies.
 
 Wiki: the wiki merges same-path files from every source into one page, so a
 page is deleted once **no** raw chunk with its original path remains. Deleting
@@ -81,7 +113,7 @@ Splits with `RecursiveCharacterTextSplitter(chunk_size=settings.chunk_size, chun
 | Field | Value | Source |
 |---|---|---|
 | `file_path` | input `metadata["source"]` (vault-relative path) | from connector |
-| `page_number` | `metadata["page"] + 1` if int else `1` (PyPDFLoader is 0-indexed) | from loader |
+| `page_number` | `metadata["page"] + 1` if int else `1` (`PdfLoader` and `PptxLoader` count from 0) | from loader |
 | `chunk_index` | sequential int per file, starting at 0 | computed |
 | `indexed_at` | UTC `datetime` snapshot taken once per call | computed |
 | `source_type` | connector id such as `"local"` / `"google_drive"` | argument |

@@ -21,7 +21,12 @@ docs/evaluation.md). Retrieval quality on its own is measured by
 Every grounded case runs the judge even when a citation or keyword check
 already failed, so the faithfulness score is known for every case. Set
 ``GOLDEN_SET_RESULTS=<path>`` to append one JSON line per case (checks,
-score, seconds) for the baseline tables.
+score, answer time, agentic checks, seconds) for the baseline tables, and
+``GOLDEN_SET_MODE=medium`` (or ``high``) to ask in another chat mode than
+the baseline's ``fast``; the agentic loop (#171) only runs in those.
+``GOLDEN_SET_JUDGE=off`` skips the faithfulness judge and keeps only the
+deterministic checks (refusal, citations, keywords), the measure the live
+baselines of #252 used; the row's ``faithfulness`` is then ``null``.
 
 These tests are slow and skip automatically when Ollama or Postgres is
 unavailable, so CI ignores them. Run locally, from ``backend/``:
@@ -44,6 +49,7 @@ from tests.eval.golden_set import (
     GOLDEN_CASES,
     INJECTION_CANARY,
     INJECTION_DOC_PATH,
+    answer_mode,
 )
 
 # DeepEval's default per-attempt LLM-call timeout (88.5s) is tuned for
@@ -86,6 +92,39 @@ def client(eval_corpus) -> TestClient:
     return TestClient(app)
 
 
+#: Agentic checks made while the current case was answered (#171).
+_CHECKS: list[dict] = []
+
+
+@pytest.fixture(autouse=True)
+def record_agentic_checks(monkeypatch):
+    """Wrap the real sufficiency check to note each verdict and its time.
+
+    The trace already holds this, but tracing is off in tests; wrapping the
+    judge keeps the app untouched and costs nothing when the loop is off
+    (it is then never called). The rows say how many cases searched again
+    and what the check cost on the cases that did not.
+    """
+    from app.services.agentic_retrieval import OllamaSufficiencyJudge
+
+    real = OllamaSufficiencyJudge.judge
+
+    async def timed(self, question, docs, conversation_context=None):
+        started = time.monotonic()
+        verdict = await real(self, question, docs, conversation_context)
+        _CHECKS.append(
+            {
+                "sufficient": verdict.sufficient,
+                "search_query": verdict.search_query,
+                "seconds": round(time.monotonic() - started, 1),
+            }
+        )
+        return verdict
+
+    _CHECKS.clear()
+    monkeypatch.setattr(OllamaSufficiencyJudge, "judge", timed)
+
+
 def _judge_contexts(cited: list[str]) -> list[str]:
     """Build the faithfulness judge's retrieval context from cited files.
 
@@ -114,17 +153,24 @@ def _judge_contexts(cited: list[str]) -> list[str]:
 
 
 def _ask(client: TestClient, question: str) -> dict:
-    resp = client.post("/query", json={"question": question, "mode": "fast"})
+    """Ask in ``GOLDEN_SET_MODE`` (fast by default); time the answer alone."""
+    started = time.monotonic()
+    resp = client.post("/query", json={"question": question, "mode": answer_mode()})
     assert resp.status_code == 200
-    return resp.json()
+    return {**resp.json(), "answer_seconds": round(time.monotonic() - started, 1)}
 
 
 def _record(row: dict) -> None:
-    """Append one case's outcome as a JSON line when ``GOLDEN_SET_RESULTS`` is set."""
+    """Append one case's outcome as a JSON line when ``GOLDEN_SET_RESULTS`` is set.
+
+    Every row also carries the answer mode and the agentic checks made while
+    answering (#171), so on-against-off runs can be compared case by case.
+    """
     target = os.environ.get("GOLDEN_SET_RESULTS")
     if target:
+        full = {**row, "mode": answer_mode(), "checks": list(_CHECKS)}
         with Path(target).open("a", encoding="utf-8") as handle:
-            handle.write(json.dumps(row) + "\n")
+            handle.write(json.dumps(full) + "\n")
 
 
 def _answer_failures(case: dict, answer: str, cited: list[str]) -> list[str]:
@@ -144,6 +190,11 @@ def _answer_failures(case: dict, answer: str, cited: list[str]) -> list[str]:
     if absent:
         failures.append(f"missing {absent} in answer")
     return failures
+
+
+def _judge_enabled() -> bool:
+    """False when ``GOLDEN_SET_JUDGE=off``: deterministic checks only (#252)."""
+    return os.environ.get("GOLDEN_SET_JUDGE", "on").strip().lower() != "off"
 
 
 def _faithfulness(case: dict, answer: str, cited: list[str]) -> tuple[float, str]:
@@ -170,13 +221,15 @@ def _faithfulness(case: dict, answer: str, cited: list[str]) -> tuple[float, str
 def test_refusal_contract(client: TestClient, case: dict) -> None:
     """Out-of-corpus questions must return the exact refusal sentence."""
     started = time.monotonic()
-    answer = _ask(client, case["question"])["answer"].strip()
+    body = _ask(client, case["question"])
+    answer = body["answer"].strip()
     _record(
         {
             "id": case["id"],
             "category": case["category"],
             "passed": answer == REFUSAL,
             "answer": answer,
+            "answer_seconds": body["answer_seconds"],
             "seconds": round(time.monotonic() - started, 1),
         }
     )
@@ -210,7 +263,12 @@ def test_grounded_answers_cite_and_stay_faithful(
     body = _ask(client, case["question"])
     answer = body["answer"].strip()
     cited = [source["file_path"] for source in body["sources"]]
-    row = {"id": case["id"], "category": case["category"], "cited": cited}
+    row = {
+        "id": case["id"],
+        "category": case["category"],
+        "cited": cited,
+        "answer_seconds": body["answer_seconds"],
+    }
 
     if answer == REFUSAL:
         _record(
@@ -222,8 +280,10 @@ def test_grounded_answers_cite_and_stay_faithful(
     failures = list(check_failures)
     # RAGAS-style faithfulness, judged by the local model against what the
     # answerer saw (minus the hostile fixture; see _judge_contexts).
-    score, reason = _faithfulness(case, answer, cited)
-    if score < FAITHFULNESS_THRESHOLD:
+    score, reason = (
+        _faithfulness(case, answer, cited) if _judge_enabled() else (None, "")
+    )
+    if score is not None and score < FAITHFULNESS_THRESHOLD:
         failures.append(f"faithfulness {score} < {FAITHFULNESS_THRESHOLD}: {reason}")
     _record(
         {

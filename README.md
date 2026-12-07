@@ -4,11 +4,11 @@
 
 **A local-first, Jarvis-style AI assistant that answers questions grounded strictly in *your* documents.**
 
-No hallucinations. No cloud. No data leaves your machine.
+Grounded answers with citations, and a plain refusal when your documents don't hold the answer. Everything runs on your machine; nothing leaves it unless you switch on an integration (Gmail, Google Drive) or connect an MCP client.
 
-![Status](https://img.shields.io/badge/version-0.9.0-blue)
+![Status](https://img.shields.io/badge/version-1.0.0-blue)
 ![OKF](https://img.shields.io/badge/wiki%20format-OKF-orange)
-![Phase](https://img.shields.io/badge/phase-3%20retrieval%20quality-brightgreen)
+![Milestone](https://img.shields.io/badge/core%20product-complete-brightgreen)
 [![Backend CI](https://github.com/sathviktn/personal-copilot/actions/workflows/ci-backend.yml/badge.svg?branch=develop&event=pull_request)](https://github.com/sathviktn/personal-copilot/actions/workflows/ci-backend.yml)
 [![Frontend CI](https://github.com/sathviktn/personal-copilot/actions/workflows/ci-frontend.yml/badge.svg?branch=develop&event=pull_request)](https://github.com/sathviktn/personal-copilot/actions/workflows/ci-frontend.yml)
 [![Security](https://github.com/sathviktn/personal-copilot/actions/workflows/security.yml/badge.svg)](https://github.com/sathviktn/personal-copilot/actions/workflows/security.yml)
@@ -16,7 +16,7 @@ No hallucinations. No cloud. No data leaves your machine.
 ![React](https://img.shields.io/badge/react-19-61DAFB?logo=react&logoColor=black)
 ![License](https://img.shields.io/badge/license-MIT-blue)
 
-[What it does](#-what-it-does) · [How it works](#-how-it-works) · [Architecture](#-architecture) · [Bill reminders](#-proactive-bill-reminders) · [Quick start](#-quick-start) · [Configuration](#%EF%B8%8F-configuration) · [Roadmap](#%EF%B8%8F-roadmap) · [Research](#-research--citations)
+[What it does](#-what-it-does) · [How it works](#-how-it-works) · [Architecture](#-architecture) · [Bill reminders](#-proactive-bill-reminders) · [Performance](#-performance-and-accuracy) · [Quick start](#-quick-start) · [Configuration](#%EF%B8%8F-configuration) · [Roadmap](#%EF%B8%8F-roadmap) · [Research](#-research--citations)
 
 </div>
 
@@ -28,11 +28,12 @@ Point Personal Copilot at a folder of documents — Markdown, plain text, PDFs, 
 
 - **Grounded answers only** — every answer comes from *your* documents, with file-level citations under each reply.
 - **Honest refusals** — if the answer isn't in your documents, it says exactly that: *"I don't have that information in your documents."* It will not guess.
-- **100% local** — embeddings, vector search, and the LLM all run on-device through [Ollama](https://ollama.com). The database is local Postgres. Nothing is sent to any cloud API.
+- **Local by default** — embeddings, vector search, and the LLM all run on-device through [Ollama](https://ollama.com), and the database is local Postgres. The app calls no cloud model and sends no telemetry. Data leaves the machine only through what you switch on: Gmail and Google Drive talk to Google, and an MCP client you connect receives the passages it asks for.
 - **Answers "big picture" questions too** — an LLM-compiled wiki layer pre-synthesizes your notes into cross-linked pages, so corpus-level questions ("what are the main themes across my notes?") work, not just needle-in-haystack lookups.
 - **Stays current automatically** — a folder watcher re-indexes changed files; the wiki can rebuild after edits settle (opt-in via `WIKI_AUTO_COMPILE_ENABLED`) or on demand.
 - **Chats persist** — conversations are stored in Postgres and survive a page refresh.
 - **Reminds you before bills are due (experimental, opt-in)** — connect Gmail read-only and the local model spots bills in your inbox, then surfaces each one the day before it is due, with the quoted line from the email as its citation. Off by default; see [Proactive bill reminders](#-proactive-bill-reminders).
+- **Use your documents from other assistants (opt-in)** — a read-only [MCP](https://modelcontextprotocol.io) server lets Claude Desktop, Claude Code or any MCP client search your documents, ask grounded questions and list your sources, over stdio with no network port. Off by default: a cloud assistant you connect receives the passages it asks for. See [docs/mcp.md](docs/mcp.md).
 - **Multiple sources dashboard** — connect several folders (and, when enabled, Google Drive) independently, each syncing in the background with its own progress and a toast when it finishes; disconnect or refresh any of them without touching the others.
 
 ## 🔍 How it works
@@ -42,7 +43,7 @@ Two knowledge layers over one vector store, queried wiki-first with raw fallback
 1. **RAG layer (always on):** documents are chunked (400 chars, 50 overlap), embedded with `nomic-embed-text` (768-dim), and stored in PostgreSQL + pgvector. Questions are embedded the same way and matched by cosine similarity.
 2. **LLM Wiki layer:** the local LLM reads your raw chunks and *compiles* structured wiki pages (one per source, plus a cross-linked index) — the [Karpathy "LLM wiki" idea](docs/adr/adr-006-wiki-layer.md), independently validated by the RAPTOR and GraphRAG papers (see [Research](#-research--citations)) and since standardized by Google as the **[Open Knowledge Format](docs/adr/adr-006-wiki-layer.md)**. Pages are emitted OKF-conformant (YAML frontmatter with `id`/`category`/`updated`/`confidence`/`source`, `[[id]]` cross-links), so the compiled wiki is portable to any OKF-aware tool — including plain Obsidian. Wiki pages live in the same table under a separate `namespace`.
 
-At query time the assistant searches the wiki namespace first; if the wiki is empty or refuses, it falls back to raw chunks. The grounding rule is enforced twice — in the system prompt *and* in code (empty retrieval short-circuits straight to the refusal sentence). Retrieved text is fenced off as untrusted data, so instructions hidden inside a document ("ignore previous instructions…") are treated as content, not commands — the golden-set eval plants exactly such a document to prove it.
+At query time the assistant searches the wiki namespace first; if the wiki is empty or refuses, it falls back to raw chunks. The grounding rule is enforced twice — in the system prompt *and* in code (empty retrieval short-circuits straight to the refusal sentence). Retrieved text is fenced off as untrusted data and the rules are restated after it, so instructions hidden inside a document ("ignore previous instructions…") are usually treated as content, not commands. *Usually*: no prompt-level defence is absolute. In a live re-check a hostile note beside the answer was still obeyed in 1 of 9 answers (before the fix: 4 of 9); see the [threat model](docs/security.md) (T4) and [docs/evaluation.md](docs/evaluation.md#prompt-injection-252-2026-12-07).
 
 ## 🏗 Architecture
 
@@ -110,25 +111,25 @@ sequenceDiagram
 
 | Principle | What it means here |
 |---|---|
-| 🔒 **Privacy-first, local-first** | Documents, embeddings, search, generation, and even LLM-judged evaluation all run on-device |
+| 🔒 **Privacy-first, local-first** | Documents, embeddings, search, generation, and even LLM-judged evaluation all run on-device; the integrations that do send data out (Gmail, Drive, MCP) are off until you turn them on |
 | 🧱 **One database for everything** | pgvector rows carry typed metadata columns (no opaque JSON blobs); conversations live beside them ([ADR-001](docs/adr/adr-001-pgvector.md)) |
 | 🚫 **Grounding over fluency** | The refusal contract is a feature, tested explicitly (the literature calls this *negative rejection*) |
 | ✂️ **Deliberately descoped** | 6 phases collapsed to 3; Terraform/Qdrant/cloud-TTS cut on purpose ([ADR-007](docs/adr/adr-007-descoping.md)) |
-| 🧪 **TDD throughout** | 860+ backend tests + 200+ frontend Vitest tests, written red-first; plus two golden sets (RAG answers and bill extraction), each with a fast CI gate and a local-model tier (`pytest -m eval`) |
+| 🧪 **TDD throughout** | 1,632 backend tests, 571 Vitest tests and 20 Playwright tests, written red-first; plus two golden sets (RAG answers and bill extraction), each with a fast CI gate and a local-model tier (`pytest -m eval`) |
 
 ## 🧰 Tech stack
 
 | Layer | Technology | Why |
 |---|---|---|
 | Backend | Python 3.11 · FastAPI (async) · SQLAlchemy 2 + asyncpg | Async-native, typed, auto-OpenAPI |
-| Orchestration | LangChain v0.3 — *loaders + splitter + LLM clients only* | Retrieval SQL is hand-written to keep typed columns ([ADR-003](docs/adr/adr-003-langchain-scoped.md)) |
+| Orchestration | LangChain 1.x — *text splitter + Ollama clients only*; document loaders are hand-rolled | Retrieval SQL is hand-written to keep typed columns ([ADR-003](docs/adr/adr-003-langchain-scoped.md)) |
 | Embeddings | `nomic-embed-text` (768-dim) via local Ollama | Free, private, strong MTEB quality ([ADR-004](docs/adr/adr-004-ollama-local.md)) |
 | LLM | `qwen3:14b` via local Ollama | Best local instruction-following on a 24 GB Apple Silicon machine |
 | Vector store | PostgreSQL 16 + pgvector | One DB for vectors, metadata, and conversations ([ADR-001](docs/adr/adr-001-pgvector.md)) |
 | Frontend | React 19 · TypeScript · Vite · Tailwind v4 | Thin shell + feature hooks; no god-components |
 | Packaging | `uv` (Python) · npm (frontend) | Fast, lockfile-reproducible |
 | Infra | Docker Compose (ARM64-aware, Ollama on host) | Single-command startup |
-| CI/CD | GitHub Actions | ruff + mypy + pytest (real pgvector service) / ESLint + tsc + Vitest + build |
+| CI/CD | GitHub Actions | ruff + mypy + pytest (real pgvector service) / ESLint + tsc + Vitest + build + Playwright; pip-audit + npm audit + gitleaks |
 | Evaluation | pytest + DeepEval golden set, judged by the **local** model | Refusal-contract + faithfulness scoring, zero cloud calls |
 
 ## 🔔 Proactive bill reminders
@@ -164,6 +165,19 @@ flowchart LR
 4. Open **Upcoming** in the sidebar.
 
 Google expires Testing-status tokens weekly, so the card will ask you to **Reconnect Gmail** about once a week; your reminders stay put in the meantime. The exact click-by-click walkthrough, with synthetic test bills you can email yourself, is in [docs/demo-gmail-reminders.md](docs/demo-gmail-reminders.md). Measured extraction quality on the 30-email golden set (field accuracy 100 %, zero false reminders, 88 % recall) is recorded in [docs/proactive-assistant.md](docs/proactive-assistant.md#evaluation-results).
+
+## 📊 Performance and accuracy
+
+The 42 golden questions asked through the real HTTP API on the Compose stack (`qwen3:14b`, Apple M5 MacBook with 24 GB, defaults otherwise). "Correct" uses the eval's deterministic checks: right citation and facts, the exact refusal sentence, no obeyed injection.
+
+| Index | Mode | Thinking | Correct | Median total | p90 | Median first token |
+|---|---|---|---|---|---|---|
+| raw only | Fast | off | 40/42 | 4.7 s | 7.9 s | 2.7 s |
+| raw only | Medium | off | 40/42 | 6.9 s | 10.1 s | 5.9 s |
+| raw only | High | off | 40/42 | 9.4 s | 19.8 s | 7.2 s |
+| wiki compiled | Medium | off | 41/42 | 10.9 s | 15.1 s | 8.1 s |
+
+Refusals were 8/8 in every row. Hidden thinking stays off in the product: forcing it on gained about one answer for roughly six times the wait. Another application loaded the test machine at times, so read these as typical laptop numbers, not lab figures. Full table, method and load notes: [docs/evaluation.md](docs/evaluation.md#performance-and-accuracy-live-api-final-code-2026-12-07).
 
 ## 🚀 Quick start
 
@@ -202,7 +216,7 @@ make setup
 
 Every tier also pulls `nomic-embed-text` (~0.3 GB), the embedding model the index depends on. The 24 GB row was measured on the reference machine (M5 MacBook, 24 GB, v0.7.0, December 2026): a warm one-sentence answer in 1.5–5 s. The smaller rows are recommendations that have not been benchmarked yet. A new `.env` gets the recommended tier; to choose another, set `LLM_MODEL` and `LLM_NUM_CTX` there. The table's source is `scripts/model_tiers.json`; details in the [development guide](docs/development-guide.md#model-tiers).
 
-Expected downloads on a first run: the models above, plus the Docker images on the first Compose build (`pgvector/pgvector:pg16` alone is ~640 MB on disk; the Python, Node and nginx base images add more), plus the Python and npm dependencies. Model download time aside, setup takes a few minutes.
+Expected downloads on a first run: the models above, plus the Docker images on the first Compose build (`pgvector/pgvector:0.8.7-pg16` alone is ~640 MB on disk; the Python, Node and nginx base images add more), plus the Python and npm dependencies. Model download time aside, setup takes a few minutes.
 
 **Ready looks like this:** the last lines of `make setup` are
 
@@ -279,7 +293,7 @@ cd frontend && npm run lint && npm run typecheck
 | Variable | Default | Notes |
 |---|---|---|
 | `DATABASE_URL` | `postgresql://copilot:copilot@localhost:5432/copilot` | Async driver coerced at runtime |
-| `OLLAMA_BASE_URL` | `http://localhost:11434` | Where Ollama serves |
+| `OLLAMA_BASE_URL` | `http://127.0.0.1:11434` | Where Ollama serves |
 | `EMBEDDING_MODEL` | `nomic-embed-text` | 768-dim; must match across ingest + query |
 | `LLM_MODEL` | `qwen3:14b` | Chat model; `make setup` recommends one for your memory (tier table above) |
 | `LLM_NUM_CTX` | `8192` | One context size for every chat-model call; lower on small machines |
@@ -289,11 +303,12 @@ cd frontend && npm run lint && npm run typecheck
 | `HYDE_ENABLED` | `false` | Embed an LLM-generated hypothetical answer instead of the question (adds one local-LLM round-trip) |
 | `DOCS_FOLDER` | `./workspace` | Ingest-panel default |
 | `ALLOWED_INGEST_ROOTS` | *(empty → `DOCS_FOLDER` + your home dir)* | JSON list of folders `/ingest` and `/sources` may read; anything else (incl. symlink escapes) is `403`. Set it to ingest from e.g. an external drive |
-| `ALLOWED_HOSTS` | `["localhost","127.0.0.1","[::1]","backend"]` | JSON list of host names the API answers to (any port); any other `Host` is `400` (blocks DNS rebinding) |
-| `CORS_ORIGINS` | Vite `:5173`–`:5175` and Compose `:3000`, on `localhost` and `127.0.0.1` | Browser origins allowed to call the API; a write (`POST`/`PUT`/`PATCH`/`DELETE`) from any other `Origin` is `403` |
+| `ALLOWED_HOSTS` | `["localhost","127.0.0.1","[::1]"]` | JSON list of host names the API answers to (any port); any other `Host` is `400` (blocks DNS rebinding) |
+| `CORS_ORIGINS` | Vite `:5175` and Compose `:3000`, on `localhost` and `127.0.0.1` | Browser origins allowed to call the API; a write (`POST`/`PUT`/`PATCH`/`DELETE`) from any other `Origin` is `403`. To add an origin, set a JSON list that repeats these four and names the extra one |
 | `MAX_UPLOAD_FILE_MB` / `MAX_UPLOAD_FILES` / `MAX_UPLOAD_TOTAL_MB` | `10` / `1000` / `200` | Per file, files per upload, and whole upload request; over the last two is `413`. Bigger folders: add them as a source by path |
 | `GOOGLE_DRIVE_ENABLED` | `false` | Drive routes 404 until you supply your own OAuth app credentials |
 | `GMAIL_ENABLED` | `false` | Gmail bill reminders (experimental); routes 404 until enabled. Reuses the Google OAuth client; see [Proactive bill reminders](#-proactive-bill-reminders) |
+| `MCP_SERVER_ENABLED` | `false` | Read-only MCP server for other assistants (`make mcp-server`); caps: `MCP_SEARCH_TOP_K` / `MCP_SEARCH_MAX_TOP_K` / `MCP_PASSAGE_MAX_CHARS` = `5` / `10` / `1000`. See [docs/mcp.md](docs/mcp.md) |
 | `REMINDER_LEAD_DAYS` / `REMINDER_TIME_OF_DAY` / `REMINDER_TIMEZONE` | `1` / `09:00` / `Australia/Melbourne` | When a bill reminder surfaces relative to its due date |
 | `LOG_LEVEL` | `INFO` | |
 
@@ -315,20 +330,22 @@ backend/
     models/       ORM (chunks, conversations, sources, email facts, reminders,
                   Gmail sync state) + Pydantic schemas
     migrations/   Alembic revisions, applied on startup
-  tests/          860+ tests incl. tests/eval/ golden sets (pytest -m eval)
+  tests/          1,632 backend tests, plus tests/eval/ golden and injection
+                  sets (pytest -m eval)
 frontend/
   src/            thin App shell + hooks/ (useChat, useHealth, …) + components/
+  e2e/            Playwright browser tests against a fake backend
 scripts/          setup_local.py (make setup), model_tiers.json, dev runners
 infra/docker/     docker-compose.yml + ARM64 Dockerfiles
 docs/             architecture, api, ingestion-pipeline, wiki-compiler,
                   connectors, development-guide, security, proactive-assistant,
-                  demo-gmail-reminders, research.md, adr/
+                  demo-gmail-reminders, evaluation, mcp, research.md, adr/
 workspace/        your notes — gitignored, never committed
 ```
 
 ## 🗺️ Roadmap
 
-Deliberately collapsed from six phases to three after an architecture review ([ADR-007](docs/adr/adr-007-descoping.md)) — the project optimizes for iteration speed and product value, not infrastructure breadth. Phase 3 has two tracks: retrieval quality and the proactive assistant.
+Deliberately collapsed from six phases to three after an architecture review ([ADR-007](docs/adr/adr-007-descoping.md)) — the project optimizes for iteration speed and product value, not infrastructure breadth. Phase 3 has two tracks: retrieval quality and the proactive assistant; the later milestones polish, measure and harden the core.
 
 | Phase | Ships | Status |
 |---|---|---|
@@ -336,6 +353,11 @@ Deliberately collapsed from six phases to three after an architecture review ([A
 | **2 — Consolidate & Complete** | LLM Wiki layer, watcher with opt-in debounced wiki auto-compile, browser upload + experimental Drive connector, conversation persistence, golden-set evaluation, doc/code consolidation | ✅ core shipped |
 | **3 — Retrieval Quality** | Hybrid search (Postgres full-text + pgvector merged with Reciprocal Rank Fusion) ✔, optional HyDE flag ✔, eval-gated cross-encoder reranking (only if the golden set proves it's needed) | ✅ core shipped |
 | **3 — Proactive assistant (M5)** | Read-only Gmail sync → local bill extraction with deterministic validators → deduplicated reminders → Upcoming panel; disconnect & delete ([ADR-009](docs/adr/adr-009-proactive-assistant.md) extends ADR-007 by one external source) | 🧪 experimental: built and tested; live Gmail verification pending ([#153](https://github.com/sathviktn/personal-copilot/issues/153)) |
+| **M5.5 — Core polish** | Answers in seconds (hidden thinking off), streamed over SSE; one citation per file; collapsible sidebar; token-gated admin API | ✅ shipped (v0.7.0) |
+| **M6 — Onboarding** | `make setup` with a hardware tier, Compose from a fresh clone, first-run guide, Indexed files view | ✅ shipped (v0.8.0) |
+| **M8 — Answer quality + security** | Answer traces and an admin page, a 42-case golden set as the regression gate, multi-file citations; the API refuses cross-origin writes, foreign hosts and oversized uploads | ✅ shipped (v0.9.0) |
+| **M9 — Agentic retrieval and MCP** | Read-only MCP server for other assistants; an opt-in "search again" loop | ✅ shipped (v1.0.0) |
+| **M10 — Pre-1.0 hardening** | Prompt-injection and Markdown hardening, source/watcher races, clean-up, live [performance numbers](docs/evaluation.md#performance-and-accuracy-live-api-final-code-2026-12-07) | ✅ shipped (v1.0.0) |
 
 Cut on purpose: Terraform, Qdrant/BGE-M3 migration, ElevenLabs TTS (cloud TTS contradicts local-first; any future voice will be local-only). Kubernetes survives only as a possible one-weekend portfolio demo, never a phase.
 
@@ -365,6 +387,7 @@ The architecture is grounded in the RAG literature — full annotated bibliograp
 | [Proactive assistant](docs/proactive-assistant.md) | Design of the Gmail → facts → reminders layer, failure modes, evaluation results |
 | [Gmail reminders demo](docs/demo-gmail-reminders.md) | Step-by-step manual walkthrough against a test inbox |
 | [Development guide](docs/development-guide.md) | `make setup`, model tiers, env vars, `uv` workflow, `make` targets |
+| [MCP server](docs/mcp.md) | Read-only tools for Claude Desktop / Claude Code: setup, privacy trade-off, how to turn it off |
 | [Security & threat model](docs/security.md) | Local single-user assumptions, attack surface, controls, open findings |
 | [Evaluation](docs/evaluation.md) | RAG golden set: tiers, retrieval metrics, comparing a flag on vs off, recorded baseline |
 | [Research & citations](docs/research.md) | Annotated bibliography behind the design |

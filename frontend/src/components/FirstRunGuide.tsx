@@ -44,6 +44,7 @@ import {
 import type { ReadinessRow, ReadinessState } from "../firstRunDisplay";
 import { badgeClass, buttonClass, cardClass, cx } from "./ui/styles";
 import type { BadgeTone } from "./ui/styles";
+import { countOf } from "../text";
 
 /** Props for {@link FirstRunGuide}. */
 export interface FirstRunGuideProps {
@@ -158,7 +159,7 @@ function readinessSummary(rows: ReadinessRow[]): { status: string; tone: Tone } 
 function addSummary(indexedFiles: number, ingest: IngestStatus | null): { status: string; tone: Tone } {
   if (indexedFiles > 0) {
     return {
-      status: `${indexedFiles} document${indexedFiles === 1 ? "" : "s"} indexed`,
+      status: `${countOf(indexedFiles, "document")} indexed`,
       tone: "done",
     };
   }
