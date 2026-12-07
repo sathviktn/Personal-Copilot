@@ -8,11 +8,14 @@ app in a browser, and writes GIFs and PNGs to ``docs/media/``:
    machine), starts a throwaway pgvector container, the FastAPI backend and
    the Vite dev server on their own ports.
 2. Runs the Playwright demo spec (``frontend/demo/clips.demo.ts``,
-   ``frontend/playwright.demo.config.ts``). It records one video per clip
-   with Playwright's video capture, and notes when it was only waiting
-   (for the model to answer or the folder to index).
-3. Converts each video to a GIF with ``ffmpeg`` (palette-based, no other
-   encoder needed), cutting the waits down to a short glimpse, and writes
+   ``frontend/playwright.demo.config.ts``). It captures each clip as
+   back-to-back screenshots at a 1.5x device scale (Playwright's video and
+   Chrome's screencast give CSS pixels, so text came out soft), lists when
+   each frame was taken, and notes when it was only waiting (for the model
+   to answer or the folder to index).
+3. Turns each clip's frames into a GIF with ``ffmpeg`` (concat list at a
+   fixed rate, one shared palette), cutting the waits down to a short
+   glimpse, and writes
    ``docs/media/clips.json``: per clip, how long it was recorded, how long
    the GIF is and how many seconds of waiting were cut. Text is never sped
    up: kept frames play at their recorded speed.
@@ -37,6 +40,7 @@ environment variable (see :class:`Config`).
 
 from __future__ import annotations
 
+import bisect
 import json
 import os
 import secrets
@@ -60,12 +64,13 @@ CLIPS_NOTE = MEDIA_DIR / "clips.json"
 FRONTEND_DIR = REPO_ROOT / "frontend"
 BACKEND_DIR = REPO_ROOT / "backend"
 
-# Clip name -> longest allowed GIF, in seconds (issue #279).
+# Clip name -> longest allowed GIF, in seconds (issue #279). stays-current
+# shows two answers and a sync, each held long enough to read: 12 s.
 CLIP_BUDGETS_S: dict[str, float] = {
     "hero": 15.0,
     "refusal": 10.0,
     "add-and-inspect": 10.0,
-    "stays-current": 10.0,
+    "stays-current": 12.0,
 }
 ANSWER_TRACE = "answer-trace.png"
 SOCIAL_PREVIEW = "social-preview.png"
@@ -190,17 +195,32 @@ def clip_note(recorded_s: float, cuts: list[Cut]) -> dict[str, float]:
     }
 
 
-def gif_filter(segments: list[tuple[float, float]], fps: int) -> str:
-    """An ffmpeg filter graph: kept segments at ``fps``, one shared palette.
+def frame_schedule(
+    frame_times_s: list[float], segments: list[tuple[float, float]], fps: int
+) -> list[int]:
+    """Which captured frame each output tick shows, over the kept segments.
 
-    ``select`` drops the cut frames and ``setpts`` renumbers the rest, so
-    kept frames play at their recorded speed with the gaps closed.
+    Screenshots arrive at uneven times, so each tick shows the latest
+    frame captured at or before its time (the first frame
+    before any arrived). Ticks are ``1/fps`` apart in recorded time: kept
+    stretches play at their recorded speed and cut stretches are skipped.
+    """
+    schedule = []
+    for start, end in segments:
+        for tick in range(round((end - start) * fps)):
+            at = round(start + tick / fps, 6)  # avoid 4.9 + 0.1 = 4.999...
+            schedule.append(max(bisect.bisect_right(frame_times_s, at) - 1, 0))
+    return schedule
+
+
+def gif_filter(fps: int) -> str:
+    """An ffmpeg filter graph: a constant ``fps`` and one shared palette.
+
     ``stats_mode=diff`` and ``diff_mode=rectangle`` spend colours and bytes
     on what changes between frames, which keeps a mostly static UI small.
     """
-    between = "+".join(f"between(t,{a:.3f},{b:.3f})" for a, b in segments)
     return (
-        f"fps={fps},select='{between}',setpts=N/{fps}/TB,split[a][b];"
+        f"fps={fps},split[a][b];"
         "[a]palettegen=max_colors=128:stats_mode=diff[p];"
         "[b][p]paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle"
     )
@@ -328,7 +348,7 @@ def wait_for_http(url: str, timeout_s: float, name: str) -> None:
 
 def check_prerequisites() -> None:
     """Fail early, with a plain message, if a tool the run needs is missing."""
-    for tool in ("ffmpeg", "ffprobe", "docker", "uv", "npx"):
+    for tool in ("ffmpeg", "docker", "uv", "npx"):
         if shutil.which(tool) is None:
             raise RuntimeError(f"{tool} not found on PATH")
     base = os.environ.get("OLLAMA_BASE_URL", "http://127.0.0.1:11434")
@@ -451,7 +471,7 @@ def start_frontend(stack: ExitStack, cfg: Config) -> None:
 
 
 def run_recording(cfg: Config, admin_value: str, raw_dir: Path) -> None:
-    """Run the Playwright demo spec; it writes videos, marks and stills."""
+    """Run the Playwright demo spec; it writes frames, marks and stills."""
     env = {
         **os.environ,
         "DEMO_BASE_URL": cfg.frontend_url,
@@ -466,8 +486,8 @@ def run_recording(cfg: Config, admin_value: str, raw_dir: Path) -> None:
 # --- conversion --------------------------------------------------------------
 
 
-def read_cuts(marks_path: Path) -> tuple[float, list[Cut]]:
-    """The recorded length and the cuts the spec noted for one clip."""
+def read_marks(marks_path: Path) -> tuple[float, list[Cut], list[dict[str, float]]]:
+    """The recorded length, the cuts and the captured frames of one clip."""
     marks = json.loads(marks_path.read_text(encoding="utf-8"))
     cuts = [
         Cut(
@@ -478,30 +498,37 @@ def read_cuts(marks_path: Path) -> tuple[float, list[Cut]]:
         )
         for c in marks["cuts"]
     ]
-    return marks["end_ms"] / 1000, cuts
+    return marks["end_ms"] / 1000, cuts, marks["frames"]
+
+
+def write_concat_list(
+    raw_dir: Path, frames: list[dict[str, float]], schedule: list[int]
+) -> Path:
+    """An ffmpeg concat list: one scheduled frame per output tick."""
+    tick = 1 / GIF_FPS
+    lines = []
+    for index in schedule:
+        lines += [
+            f"file '{raw_dir / str(frames[index]['file'])}'",
+            f"duration {tick:.6f}",
+        ]
+    # The concat demuxer ignores the last entry's duration unless it is repeated.
+    lines.append(f"file '{raw_dir / str(frames[schedule[-1]]['file'])}'")
+    target = raw_dir / "concat.txt"
+    target.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return target
 
 
 def convert_clip(name: str, raw_dir: Path) -> dict[str, float]:
-    """One video -> one GIF in ``docs/media``; returns its trim note."""
-    recorded_s, cuts = read_cuts(raw_dir / f"{name}.json")
-    segments = keep_segments(recorded_s, cuts)
+    """One clip's captured frames -> one GIF in ``docs/media``; its trim note."""
+    recorded_s, cuts, frames = read_marks(raw_dir / f"{name}.json")
+    times = [frame["t_ms"] / 1000 for frame in frames]
+    schedule = frame_schedule(times, keep_segments(recorded_s, cuts), GIF_FPS)
+    concat = write_concat_list(raw_dir, frames, schedule)
     target = MEDIA_DIR / f"{name}.gif"
-    subprocess.run(
-        [
-            "ffmpeg",
-            "-y",
-            "-loglevel",
-            "error",
-            "-i",
-            str(raw_dir / f"{name}.webm"),
-            "-filter_complex",
-            gif_filter(segments, GIF_FPS),
-            "-loop",
-            "0",
-            str(target),
-        ],
-        check=True,
-    )
+    args = ["ffmpeg", "-y", "-loglevel", "error", "-f", "concat", "-safe", "0"]
+    args += ["-i", str(concat), "-filter_complex", gif_filter(GIF_FPS)]
+    subprocess.run([*args, "-loop", "0", str(target)], check=True)
     note = clip_note(recorded_s, cuts)
     log(f"{target.name}: {note['duration_s']} s, {target.stat().st_size / 1e6:.2f} MB")
     return note

@@ -124,13 +124,28 @@ def test_clip_note_separates_model_waits_from_setup() -> None:
     }
 
 
-def test_gif_filter_selects_segments_then_builds_a_palette() -> None:
-    """One select over all kept segments, timestamps renumbered, palette pass."""
-    text = demo.gif_filter([(1.0, 2.5), (4.0, 6.0)], fps=12)
-    assert "fps=12" in text
-    assert "select='between(t,1.000,2.500)+between(t,4.000,6.000)'" in text
-    assert "setpts=N/12/TB" in text
-    assert "palettegen" in text and "paletteuse" in text
+def test_frame_schedule_maps_kept_time_onto_captured_frames() -> None:
+    """Each output tick shows the latest frame captured at or before its time.
+
+    Screenshots arrive at uneven times, so a frame is repeated until the
+    next one; cut time is skipped, never sped up.
+    """
+    frames = [0.0, 0.25, 1.0, 5.0]
+    schedule = demo.frame_schedule(frames, [(0.0, 0.5), (4.9, 5.2)], fps=10)
+    assert schedule == [0, 0, 0, 1, 1, 2, 3, 3]
+
+
+def test_frame_schedule_uses_the_first_frame_before_any_arrives() -> None:
+    """Time before the first captured frame shows that first frame."""
+    assert demo.frame_schedule([0.4, 0.9], [(0.0, 0.3)], fps=10) == [0, 0, 0]
+
+
+def test_gif_filter_builds_one_palette_at_a_fixed_rate() -> None:
+    """Constant frame rate, one palette from the frames that change."""
+    text = demo.gif_filter(fps=12)
+    assert text.startswith("fps=12,")
+    assert "palettegen" in text and "stats_mode=diff" in text
+    assert "paletteuse" in text and "diff_mode=rectangle" in text
 
 
 def test_backend_env_turns_on_only_what_the_recording_needs() -> None:
