@@ -7,10 +7,12 @@ file stays about *how* an answer is released to the user.
 
 Event protocol (one JSON object per ``data:`` line):
 
-* ``status`` ``{"stage": "searching" | "answering"}``: what the server is
-  doing before the first token, so the UI can say so. ``answering`` is sent
-  before every model call; a silently-discarded wiki refusal means it can
-  repeat, which the UI treats as idempotent.
+* ``status`` ``{"stage": "searching" | "searching_again" | "answering"}``:
+  what the server is doing before the first token, so the UI can say so.
+  ``searching_again`` is sent before each agentic search with a rewritten
+  query (#171), only when that loop is on. ``answering`` is sent before
+  every answer call; a silently-discarded wiki refusal means it can repeat,
+  which the UI treats as idempotent.
 * ``token`` ``{"text": "..."}``: a text delta to append.
 * ``done`` ``{"answer": "...", "sources": [...]}``: exactly the body
   ``POST /query`` would return. It is authoritative: the client replaces
@@ -74,7 +76,12 @@ class StreamEvent(BaseModel):
         return f"event: {self.event}\ndata: {json.dumps(self.data)}\n\n"
 
 
-def status_event(stage: Literal["searching", "answering"]) -> StreamEvent:
+#: ``searching_again``: the agentic check found the passages lacking and the
+#: tier is being searched with a rewritten query (#171).
+StreamStage = Literal["searching", "searching_again", "answering"]
+
+
+def status_event(stage: StreamStage) -> StreamEvent:
     """What the server is doing before the first token."""
     return StreamEvent(event="status", data={"stage": stage})
 

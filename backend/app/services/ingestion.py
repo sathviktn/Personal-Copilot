@@ -43,7 +43,7 @@ from langchain_text_splitters import RecursiveCharacterTextSplitter
 from sqlalchemy import delete
 from sqlalchemy.exc import SQLAlchemyError
 
-from app.connectors.base import AsyncSourceConnector, connector_from_source
+from app.connectors.base import connector_from_source
 from app.connectors.local_folder import LocalFolderConnector
 from app.core.config import settings
 from app.core.database import AsyncSessionLocal
@@ -220,18 +220,6 @@ async def _add_context_lines(
         chunk.metadata["context"] = line
 
 
-async def _bootstrap_schema() -> None:
-    """Upgrade the schema before writing.
-
-    Service-level tests and scripts call ingestion outside the FastAPI
-    lifespan, so ingestion bootstraps/upgrades the local schema itself.
-    Imported lazily so this module stays importable without a database.
-    """
-    from app.core.database import init_db
-
-    await init_db()
-
-
 async def _gather_with_progress(
     items: Sequence[T],
     worker: Callable[[T], Awaitable[dict]],
@@ -267,6 +255,24 @@ def _file_result(file_path: str, chunks: int = 0, error: str | None = None) -> d
         "status": "failed" if error is not None else "ingested",
         "chunks": chunks,
         "error": error,
+    }
+
+
+# Why a scanned file was not read (#259). Shown to the user as-is.
+LINK_OUTSIDE_FOLDER = "link points outside the folder"
+
+
+def _skipped_result(file_path: str) -> dict:
+    """Per-file outcome row for a file deliberately not read.
+
+    ``file_path`` is the name as found in the folder, never the link's
+    target, so no host path outside the folder is ever reported or stored.
+    """
+    return {
+        "file_path": file_path,
+        "status": "skipped",
+        "chunks": 0,
+        "error": LINK_OUTSIDE_FOLDER,
     }
 
 
@@ -309,26 +315,50 @@ class IngestService:
     ) -> dict:
         """Load, chunk, embed, and store one local file.
 
+        A symlink resolving outside the folder is skipped unread (#259):
+        reported by its name in the folder, never by its target.
+        """
+        relative_path = connector.relative_inside(file_path)
+        if relative_path is None:
+            logger.warning("skipped link outside its folder: %s", file_path)
+            return _skipped_result(connector.display_name(file_path))
+        return await self._load_and_store(
+            file_path,
+            relative_path,
+            connector,
+            embeddings,
+            (source_type, namespace, source_id),
+            (chunk_size, chunk_overlap),
+        )
+
+    async def _load_and_store(
+        self,
+        file_path: Path,
+        relative_path: str,
+        connector: LocalFolderConnector,
+        embeddings: OllamaEmbeddings,
+        owner: tuple[str, str, UUID | None],
+        sizes: tuple[int | None, int | None],
+    ) -> dict:
+        """Read one file inside the folder and replace its chunks.
+
         A file that is on disk but can no longer be read or parsed loses
         its old chunks (#175): its previous text must not stay answerable.
         The failure is still reported, so the source shows an error.
+
+        Args:
+            owner: ``(source_type, namespace, source_id)`` of the rows.
+            sizes: ``(chunk_size, chunk_overlap)``; ``None`` = configured.
         """
-        relative_path = self._relative_path(connector.root_path, file_path)
         try:
             documents = await asyncio.to_thread(connector.load_file, file_path)
         except Exception as exc:
             logger.exception("failed to read file %s", relative_path)
-            await self._forget_unreadable(
-                relative_path, source_type, namespace, source_id
-            )
+            await self._forget_unreadable(relative_path, *owner)
             return _file_result(relative_path, error=str(exc))
         try:
             stored = await self._store_documents(
-                relative_path,
-                documents,
-                embeddings,
-                (source_type, namespace, source_id),
-                (chunk_size, chunk_overlap),
+                relative_path, documents, embeddings, owner, sizes
             )
         except Exception as exc:
             # Embedding/DB failures keep the previous rows: likely transient.
@@ -508,7 +538,6 @@ class IngestService:
         if not files:
             return _summarize_file_results([]) | {"present": present}
 
-        await _bootstrap_schema()
         embeddings = get_embeddings()
 
         async def ingest_one(file_path: Path) -> dict:
@@ -545,7 +574,10 @@ class IngestService:
         )
         if progress is not None:
             progress("scanned", 0, len(files))
-        present = [self._relative_path(connector.root_path, f) for f in files]
+        # Outward links stay in ``files`` (each is reported as skipped) but
+        # are not "present": they are never indexed under this source (#259).
+        relative = (connector.relative_inside(f) for f in files)
+        present = [path for path in relative if path is not None]
         return files, present
 
     async def ingest_source(
@@ -568,10 +600,7 @@ class IngestService:
             )
 
         connector = connector_from_source(source)
-        if isinstance(connector, AsyncSourceConnector):
-            documents = await connector.alist_documents()
-        else:
-            documents = await asyncio.to_thread(list, connector.list_documents())
+        documents = await connector.alist_documents()
         chunks = chunk_documents(
             documents,
             source_type=effective_source_type,
@@ -602,7 +631,6 @@ class IngestService:
         if not chunks:
             return _summarize_file_results([])
 
-        await _bootstrap_schema()
         embeddings = get_embeddings()
 
         async def ingest_one(item: tuple[str, list[Document]]) -> dict:

@@ -102,11 +102,32 @@ def test_status_survives_database_errors(monkeypatch) -> None:
     import app.api.wiki as wiki_api
     from app.main import app
 
-    async def boom():
+    async def boom(_session):
         raise RuntimeError("db down")
 
-    monkeypatch.setattr(wiki_api, "_namespace_freshness", boom)
+    monkeypatch.setattr(wiki_api, "read_wiki_freshness", boom)
     body = TestClient(app).get("/wiki/status").json()
 
     assert body["state"] in {"idle", "running", "done", "error"}
     assert body["stale"] is None
+
+
+@pytest.mark.parametrize(
+    ("raw_at", "wiki_at", "has_index", "stale"),
+    [
+        (None, None, False, False),  # nothing indexed: nothing to be behind
+        (T0, None, False, True),  # documents but never compiled
+        (T0, T0 + timedelta(minutes=1), True, False),  # compiled after
+        (T0 + timedelta(minutes=1), T0, True, True),  # documents changed since
+        (T0, T0 + timedelta(minutes=1), False, True),  # a page was removed (#175)
+    ],
+)
+def test_one_staleness_rule_for_status_and_knowledge(
+    raw_at, wiki_at, has_index, stale
+) -> None:
+    """``/wiki/status`` and the Indexed files view share this rule (#255)."""
+    from app.services.knowledge_index import WikiFreshness
+
+    freshness = WikiFreshness(raw_at=raw_at, wiki_at=wiki_at, has_index=has_index)
+
+    assert freshness.stale is stale

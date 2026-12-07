@@ -238,7 +238,7 @@ def test_agents_env_example_uses_local_ollama_llm_defaults() -> None:
     claude = CLAUDE_MD.read_text()
 
     assert "LLM_MODEL=qwen3:14b" in claude
-    assert "LLM_PROVIDER=ollama" in claude
+    assert "LLM_PROVIDER" not in claude  # no setting reads it (#255)
     assert "OPENAI_API_KEY=sk-..." not in claude
     assert "LLM_MODEL=gpt-4o-mini" not in claude
 

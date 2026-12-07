@@ -8,6 +8,17 @@ tests here protect the contract.
 import asyncio
 
 from langchain_core.documents import Document
+from langchain_core.messages import BaseMessage
+
+
+def _text(messages: list[BaseMessage]) -> str:
+    """The messages' text joined, for substring checks on the prompt."""
+    return "\n".join(str(message.content) for message in messages)
+
+
+def _source(messages: list[BaseMessage]) -> str:
+    """The file path the fenced user message names in its ``source`` attribute."""
+    return str(messages[-1].content).split('source="', 1)[1].split('"', 1)[0]
 
 
 class FakeWikiLLM:
@@ -16,8 +27,8 @@ class FakeWikiLLM:
     def __init__(self) -> None:
         self.prompts: list[str] = []
 
-    async def ainvoke(self, prompt: str) -> str:
-        self.prompts.append(prompt)
+    async def ainvoke(self, messages: list[BaseMessage]) -> str:
+        self.prompts.append(_text(messages))
         return (
             "# Profile\n\n"
             "## Summary\nSat builds a local-first personal copilot.\n\n"
@@ -148,8 +159,8 @@ async def test_wiki_frontmatter_strips_llm_supplied_frontmatter() -> None:
     from app.services.wiki_compiler import WikiCompiler
 
     class FrontmatterHappyLLM:
-        async def ainvoke(self, prompt: str) -> str:
-            del prompt
+        async def ainvoke(self, messages: list[BaseMessage]) -> str:
+            del messages
             return "---\nid: llm-made-this-up\n---\n# Page\n\nBody text."
 
     pages = await WikiCompiler(llm=FrontmatterHappyLLM()).generate_pages(
@@ -200,8 +211,8 @@ async def test_wiki_compiler_generates_pages_concurrently() -> None:
     release = asyncio.Event()
 
     class BlockingWikiLLM:
-        async def ainvoke(self, prompt: str) -> str:
-            file_path = prompt.split("Document path: ", 1)[1].splitlines()[0]
+        async def ainvoke(self, messages: list[BaseMessage]) -> str:
+            file_path = _source(messages)
             started.append(file_path)
             if len(started) == 2:
                 release.set()
@@ -234,7 +245,7 @@ async def test_wiki_compiler_limits_generation_concurrency(
     max_active = 0
 
     class CountingWikiLLM:
-        async def ainvoke(self, prompt: str) -> str:
+        async def ainvoke(self, messages: list[BaseMessage]) -> str:
             nonlocal active, max_active
             active += 1
             max_active = max(max_active, active)
@@ -259,8 +270,8 @@ async def test_wiki_compiler_skips_failed_page_generation() -> None:
     from app.services.wiki_compiler import WikiCompiler
 
     class PartiallyFailingWikiLLM:
-        async def ainvoke(self, prompt: str) -> str:
-            file_path = prompt.split("Document path: ", 1)[1].splitlines()[0]
+        async def ainvoke(self, messages: list[BaseMessage]) -> str:
+            file_path = _source(messages)
             if file_path == "b.md":
                 raise RuntimeError("ollama timeout")
             return f"# Page for {file_path}"
@@ -284,11 +295,8 @@ async def test_wiki_page_path_round_trips_to_its_origin_document() -> None:
     the durable record of origin. Generation and citation mapping must use
     the same two helpers or the mapping silently drifts.
     """
-    from app.services.wiki_compiler import (
-        WikiCompiler,
-        origin_of_wiki_path,
-        wiki_page_path,
-    )
+    from app.services.wiki_compiler import WikiCompiler
+    from app.services.wiki_paths import origin_of_wiki_path, wiki_page_path
 
     pages = await WikiCompiler(llm=FakeWikiLLM()).generate_pages(
         [
@@ -309,7 +317,7 @@ async def test_wiki_page_path_round_trips_to_its_origin_document() -> None:
 
 
 def test_origin_of_wiki_path_rejects_non_wiki_paths() -> None:
-    from app.services.wiki_compiler import origin_of_wiki_path
+    from app.services.wiki_paths import origin_of_wiki_path
 
     assert origin_of_wiki_path("projects/atlas-migration.md") is None
     assert origin_of_wiki_path("wiki/") is None

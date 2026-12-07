@@ -44,6 +44,8 @@ import { buttonClass, cx, iconButtonClass, skeletonClass } from "./ui/styles";
  */
 const WAITING_LABELS: Record<StreamStage, string> = {
   searching: "Searching your documents…",
+  // The agentic check found the first passages lacking (#171).
+  searching_again: "Searching again…",
   answering: "Writing the answer…",
 };
 

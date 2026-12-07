@@ -60,9 +60,6 @@ from app.models.ownership import UserOwnedMixin
 if TYPE_CHECKING:  # circular import at runtime; string annotation below
     from app.models.reminder import ReminderRecord
 
-#: Allowed values for ``EmailFactRecord.confidence``.
-CONFIDENCE_BANDS: tuple[str, ...] = ("high", "low")
-
 
 def _utcnow() -> datetime:
     """Timezone-aware now; column default kept in Python for testability."""

@@ -43,10 +43,10 @@ import re
 from typing import Final, Protocol
 
 from langchain_core.messages import HumanMessage, SystemMessage
-from langchain_ollama import ChatOllama
 from pydantic import BaseModel
 
-from app.core.config import settings
+from app.services.chat_model import local_chat_model
+from app.services.prompt_fence import tag_escaper
 
 logger = logging.getLogger(__name__)
 
@@ -91,15 +91,11 @@ SYSTEM_PROMPT: Final = (
 )
 
 # Defang tags that could close our fences or open fake ones inside the text.
-_FENCE_TAG: Final = re.compile(r"<(?=\s*/?\s*(?:document|passage)\b)", re.I)
+# Chat tokens are left alone here: this prompt's bytes are pinned (#255).
+_neutralise: Final = tag_escaper("document", "passage")
 # Markup and control characters a plain sentence never needs.
 _HTML_TAG: Final = re.compile(r"<[^<>]{0,40}>")
 _NOT_PLAIN: Final = re.compile(r"[^\w\s.,;:!?'\"()\-–—/&%$€£+@]|_", re.UNICODE)
-
-
-def _neutralise(text: str) -> str:
-    """Escape the ``<`` of any ``<document>``/``<passage>`` look-alike."""
-    return _FENCE_TAG.sub("&lt;", text)
 
 
 def build_user_prompt(file_path: str, document_text: str, passages: list[str]) -> str:
@@ -151,14 +147,7 @@ class OllamaContextLLM:
 
     async def generate(self, system: str, user: str) -> str:
         """Call ``settings.llm_model`` with the shared context size, thinking off."""
-        llm = ChatOllama(
-            model=settings.llm_model,
-            base_url=settings.ollama_base_url,
-            temperature=0,
-            num_ctx=settings.llm_num_ctx,  # one size for every call (#158)
-            format=CONTEXT_JSON_SCHEMA,
-            reasoning=False,  # qwen3 thinking would precede the JSON
-        )
+        llm = local_chat_model(json_schema=CONTEXT_JSON_SCHEMA)
         response = await llm.ainvoke(
             [SystemMessage(content=system), HumanMessage(content=user)]
         )

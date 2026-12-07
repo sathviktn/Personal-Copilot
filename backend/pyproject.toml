@@ -1,6 +1,6 @@
 [project]
 name = "personal-copilot-backend"
-version = "0.9.0"
+version = "1.0.0"
 requires-python = ">=3.11"
 dependencies = [
     "fastapi>=0.115",
@@ -21,6 +21,8 @@ dependencies = [
     "python-pptx>=1.0.2",
     "alembic>=1.16",
     "ollama>=0.6",
+    "mcp>=2.3.0,<3",
+    "langchain-core>=1.8.5",
 ]
 
 [dependency-groups]

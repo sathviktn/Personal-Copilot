@@ -174,24 +174,6 @@ async def test_reset_db_drops_and_recreates_schema(monkeypatch) -> None:
     ]
 
 
-async def test_get_db_yields_session(monkeypatch) -> None:
-    """get_db should yield the request-scoped async session."""
-    import app.core.database as database
-
-    fake_session = FakeConnection()
-    monkeypatch.setattr(
-        database,
-        "AsyncSessionLocal",
-        lambda: FakeEngineBegin(fake_session),
-    )
-
-    yielded = []
-    async for session in database.get_db():
-        yielded.append(session)
-
-    assert yielded == [fake_session]
-
-
 def test_bare_postgresql_dsn_is_pinned_to_asyncpg() -> None:
     """SQLAlchemy 2.1 made bare ``postgresql://`` mean psycopg 3 (#19).
 

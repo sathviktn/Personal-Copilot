@@ -9,9 +9,11 @@ Load-bearing decisions:
 
 * **No token, nothing new to expose.** Every route only reads text that
   ``/query`` could already cite, and only for the user's own documents
-  (``raw`` chunks). Like the rest of the API it is covered by the CORS
-  allow-list; the open localhost findings (#98, #99 in docs/security.md)
-  apply here exactly as they do to ``/conversations`` and ``/query``.
+  (``raw`` chunks). Like the rest of the API it sits behind the request
+  guards (``app.core.request_guards``): a rebound ``Host`` gets 400 before
+  any route runs, so a DNS-rebinding page cannot read passages (#99,
+  docs/security.md S2). The routes only read, so the cross-origin write
+  guard (#98) does not come into play.
 * **Documents, not storage.** Paths are the ones citations show.
   Generated ``wiki/...`` pages appear only as ``has_wiki_page`` and are
   "not indexed" if asked for directly. No ids, vectors or embeddings.

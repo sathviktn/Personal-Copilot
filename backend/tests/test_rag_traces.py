@@ -112,7 +112,6 @@ def _service(clock, docs, answers, sink=None, hyde=None) -> RagService:
     return RagService(
         retriever=FakeRetriever(clock, docs),
         answerer=FakeAnswerer(clock, answers),
-        refusal=REFUSAL,
         hyde=hyde,
         trace_sink=sink if sink is not None else ListSink(),
         trace_clock=clock,

@@ -13,6 +13,15 @@ from typing import get_type_hints
 import pytest
 
 
+def _load_all(connector) -> list:
+    """Every document the connector loads, in walk order (what ingest reads)."""
+    return [
+        doc
+        for path in connector.iter_supported_files()
+        for doc in connector.load_file(path)
+    ]
+
+
 def _build_minimal_pdf(text: str) -> bytes:
     """Build a tiny valid single-page PDF containing the given text.
 
@@ -71,9 +80,7 @@ def test_markdown_loads_as_string(vault: Path) -> None:
     from app.connectors.local_folder import LocalFolderConnector
 
     connector = LocalFolderConnector(root_path=vault)
-    md_docs = [
-        d for d in connector.list_documents() if d.metadata["source"].endswith(".md")
-    ]
+    md_docs = [d for d in _load_all(connector) if d.metadata["source"].endswith(".md")]
 
     assert len(md_docs) == 1
     assert isinstance(md_docs[0].page_content, str)
@@ -85,7 +92,7 @@ def test_pdf_loads_as_string(vault: Path) -> None:
 
     connector = LocalFolderConnector(root_path=vault)
     pdf_docs = [
-        d for d in connector.list_documents() if d.metadata["source"].endswith(".pdf")
+        d for d in _load_all(connector) if d.metadata["source"].endswith(".pdf")
     ]
 
     assert len(pdf_docs) >= 1
@@ -98,7 +105,7 @@ def test_obsidian_hidden_folders_skipped(vault: Path) -> None:
     from app.connectors.local_folder import LocalFolderConnector
 
     connector = LocalFolderConnector(root_path=vault)
-    sources = [d.metadata["source"] for d in connector.list_documents()]
+    sources = [d.metadata["source"] for d in _load_all(connector)]
 
     assert sources, "expected at least one document to be discovered"
     assert not any(".obsidian" in s for s in sources), (
@@ -114,7 +121,7 @@ def test_hidden_files_are_skipped(tmp_path: Path) -> None:
     (tmp_path / "visible.md").write_text("visible", encoding="utf-8")
 
     connector = LocalFolderConnector(root_path=tmp_path)
-    sources = [doc.metadata["source"] for doc in connector.list_documents()]
+    sources = [doc.metadata["source"] for doc in _load_all(connector)]
 
     assert sources == ["visible.md"]
 
@@ -160,9 +167,7 @@ def test_file_metadata_preserved(vault: Path) -> None:
     from app.connectors.local_folder import LocalFolderConnector
 
     connector = LocalFolderConnector(root_path=vault)
-    md_docs = [
-        d for d in connector.list_documents() if d.metadata["source"].endswith(".md")
-    ]
+    md_docs = [d for d in _load_all(connector) if d.metadata["source"].endswith(".md")]
 
     assert len(md_docs) == 1
     assert md_docs[0].metadata["source"] == "notes.md"
@@ -221,7 +226,7 @@ def test_txt_files_load_with_relative_source(tmp_path: Path) -> None:
         "Started hybrid retrieval today.", encoding="utf-8"
     )
 
-    docs = list(LocalFolderConnector(root_path=tmp_path).list_documents())
+    docs = _load_all(LocalFolderConnector(root_path=tmp_path))
 
     assert len(docs) == 1
     assert "hybrid retrieval" in docs[0].page_content
@@ -241,7 +246,7 @@ def test_docx_files_load_paragraphs_and_tables(tmp_path: Path) -> None:
     table.cell(0, 1).text = "Approved"
     document.save(str(tmp_path / "review.docx"))
 
-    docs = list(LocalFolderConnector(root_path=tmp_path).list_documents())
+    docs = _load_all(LocalFolderConnector(root_path=tmp_path))
 
     assert len(docs) == 1
     assert "ZEPHYR9" in docs[0].page_content
@@ -264,7 +269,7 @@ def test_pptx_files_load_one_document_per_slide(tmp_path: Path) -> None:
         box.text_frame.text = slide_text
     prs.save(str(tmp_path / "deck.pptx"))
 
-    docs = list(LocalFolderConnector(root_path=tmp_path).list_documents())
+    docs = _load_all(LocalFolderConnector(root_path=tmp_path))
 
     assert len(docs) == 2
     assert "Roadmap overview" in docs[0].page_content

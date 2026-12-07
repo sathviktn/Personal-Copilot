@@ -20,7 +20,7 @@ import { useCallback, useState } from "react";
 import type { ReactNode } from "react";
 import type { AdminApi, AdminChunk, AdminConfig, AdminNamespace, AdminStats } from "../api/admin";
 import type { SourceSummary, WikiStatus } from "../api/client";
-import { formatMs, formatScore, pairIndexedFiles, tierWalk, wikiStateLabel } from "../adminDisplay";
+import { formatMs, formatScore, pairIndexedFiles, roundLines, tierWalk, wikiStateLabel } from "../adminDisplay";
 import type { IndexedFilePair } from "../adminDisplay";
 import { useAdminQuery } from "../hooks/useAdminQuery";
 import { countOf, formatIndexedAt } from "../knowledgeDisplay";
@@ -476,9 +476,22 @@ function TraceDetail({ admin, describeError, onOpenConversation, id }: TracesPro
           )}
           <Block title="Tier walk">
             <ol className="list-decimal space-y-0.5 pl-5 text-sm">
-              {tierWalk(trace).map((line) => (
-                <li key={line}>{line}</li>
-              ))}
+              {tierWalk(trace).map((line, index) => {
+                // Agentic checks on this tier (#171), nested under it.
+                const checks = trace.tiers[index] ? roundLines(trace.tiers[index]) : [];
+                return (
+                  <li key={line}>
+                    {line}
+                    {checks.length > 0 && (
+                      <ul className={`list-disc pl-5 text-xs ${MUTED}`}>
+                        {checks.map((check) => (
+                          <li key={check}>{check}</li>
+                        ))}
+                      </ul>
+                    )}
+                  </li>
+                );
+              })}
             </ol>
           </Block>
           <Block title="Passages">
@@ -488,13 +501,14 @@ function TraceDetail({ admin, describeError, onOpenConversation, id }: TracesPro
               // The one wide table: it scrolls inside its own box, never the page.
               // Score and cited come first so a phone shows them unscrolled.
               <div className="overflow-x-auto">
-                <table className="w-full min-w-[32rem] text-left text-xs tabular">
+                <table className="w-full min-w-[36rem] text-left text-xs tabular">
                   <thead className={`font-medium ${MUTED}`}>
                     <tr>
                       <th className="px-2 py-1">Rank</th>
                       <th className="px-2 py-1">Score</th>
                       <th className="px-2 py-1">Cited</th>
                       <th className="px-2 py-1">Tier</th>
+                      <th className="px-2 py-1">Round</th>
                       <th className="px-2 py-1">File</th>
                       <th className="px-2 py-1">Page · chunk</th>
                     </tr>
@@ -508,6 +522,7 @@ function TraceDetail({ admin, describeError, onOpenConversation, id }: TracesPro
                           {passage.cited ? <Check size={14} aria-label="cited" className="text-success" /> : ""}
                         </td>
                         <td className={cell}>{passage.tier}</td>
+                        <td className={`${cell} font-mono`}>{passage.round ?? 1}</td>
                         <td className={`${cell} font-mono break-all`}>{passage.file_path}</td>
                         <td className={`${cell} font-mono`}>
                           {passage.page_number ?? "—"} · {passage.chunk_index ?? "—"}

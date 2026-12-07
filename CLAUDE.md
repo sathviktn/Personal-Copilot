@@ -40,13 +40,14 @@ Design: `docs/proactive-assistant.md`.
 | Package manager | uv (backend), npm (frontend) | `uv.lock` / `package-lock.json` are committed |
 | Orchestration | LangChain 1.x, used narrowly: `langchain-core` (Document, messages), `langchain-ollama` (ChatOllama, OllamaEmbeddings), `langchain-text-splitters`. PDF/text/docx/pptx loaders are hand-rolled in `connectors/local_folder.py` (`langchain-community` removed in #18) | Splitters + Ollama clients only; retrieval is hand-written SQL, never LangChain's `PGVector` (ADR-003) |
 | Embeddings | `nomic-embed-text` (v1.5, 768-dim) via Ollama | Free, local, private; `vector(768)` column is tied to this model |
-| Vector DB | PostgreSQL 16 + pgvector (`pgvector/pgvector:pg16`) | One DB for chunks, conversations, sources; full-text + vector in one place |
+| Vector DB | PostgreSQL 16 + pgvector (`pgvector/pgvector:0.8.7-pg16`) | One DB for chunks, conversations, sources; full-text + vector in one place |
 | Migrations | Alembic (`app/migrations`, `upgrade head` on startup) | Versioned, reversible schema changes without wiping data (ADR-008) |
 | LLM | qwen3:14b via Ollama (local, free) | Instruction-following + reasoning at 24GB; $0 cost |
+| MCP | Official MCP Python SDK (`mcp` 2.3, `MCPServer`), stdio transport only | Read-only tools for Claude Desktop / Claude Code over the existing services; no network listener (#172, `docs/mcp.md`) |
 | Testing | Pytest (+ pytest-asyncio, 90% coverage gate) + a small DeepEval golden set; Vitest + Testing Library on the frontend | TDD + lightweight LLM-as-judge eval |
 | Frontend | React 19 + TypeScript + Vite + Tailwind 4 | Production-grade; industry standard in AU |
 | Infra | Docker Compose (ARM64-aware, Ollama on host) | Single-command local stack; no K8s/Terraform (see ADR-007) |
-| CI/CD | GitHub Actions (`ci-backend.yml`, `ci-frontend.yml`, `security.yml`) | Test workflows run only where they gate a promotion: PRs into `develop`/`main`, when `backend/**` or `frontend/**` changes. Security scans run on every PR (any base) + weekly. No workflow has a `push` trigger: the PR run already tests the merged tree. PRs into a phase branch are gated by the full local checks (#213, #215, #220: the repo is private until 1.0.0 and Actions minutes are metered) |
+| CI/CD | GitHub Actions (`ci-backend.yml`, `ci-frontend.yml`, `security.yml`) | Test workflows run only where they gate a promotion: PRs into `develop`/`main`, when `backend/**` or `frontend/**` changes. Security scans run on every PR (any base) + weekly. No workflow has a `push` trigger: the PR run already tests the merged tree. PRs into a phase branch are gated by the full local checks (#213, #215, #220: the repo is private until the owner makes it public and Actions minutes are metered) |
 
 ***
 
@@ -73,7 +74,7 @@ personal-copilot/
 ├── AGENTS.md                        ← 5-line pointer to CLAUDE.md for Codex (ADR-007) — don't duplicate content there
 ├── README.md
 ├── CHANGELOG.md                     ← Keep a Changelog; version source of truth is backend/pyproject.toml (see docs/releasing.md)
-├── Makefile                         ← setup, setup-check, lint, test, eval-retrieval(-compare), reset-db, dev-be, dev-fe, dev-postgres, compose-up
+├── Makefile                         ← setup, setup-check, lint, test, eval-retrieval(-compare), reset-db, mcp-server, dev-be, dev-fe, dev-postgres, compose-up
 ├── .env                             ← Never commit (gitignored)
 ├── .env.example                     ← Commit this (no real values)
 ├── .github/workflows/
@@ -92,17 +93,19 @@ personal-copilot/
 │   ├── Dockerfile                   ← python:3.11-slim, ARM64
 │   ├── app/
 │   │   ├── main.py                  ← app factory, lifespan, CORS, router wiring
+│   │   ├── mcp_server.py            ← read-only MCP server over stdio: 3 tools, exits 2 unless MCP_SERVER_ENABLED; logs to stderr (#172)
 │   │   ├── api/                     ← one route module per feature area
 │   │   │   ├── health.py, query.py, ingest.py, wiki.py, sources.py,
 │   │   │   ├── watcher.py, google_drive.py, conversations.py,
 │   │   │   ├── gmail.py             ← OAuth, status, POST sync, DELETE disconnect & delete; owns the poll-loop tasks (#72, #73, #82)
-│   │   │   ├── reminders.py         ← GET list + PATCH confirm/edit/done/dismiss/snooze (#79)
+│   │   │   ├── reminders.py         ← GET list + PATCH confirm/edit/done/dismiss/snooze (#79); 404 while GMAIL_ENABLED=false (#256)
 │   │   │   ├── knowledge.py         ← /knowledge/*: read-only summary, indexed files, paged passages; no token, user documents only (#183)
 │   │   │   └── admin.py             ← /admin/*: stats, config, files, chunks, traces, conversations, clear, reset; 404 unless enabled, X-Admin-Token (#161, #184, #185)
 │   │   ├── core/
 │   │   │   ├── config.py            ← Pydantic Settings (loads .env)
 │   │   │   ├── database.py          ← async SQLAlchemy + pgvector bootstrap
 │   │   │   ├── jobs.py              ← shared background-task state pattern
+│   │   │   ├── log_config.py        ← applies LOG_LEVEL to the root logger at startup (API lifespan + MCP main; #255)
 │   │   │   ├── health_state.py      ← degraded-state registry behind /health (#32)
 │   │   │   ├── path_policy.py       ← ingest folder allowlist (ALLOWED_INGEST_ROOTS, symlink-safe)
 │   │   │   ├── request_guards.py    ← pure-ASGI Host (400), Origin (403) and upload-size (413) guards; order set in main.py (#98, #99, #101)
@@ -115,7 +118,11 @@ personal-copilot/
 │   │   │   ├── wiki_paths.py        ← wiki/<raw path> page paths ↔ originals (shared, cycle-free)
 │   │   │   ├── retrieval.py         ← namespace-aware pgvector cosine search
 │   │   │   ├── citations.py         ← chunks → one citation per file, weak files dropped unless the answer used them, wiki → original path (#157, #234)
-│   │   │   ├── rag_service.py       ← wiki-first routing + refusal contract; query() and stream() share one tier walk (and one trace, #184)
+│   │   │   ├── rag_service.py       ← wiki-first routing + refusal contract; query() and stream() share one tier walk (and one trace, #184); production_rag_service() = the one wiring for /query, its stream and MCP (#255)
+│   │   │   ├── chat_model.py        ← local_chat_model(): the only ChatOllama construction; reasoning=False + LLM_NUM_CTX for every call (#155, #158, #255)
+│   │   │   ├── model_errors.py      ← failure_message(): model failure → what the user should do; shared by /query and MCP (#204, #255)
+│   │   │   ├── agentic_retrieval.py ← #171 loop pieces: structured sufficiency check, round/time budget, query cleaning, context merge; off by default
+│   │   │   ├── prompt_fence.py      ← <context>/<document>/<conversation> fencing shared by the answer and the agentic check (#27, #171); tag_escaper() also used by chunk_context + fact_extractor (#255)
 │   │   │   ├── answer_trace.py      ← in-memory TraceRecorder: exclusive stage timings, tiers, passage references, outcome (#184)
 │   │   │   ├── trace_store.py       ← background TraceWriter, link to saved message, retention prune loop (#184)
 │   │   │   ├── answer_stream.py     ← SSE event type + RefusalGate: a refusal is never streamed in part (#167)
@@ -131,10 +138,11 @@ personal-copilot/
 │   │   │   ├── reminder_planner.py  ← fact → one deduped reminder; Melbourne-time remind_at (#77)
 │   │   │   ├── gmail_pipeline.py    ← MessageProcessor: prefilter → extractor → save_fact + planner (#132)
 │   │   │   ├── reminder_scheduler.py ← SingletonTask loop; fire_due_reminders() = M7 notification hook (#78)
-│   │   │   ├── knowledge_index.py   ← read-only summary/files/passages SQL for /knowledge; namespace counts shared with admin_data (#183)
+│   │   │   ├── mcp_tools.py         ← KnowledgeTools: search / ask / list-sources adapter over RetrievalService, RagService, GET /sources; size caps + untrusted notice (#172)
+│   │   │   ├── knowledge_index.py   ← read-only summary/files/passages SQL for /knowledge; namespace counts shared with admin_data (#183); WikiFreshness = the one staleness rule, also behind /wiki/status (#255)
 │   │   │   └── admin_data.py        ← count/list/clear SQL behind the admin API (traces #184, conversations #185); data only, never schema (#161)
 │   │   ├── connectors/
-│   │   │   ├── base.py              ← SourceConnector Protocols + factory
+│   │   │   ├── base.py              ← AsyncSourceConnector Protocol + factory (Drive; local folders go through IngestService.ingest_folder)
 │   │   │   ├── local_folder.py      ← .md/.txt/.pdf/.docx/.pptx loader
 │   │   │   ├── google_drive.py      ← Drive BFS connector (experimental)
 │   │   │   └── gmail.py             ← read-only Gmail REST connector (GmailConnector Protocol; bodies in memory only; #73)
@@ -148,13 +156,16 @@ personal-copilot/
 │   │       ├── answer_trace.py      ← one answer trace per question; passages as references; cascades with its conversation (#184)
 │   │       ├── ownership.py         ← UserOwnedMixin: user_confirmed_at / user_edited_at stamps on email_facts + reminders (#145)
 │   │       └── schemas.py           ← Pydantic request/response models
-│   └── tests/                       ← 1,370 tests (+ 45 `-m eval`); require_db / require_ollama skip-gates;
-│                                       tests/eval/ = two golden sets. RAG: 42 cases over a 24-file synthetic
-│                                       corpus (golden_set.py, golden_corpus.py) in three tiers: fast gate (default,
-│                                       no Ollama), retrieval metrics (`-m eval`, embeddings only, seconds; JSON +
-│                                       `retrieval_metrics diff`), answers + thinking-off DeepEval judge (`-m eval`,
-│                                       ollama_judge.py). Bill extraction: 30 synthetic emails in fixtures/emails/
-│                                       (docs/evaluation.md)
+│   └── tests/                       ← 1,632 backend tests (+ 97 `-m eval`); require_db / require_ollama skip-gates;
+│                                       tests/eval/ = two golden sets + one injection set. RAG: 42 cases over a 24-file
+│                                       synthetic corpus (golden_set.py, golden_corpus.py, answer_keywords.py) in three
+│                                       tiers: fast gate (default, no Ollama), retrieval metrics (`-m eval`, embeddings
+│                                       only, seconds; retrieval_metrics.py: JSON + `retrieval_metrics diff`), answers +
+│                                       thinking-off DeepEval judge (`-m eval`, ollama_judge.py). Injection: 13 hostile
+│                                       documents beside the asked-for fact (injection_set.py; fast fencing check +
+│                                       `-m eval` obeyed rate per mode, #252). Bill extraction: 30 synthetic emails in
+│                                       fixtures/emails/ (extraction_golden_set.py, extraction_harness.py)
+│                                       (docs/evaluation.md; live API numbers in its "Performance and accuracy")
 ├── frontend/
 │   ├── Dockerfile                   ← node build → nginx (ARM64); served on :3000 by compose
 │   ├── nginx/default.conf.template  ← SPA fallback + security headers (strict CSP, nosniff, no-referrer, frame-ancestors 'none')
@@ -162,33 +173,44 @@ personal-copilot/
 │   └── src/
 │       ├── Root.tsx                 ← the app, or the admin page while the URL fragment is #admin (lazy import; #185)
 │       ├── App.tsx                  ← thin shell
-│       ├── hooks/                   ← useChat, useSources, useGoogleDrive, useHealth, useSettings, useToasts,
+│       ├── hooks/                   ← useChat, useSources (2 s while syncing, else 30 s), useGoogleDrive, useSettings, useToasts,
+│       │                               useHealth (also the `features` flags: no Gmail / reminders / Drive request while off; #256),
 │       │                               useReminders (60 s poll + pure groupReminders; #80),
-│       │                               useGmail (status poll + connect / sync / disconnect; #82; the shell
-│       │                               also reads it to hide Upcoming while Gmail is off, #159),
+│       │                               useGmail (status poll + connect / sync / disconnect; #82; one instance, owned by the
+│       │                               shell and passed to GmailCard; hides Upcoming while Gmail is off, #159, #256),
 │       │                               useArtifactPane (Artifacts pane collapsed while the chat has none; #159)
 │       │                               useSidebarCollapsed (wide-screen icon rail, persisted; drawer below lg always full; #186)
 │       │                               useKnowledge (Indexed files: summary, list, paged passages; no polling, the shell refreshes it; #183)
 │       │                               useFirstRun (first-run guide visibility from the knowledge summary + chats; dismissal persisted like useSidebarCollapsed; #207)
 │       │                               useAdmin (admin page unlock: probes /admin/stats with the typed token, held in state only; #185), useAdminQuery (one read per admin section)
+│       │                               useIngestDefaults (server chunk defaults for Settings placeholders; #160)
 │       ├── components/              ← ChatView, ChatMessage, Sidebar (collapsible rail + row menus, #186), ActionMenu, SourcesPanel, IngestPanel,
 │       │                               KnowledgeBaseControls (wiki + watcher + Indexed files entry; was Phase2Controls, #159, #183), SettingsPage, GoogleDriveModal, ToastStack,
 │       │                               UpcomingPanel (due / upcoming / needs your check / later; #80, #146),
 │       │                               GmailCard (Settings → Integrations; #82),
 │       │                               IndexedFilesPanel (read-only "what is indexed" view, opened from Knowledge base; #183),
 │       │                               FirstRunGuide (readiness → add documents → first question, in the empty chat area; never a modal; #207),
-│       │                               AdminPage + AdminSections + AdminActions (owner's admin page at #admin: overview, conversations, knowledge, sources, traces, typed-confirm actions; #185), …
+│       │                               AdminPage + AdminSections + AdminActions (owner's admin page at #admin: overview, conversations, knowledge, sources, traces, typed-confirm actions; #185),
+│       │                               SafeMarkdown (the one Markdown renderer: no remote images, link hosts visible; #253),
+│       │                               ArtifactPanel (right rail hosting the shared IngestPanel), HealthDot, StatusBar (bottom strip; design pass),
+│       │                               ui/ (Badge + token class recipes in styles.ts; #236), …
+│       ├── polling.ts               ← the one poller: sequential, deferred first tick (StrictMode), fast/30 s interval, paused while the tab is hidden, wake() (#256)
+│       ├── authWindow.ts            ← the one OAuth popup flow (Gmail + Drive): blank tab first, opener cut by hand, then the URL (#256)
+│       ├── text.ts                  ← shared pluralise / countOf / basename / errorMessage (#256)
 │       ├── reminderDisplay.ts       ← pure helpers for UpcomingPanel (due-date format, Gmail link, edit diff)
 │       ├── knowledgeDisplay.ts      ← pure helpers for IndexedFilesPanel (summary line, passage label, indexed time)
 │       ├── firstRunDisplay.ts       ← pure helpers for FirstRunGuide (readiness rows + fix commands from /health, example prompts)
 │       ├── adminDisplay.ts          ← pure helpers for the admin page (probe wording, action copy, raw↔wiki pairing, tier walk)
-│       ├── *.test.ts(x)             ← Vitest + Testing Library, colocated with source
-│       └── api/client.ts            ← typed fetch wrapper; api/admin.ts is the only module that may name an /admin route (#185)
+│       ├── statusDisplay.ts         ← pure helpers for StatusBar; conversationState.ts ← pure chat-state helpers shared by the shell and tests
+│       ├── *.test.ts(x)             ← 571 Vitest tests (Testing Library), colocated with source
+│       └── api/client.ts            ← typed fetch wrapper; api/queryStream.ts reads the SSE answer stream (#167); api/admin.ts is the only module that may name an /admin route (#185)
+│   └── e2e/                         ← 20 Playwright tests in 7 specs against a fake backend (fakeBackend.ts, page.route); frontend/README.md lists them
 ├── infra/docker/                    ← docker-compose.yml (+ docker-compose.dev.yml: Postgres on 127.0.0.1 for host dev); Dockerfiles live in backend/ and frontend/
 ├── docs/
 │   ├── architecture.md, api.md, connectors.md, development-guide.md,
 │   ├── ingestion-pipeline.md, wiki-compiler.md, research.md, releasing.md,
 │   ├── evaluation.md                ← RAG golden set: tiers, metrics, flag on/off comparison, recorded baseline (#168)
+│   ├── mcp.md                       ← MCP server: tools, privacy trade-off, Claude Desktop / Claude Code setup, turning it off (#172)
 │   ├── proactive-assistant.md       ← M5 design, failure modes, extraction eval results
 │   ├── demo-gmail-reminders.md      ← manual end-to-end walkthrough against a test inbox
 │   ├── security.md                  ← threat model (local single-user assumptions, controls, open findings; §7 = Gmail)
@@ -207,7 +229,6 @@ All loaded from `.env` via Pydantic Settings in `backend/app/core/config.py`.
 ```env
 # LLM (all local — there is no OpenAI key anywhere in this project)
 LLM_MODEL=qwen3:14b
-LLM_PROVIDER=ollama
 LLM_NUM_CTX=8192            # one context size for every qwen3 call; a per-call size reloads the model (#158)
 
 # Database
@@ -233,11 +254,17 @@ CITATION_SCORE_MARGIN=0.15   # citations only (#157): drop files scoring > margi
 HYBRID_SEARCH_ENABLED=true   # pgvector + Postgres full-text, RRF-fused
 RRF_K=60
 HYDE_ENABLED=false           # hypothetical-answer embedding; costs one LLM call
+# Agentic retrieval (#171): the chat model checks whether the passages suffice and, if not,
+# writes a new query and the tier is searched again. Never in Fast mode. Off until measured.
+AGENTIC_RETRIEVAL_ENABLED=false
+AGENTIC_MAX_ROUNDS=2                 # searches per question, the first included (1-5)
+AGENTIC_TIME_BUDGET_SECONDS=30       # wall-clock cap on checks + searches again
+AGENTIC_RETRIEVAL_MODES=["medium","high"]   # subset of medium/high; fast is refused
 CONTEXTUAL_RETRIEVAL_ENABLED=false  # chat model writes a situating line per raw chunk at ingest (#169); sync sources after flipping
 
 # Embeddings (Ollama local)
 EMBEDDING_MODEL=nomic-embed-text
-OLLAMA_BASE_URL=http://localhost:11434
+OLLAMA_BASE_URL=http://127.0.0.1:11434
 
 # Google Drive (experimental; disabled until you supply OAuth creds)
 GOOGLE_DRIVE_ENABLED=false
@@ -283,14 +310,25 @@ ADMIN_API_TOKEN=
 TRACE_RETENTION_DAYS=30
 TRACE_PRUNE_INTERVAL_MINUTES=60
 
-# App (config.py default also allows :5173/:5174 and the compose frontend on :3000)
-CORS_ORIGINS=["http://localhost:5175","http://127.0.0.1:5175"]   # also gates writes: POST/PUT/PATCH/DELETE from any other Origin → 403 (#98)
-ALLOWED_HOSTS=["localhost","127.0.0.1","[::1]","backend"]       # Host names the API answers to, any port; others → 400 (DNS rebinding, #99)
-LOG_LEVEL=INFO
+# MCP server (#172): read-only search / ask / list-sources tools over stdio for
+# Claude Desktop, Claude Code and other MCP clients (`make mcp-server`). Off by
+# default: the entry point exits 2. A cloud assistant as the client receives the
+# passages it asks for (docs/mcp.md). Caps: hits per search (default / most) and
+# characters per passage.
+MCP_SERVER_ENABLED=false
+MCP_SEARCH_TOP_K=5
+MCP_SEARCH_MAX_TOP_K=10
+MCP_PASSAGE_MAX_CHARS=1000
+
+# App
+CORS_ORIGINS=["http://localhost:5175","http://127.0.0.1:5175","http://localhost:3000","http://127.0.0.1:3000"]   # Vite + Compose frontend (#258); also gates writes: POST/PUT/PATCH/DELETE from any other Origin → 403 (#98)
+ALLOWED_HOSTS=["localhost","127.0.0.1","[::1]"]                 # Host names the API answers to, any port; others → 400 (DNS rebinding, #99)
+LOG_LEVEL=INFO               # DEBUG/INFO/WARNING/ERROR/CRITICAL, any case; anything else fails at startup (#255)
 ```
 
 Settings are case-insensitive and use `AliasChoices`, so repo-friendly names bind to internal field
-names (`EMBEDDING_MODEL` → `embed_model`, `DATABASE_URL` → `postgres_dsn`). The test suite forces
+names (`EMBEDDING_MODEL` → `embed_model`, `DATABASE_URL` → `postgres_dsn`). Two older spellings still
+bind for existing env files: `EMBED_MODEL` and `POSTGRES_DSN`; use the documented names. The test suite forces
 `DATABASE_URL` to `TEST_DATABASE_URL` in `tests/conftest.py` so tests never touch the dev corpus.
 
 ***
@@ -365,6 +403,17 @@ query
 HyDE query expansion ships behind a config flag. Cross-encoder reranking is added
 only if the golden-set eval proves relevant chunks are landing below the top-5 cut.
 
+### Phase 3 / M9 — Agentic retrieval (#171, `AGENTIC_RETRIEVAL_ENABLED`, default off)
+```
+tier retrieved (round 1)
+    → sufficiency check: qwen3, JSON schema {sufficient, missing, search_query}, passages fenced
+    → insufficient + rounds and time left → stream status "searching_again"
+    → search the same tier with the rewritten query → add the new passages
+    → answer from everything gathered (same prompt, refusal sentence and citation rule)
+```
+One budget per question (`AGENTIC_MAX_ROUNDS`, `AGENTIC_TIME_BUDGET_SECONDS`); a failed or late
+check ends the loop. Medium and High only. Each check is a round on its tier in the answer trace.
+
 ### Phase 3 — Proactive layer (M5, opt-in via `GMAIL_ENABLED`)
 ```
 Gmail (gmail.readonly)
@@ -414,18 +463,22 @@ ADR-009 extends Phase 3 with a second, proactive track (one new external source:
 Cut deliberately (ADR-007): Terraform, Qdrant/BGE-M3 swap, ElevenLabs TTS
 (cloud TTS contradicts local-first; any future voice must be local-only).
 Kubernetes is not a phase — at most a small optional portfolio demo later.
-Current: M8 answer quality and the M3 security P1s shipped in v0.9.0; next is M9, agentic retrieval and MCP
-(#171, #172). M8 built the instruments first (answer traces #184, a 42-case golden set #168), then contextual
+Current: **v1.0.0 (2026-12-07): the core product is complete.** M9 (the MCP server #172 and agentic
+retrieval #171, off by default: +1 of 42 answers, median answer time 8.5 s → 17.9 s in Medium in-process;
+`docs/evaluation.md`) and M10, the pre-1.0 hardening pass (#251-#260, #264), shipped together in v1.0.0.
+M8 answer quality and the M3 security P1s shipped in v0.9.0. M8 built the instruments first (answer traces #184, a 42-case golden set #168), then contextual
 retrieval (#169) behind a flag that stays off until a measured gain, the admin page (#185) and the citation fix
 the baseline exposed (#234). Cross-encoder reranking (#170) was closed as not needed: the 42-case baseline puts
 every answer chunk in the top five (`docs/evaluation.md`); reopen only if a larger corpus shows otherwise.
 M6 onboarding shipped in v0.8.0 (#41).
-Road to 1.0.0 (owner decision, 2026-12-04: core product first): M8 answer quality, then the M3 security
-P1s (#98, #99), then M9 agentic retrieval and MCP (#171, #172), then one full end-to-end round. Paused until
-after 1.0: the Gmail/Google leftovers of M5 (#153, #142, #147, #131, #144, #84) and M7 desktop notifications
+1.0.0 was cut when the core product was done (owner decision, 2026-12-04: core product first): M8 answer
+quality, the M3 security P1s (#98, #99), M9 agentic retrieval and MCP (#171, #172), the M10 hardening pass and
+one full end-to-end round. Next, after 1.0: the Gmail/Google leftovers of M5 (#153, #142, #147, #131, #144, #84) and M7 desktop notifications
 (#42). They stay experimental and off by default; do not start them without the owner's word.
-Versioning: every milestone release is 0.x; **1.0.0 is reserved for the final product: the core product
-complete as listed above** (`docs/releasing.md`). Never tag an intermediate milestone 1.0.0.
+Versioning: normal Semantic Versioning from 1.0.0 on (`docs/releasing.md`): the HTTP API and documented
+settings are stable, so a breaking change to either needs a major bump; new features are minors, fixes patches.
+The proactive layer (Gmail, Drive, notifications) stays experimental and is not covered by that promise.
+The repository is still private; going public is a separate owner decision.
 
 ***
 
@@ -488,9 +541,11 @@ issue branch ──PR──▶ phase-N ──PR──▶ develop ──PR──�
  (one issue)        (current phase)   (integration)   (released)
 ```
 
-- **Branches:** `main` = released code only (tags `vX.Y.Z`, latest `v0.9.0`). `develop` = integration
+- **Branches:** `main` = released code only (tags `vX.Y.Z`, latest `v1.0.0`). `develop` = integration
   of finished phases. `phase-N` = the current phase. `phase-1` is a frozen snapshot.
-- **Current phase branch: `phase-6`** (milestone M8: answer quality; cut from `develop` after v0.8.0).
+- **Last phase branch: `phase-7`** (M9: agentic retrieval and MCP, plus M10: pre-1.0 hardening; cut from
+  `develop` after v0.9.0, shipped as v1.0.0). The next milestone gets a new `phase-8` cut from `develop`.
+  `phase-6` (M8: answer quality + M3 security P1s, shipped as v0.9.0),
   `phase-5` (M6: onboarding, shipped as v0.8.0), `phase-4` (M5.5: core polish, shipped as v0.7.0),
   `phase-3` (M5: proactive assistant) and `phase-2` (M2–M4) are finished and merged into `develop`.
 - **Dependabot** version updates target `develop`, never a phase branch (#173); after merging one,
@@ -500,7 +555,7 @@ issue branch ──PR──▶ phase-N ──PR──▶ develop ──PR──�
 - **Commits** follow Conventional Commits and reference the issue (e.g. `feat: add alembic baseline migration (#29)`).
 - **PRs** say `Closes #N`. GitHub only honours that on `main`; `.github/workflows/close-linked-issues.yml`
   closes the issue when the PR merges into any other branch.
-- **CI and the local gate (#215):** the repo is private until 1.0.0, so Actions minutes are metered. A PR into a
+- **CI and the local gate (#215):** the repo is private until the owner makes it public, so Actions minutes are metered. A PR into a
   phase branch gets only the Security scan from CI. Before merging one, run the full local checks (backend:
   `ruff check`, `ruff format --check`, `mypy`, the whole `pytest` suite; frontend: lint, typecheck, test, build,
   `test:e2e`) and state the results in the PR body. The local gate must run every check the promotion run does:
@@ -524,6 +579,23 @@ issue branch ──PR──▶ phase-N ──PR──▶ develop ──PR──�
 ## Current Status
 
 **Phase 1 — Foundation: shipped.** Full RAG path works end-to-end (Ollama + pgvector + FastAPI + React); Docker Compose single-command start; CI green. Historical detail lives in CHANGELOG.md and git history — do not duplicate it here.
+
+**v1.0.0 (2026-12-07): the core product is complete.** M9 and M10 below shipped together in it. Final local
+gate on the release branch: 1,632 backend tests (96.33% coverage), 571 Vitest tests, 20 Playwright tests. The
+repository stays private until the owner decides to make it public.
+
+**M10 — Pre-1.0 hardening: shipped (v1.0.0, 2026-12-07).** A review of the whole product
+before it goes public, then one fix per finding: planted instructions in documents are obeyed far less often
+(#252; partial: 1 of 9 in the live re-check, `docs/security.md` T4), answers render document Markdown without
+remote images or disguised links (#253), agentic traces keep no model-written text and the time budget covers
+the search again (#254, #251), backend and frontend clean-up (#255, #256: no idle requests to switched-off
+features, `/health` reports `features`), pre-public hygiene of workflows, Compose and defaults (#258), source
+and watcher races (#259, #260, #264), and these docs (#257). Measured live on the final code through the HTTP
+API: 40/42 correct with the raw index and 41/42 with the wiki, 4.7-18.0 s median by mode
+(`docs/evaluation.md`, "Performance and accuracy"). Counts in the project tree above.
+
+**M9 — Agentic retrieval and MCP: shipped (v1.0.0, 2026-12-07).** A read-only MCP server over stdio
+(#172, off by default) and an agentic "search again" loop (#171, off by default until it pays for its cost).
 
 **M8 — Answer quality + M3 security P1s: shipped (v0.9.0, 2026-12-04).** Every answer records a trace (tier
 walk, passage references, stage timings) readable through the token-gated admin page (#184, #227, #185, #230);
@@ -585,66 +657,3 @@ Also shipped since:
 Remaining (v1 polish, evidence-gated):
 - Grow the golden set (both tiers share `GOLDEN_CASES`); add cross-encoder reranking only if the golden set shows relevant chunks landing below the top-5 cut
 - Manual end-to-end testing pass with Ollama running (including `pytest -m eval`)
-
-<details>
-<summary>Historical Phase 1 checklists (superseded — kept for reference)</summary>
-
-### Phase 1 Progress
-- [x] Repo scaffold
-- [x] pyproject.toml + uv venv
-- [x] docker-compose.yml
-- [x] GitHub Actions CI (backend + frontend)
-- [x] conftest.py (lazy `require_ollama` + `require_db` fixtures)
-- [x] test_parser.py
-- [x] test_chunking.py
-- [x] test_embedding.py
-- [x] test_metadata.py
-- [x] test_retrieval.py
-- [x] test_api.py
-- [x] core/config.py
-- [x] core/database.py
-- [x] models/chunk.py (ORM) + models/schemas.py (Pydantic API models)
-- [x] connectors/base.py (SourceConnector protocol + typed constructor + disabled Google Drive stub)
-- [x] connectors/local_folder.py
-- [x] services/ingestion.py (chunk_documents, get_embeddings, IngestService)
-- [x] services/retrieval.py (namespace-aware cosine retrieval over pgvector)
-- [x] services/rag_service.py (wiki-first retrieval + raw fallback + strict refusal contract)
-- [x] services/wiki_compiler.py (LLM Wiki compile/store flow)
-- [x] services/watcher.py (opt-in polling watcher with debounced re-ingest hook)
-- [x] api/routes.py (still inlined into main.py)
-- [x] main.py (FastAPI app with /health, /ingest, /ingest/status, /wiki/*, /watcher/*, /query)
-- [x] backend/Dockerfile
-- [x] frontend/src/api/client.ts (typed fetch wrapper; health/ingest/wiki/watcher/query helpers)
-- [x] frontend/src/components/SourceCard.tsx (basename + path + `% match` badge; button when `onClick` present)
-- [x] frontend/src/components/ChatMessage.tsx (user vs assistant bubble; `react-markdown` for assistant; SourceCard grid below)
-- [x] frontend/src/components/IngestPanel.tsx (folder-path input + source-type chips + submit; spinner + success/error states)
-- [x] frontend/src/components/Phase2Controls.tsx (wiki compile + watcher controls + status polling; renamed KnowledgeBaseControls.tsx in #159)
-- [x] frontend/src/App.tsx (two-pane shell; health polling; chat list + input; loading placeholder; auto-scroll; inline error messages)
-- [x] frontend/index.html (title = "Personal Copilot")
-- [x] docker-compose.yml final (single-command startup; ARM64-aware; host Ollama)
-- [x] All tests passing (27/27 green; full suite ~70s, dominated by qwen3:14b LLM calls)
-- [x] All docs/ complete for Phase 1 (architecture, ingestion-pipeline, connectors, api, development-guide, ADRs 001–005)
-- [x] Phase 1 Definition of Done met — full RAG path works end-to-end (Ollama + pgvector + FastAPI + React); 27/27 tests green; ADRs written; README quickstart documents the four-terminal local-dev flow
-
-### Phase 1.1 UX Polish (post-ship)
-- [x] Native folder picker in `IngestPanel` (`<input type="file" webkitdirectory>`) with editable absolute-path field below
-- [x] Per-file progress callback in `IngestService.ingest_folder` (`Callable[[str, int, int], None]`, `"scanned"` sentinel)
-- [x] `_ingest_status` module-global + `GET /ingest/status` polling endpoint
-- [x] `api.ingestStatus()` + `IngestStatus` / `IngestState` types on the frontend
-- [x] Progress-bar UI with state-conditional colours, Lucide icons, 1 s polling, 10-minute safety timeout
-- [x] Comprehensive docstring + inline-comment pass across the 13 source files (commenting rule flipped in the Coding Standards section above)
-
-### Phase 2 Core Progress
-- [x] `phase-2` branch created from clean pushed `phase-1`
-- [x] SourceConnector protocol + disabled Google Drive typed stub
-- [x] `ChunkRecord.namespace` (`raw` / `wiki`) + `file_hash`
-- [x] Local dev reset script (`python -m app.core.reset_db`) + `make reset-db`
-- [x] `WikiCompiler` with fake-LLM tests and wiki namespace storage
-- [x] `RagService` with wiki-first retrieval and raw fallback
-- [x] Opt-in watcher API + sidebar controls
-- [x] `backend/Dockerfile`, `frontend/Dockerfile`, final ARM64 Compose
-- [x] README/docs/changelog/status files updated for Phase 2 core
-
-</details>
-
-Note: some checklist lines above are stale (e.g. "27/27 tests", "disabled Google Drive stub") — trust the summary at the top of this section, not the historical checklists.

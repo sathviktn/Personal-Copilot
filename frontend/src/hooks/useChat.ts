@@ -22,7 +22,8 @@
  * logged and swallowed rather than blocking the local chat experience.
  *
  * Answers stream (#167): `sendMessage` reads `POST /query/stream`, shows the
- * server's status ("searching" / "answering") until the first token, then
+ * server's status ("searching", "searching_again" when the agentic loop
+ * searches again (#171), "answering") until the first token, then
  * grows one assistant message in place as tokens arrive and replaces its
  * text with the authoritative `done` answer plus citations. The assistant
  * turn is persisted exactly once: on `done`, or on Stop with the partial
@@ -58,11 +59,8 @@ import {
   upsertAssistantMessage,
 } from "../conversationState";
 import type { Conversation, Message } from "../conversationState";
+import { errorMessage } from "../text";
 
-/** Readable text for a failed answer (ApiError already carries `detail`). */
-function errorText(err: unknown): string {
-  return err instanceof Error ? err.message : "query failed";
-}
 
 /**
  * Stream the answer, or fall back to the JSON endpoint when the stream
@@ -163,7 +161,7 @@ export interface UseChatResult {
   loading: boolean;
   /**
    * What the in-flight answer is waiting on before its first token
-   * (`searching` / `answering`), or `null` once text is streaming in or
+   * (`searching` / `searching_again` / `answering`), or `null` once text is streaming in or
    * nothing is in flight.
    */
   streamStatus: StreamStage | null;
@@ -492,8 +490,14 @@ export function useChat(): UseChatResult {
         req,
         {
           // Status only matters until text shows; later repeats are ignored.
+          // "Searching again" is held until the first token (#251): the
+          // server sends it right before a search of a few milliseconds and
+          // `answering` right after, so replacing it erased it unread.
           onStatus: (stage) => {
-            if (!text) setStreamStatus(stage);
+            if (text) return;
+            setStreamStatus((current) =>
+              current === "searching_again" && stage === "answering" ? current : stage,
+            );
           },
           onToken: (delta) => {
             text += delta;
@@ -514,9 +518,9 @@ export function useChat(): UseChatResult {
           persist(text, []);
         }
       } else if (text) {
-        patch({ content: text, streaming: false, error: errorText(err) });
+        patch({ content: text, streaming: false, error: errorMessage(err, "query failed") });
       } else {
-        patch({ content: `Error: ${errorText(err)}`, streaming: false });
+        patch({ content: `Error: ${errorMessage(err, "query failed")}`, streaming: false });
       }
     } finally {
       abortRef.current = null;

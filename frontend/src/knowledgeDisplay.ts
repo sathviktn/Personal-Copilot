@@ -15,10 +15,10 @@ const WIKI_WORDING: Record<KnowledgeWikiState, string> = {
   not_compiled: "wiki not compiled",
 };
 
-/** `1 file` / `8 files`: a count with its noun, pluralised in English. */
-export function countOf(count: number, noun: string): string {
-  return `${count} ${noun}${count === 1 ? "" : "s"}`;
-}
+/** Re-exported for the modules that already import it from here (#256: one copy, in `text.ts`). */
+import { countOf } from "./text";
+
+export { countOf };
 
 /**
  * The one-line summary, e.g. "8 files, 46 passages, wiki up to date".

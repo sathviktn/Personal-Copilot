@@ -57,11 +57,13 @@ import type { HealthResponse } from "../api/client";
 import { conversationMessageCount } from "../conversationState";
 import type { Conversation } from "../conversationState";
 import { isDarkTheme } from "../theme";
+import { countOf } from "../text";
 import { buttonClass, cx } from "./ui/styles";
 import { ActionMenu } from "./ActionMenu";
 import type { ActionMenuItem } from "./ActionMenu";
 import { HealthDot } from "./HealthDot";
 import { KnowledgeBaseControls } from "./KnowledgeBaseControls";
+import type { KnowledgeBaseDrive } from "./KnowledgeBaseControls";
 import type { ThemeMode } from "./SettingsPage";
 
 /** Main-pane views the sidebar can switch to. */
@@ -96,6 +98,8 @@ export interface SidebarProps {
   indexedSummary?: string | null;
   /** A wiki compile finished (seen by the Knowledge base panel's poll). */
   onWikiFinished?: () => void;
+  /** The shared Drive connect flow, passed on to Knowledge base; only while Drive is on. */
+  googleDrive?: KnowledgeBaseDrive;
   /** Reminders waiting on the user (due + needs review); badge hidden at 0. */
   attentionCount: number;
   /**
@@ -222,6 +226,7 @@ function SidebarColumn(props: LayoutProps) {
           onOpenIndexedFiles={props.onToggleIndexedFiles}
           indexedFilesActive={props.view === "knowledge"}
           onWikiFinished={props.onWikiFinished}
+          googleDrive={props.googleDrive}
         />
       </div>
     </div>
@@ -347,10 +352,6 @@ interface ConversationRowProps {
   onSelect: () => void;
 }
 
-/** "1 message" / "4 messages": the count with a singular or plural noun. */
-function countLabel(count: number, noun: string): string {
-  return `${count} ${noun}${count === 1 ? "" : "s"}`;
-}
 
 /** One chat: a select button and its "More options" menu, side by side. */
 function ConversationRow({
@@ -376,8 +377,8 @@ function ConversationRow({
       <button type="button" onClick={onSelect} className="min-w-0 flex-1 text-left">
         <div className="truncate">{conversation.title}</div>
         <div className={`tabular text-[11px] ${metaColour}`}>
-          {countLabel(conversationMessageCount(conversation), "message")} ·{" "}
-          {countLabel(conversation.artifacts.length, "upload")}
+          {countOf(conversationMessageCount(conversation), "message")} ·{" "}
+          {countOf(conversation.artifacts.length, "upload")}
         </div>
       </button>
       <ActionMenu

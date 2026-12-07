@@ -88,6 +88,23 @@ function allUserFacingText(): string[] {
   return [document.body.textContent ?? "", ...attrs];
 }
 
+/** `/health` with every optional integration off: the default config. */
+const HEALTH_GMAIL_OFF = {
+  status: "ok",
+  version: "test",
+  ollama: true,
+  db: true,
+  features: { gmail: false, google_drive: false },
+};
+
+/** Turn Gmail on the way the backend reports it: `features.gmail` (#256). */
+function gmailOn() {
+  vi.spyOn(api, "health").mockResolvedValue({
+    ...HEALTH_GMAIL_OFF,
+    features: { gmail: true, google_drive: false },
+  });
+}
+
 describe("App conversation async updates", () => {
   beforeEach(() => {
     installLocalStorageStub();
@@ -95,12 +112,7 @@ describe("App conversation async updates", () => {
     // The first-run guide (#207) replaces the empty chat state; these tests
     // are about the shell, so they start past it. Its own block below clears it.
     localStorage.setItem("copilot_first_run_done", "true");
-    vi.spyOn(api, "health").mockResolvedValue({
-      status: "ok",
-      version: "test",
-      ollama: true,
-      db: true,
-    });
+    vi.spyOn(api, "health").mockResolvedValue(HEALTH_GMAIL_OFF);
     // Conversation persistence is exercised in useChat.test.ts; here it
     // just needs to not hit the network.
     vi.spyOn(api, "listConversations").mockResolvedValue({
@@ -116,7 +128,8 @@ describe("App conversation async updates", () => {
     vi.spyOn(remindersApi, "listReminders").mockResolvedValue({
       reminders: [],
     });
-    // Default configuration: Gmail is off, so every /gmail route 404s.
+    // Default configuration: Gmail is off (health says so, #256), and every
+    // /gmail route would 404 if the shell asked, which it must not.
     vi.spyOn(api, "gmailStatus").mockRejectedValue(
       new ApiError("Not Found", 404, { detail: "Not Found" }),
     );
@@ -303,6 +316,7 @@ describe("App conversation async updates", () => {
       connected: true,
       reason: null,
     });
+    gmailOn();
 
     render(<App />);
     const user = userEvent.setup();
@@ -335,12 +349,14 @@ describe("App conversation async updates", () => {
     }
   });
 
-  it("hides Upcoming while Gmail is off (GET /gmail/status is 404)", async () => {
+  it("hides Upcoming and asks nothing of /gmail or /reminders while Gmail is off (#256)", async () => {
     render(<App />);
 
-    await waitFor(() => expect(api.gmailStatus).toHaveBeenCalled());
-    // Let the rejected probe settle before asserting absence.
+    await waitFor(() => expect(api.health).toHaveBeenCalled());
+    // Let the health answer settle before asserting absence.
     await act(async () => undefined);
+    expect(api.gmailStatus).not.toHaveBeenCalled();
+    expect(remindersApi.listReminders).not.toHaveBeenCalled();
     expect(
       screen.queryByRole("button", { name: /upcoming/i }),
     ).not.toBeInTheDocument();
@@ -348,6 +364,7 @@ describe("App conversation async updates", () => {
 
   it("shows Upcoming once Gmail is enabled, even before it is connected", async () => {
     vi.spyOn(api, "gmailStatus").mockResolvedValue(GMAIL_NOT_CONNECTED);
+    gmailOn();
 
     render(<App />);
 

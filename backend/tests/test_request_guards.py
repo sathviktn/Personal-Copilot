@@ -237,7 +237,7 @@ def test_admin_call_from_an_allowed_origin_reaches_the_route(
     """
     monkeypatch.setattr(settings, "admin_api_enabled", True)
     monkeypatch.setattr(settings, "admin_api_token", ADMIN_VALUE)
-    ingest_api._ingest_status.reset_running("busy")
+    ingest_api._ingest_status.reset(state="running", folder_label="busy")
 
     allowed = client.post(
         "/admin/reset", headers={"Origin": COMPOSE_ORIGIN, ADMIN_HEADER: ADMIN_VALUE}
@@ -272,8 +272,12 @@ def production_hosts(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_allowed_hosts_default() -> None:
-    """Loopback names plus the Compose service name; no test host shipped."""
-    assert DEFAULT_HOSTS == ["localhost", "127.0.0.1", "[::1]", "backend"]
+    """Loopback names only (#258); no test host and no Compose service name.
+
+    Nothing calls the API as ``backend``: nginx serves files and never
+    proxies the API, and the browser calls ``localhost:8000`` directly.
+    """
+    assert DEFAULT_HOSTS == ["localhost", "127.0.0.1", "[::1]"]
 
 
 @pytest.mark.parametrize(
@@ -284,7 +288,6 @@ def test_allowed_hosts_default() -> None:
         "127.0.0.1:8000",
         "[::1]:8000",
         "[::1]",
-        "backend:8000",
         "LOCALHOST:5175",
     ],
 )
@@ -299,7 +302,14 @@ def test_allowed_hosts_pass_on_any_port(
 
 @pytest.mark.parametrize(
     "host",
-    ["evil.example", "evil.example:8000", "localhost.evil.example", "127.0.0.2", ""],
+    [
+        "evil.example",
+        "evil.example:8000",
+        "localhost.evil.example",
+        "127.0.0.2",
+        "backend:8000",
+        "",
+    ],
 )
 def test_foreign_host_gets_400(
     client: TestClient, production_hosts: None, host: str

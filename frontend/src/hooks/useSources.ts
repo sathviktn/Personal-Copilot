@@ -14,18 +14,27 @@
  * is indexed, so the shell refreshes the Indexed files view then instead of
  * polling it. A failed sync counts too, since reconciliation may already
  * have removed deleted files before the error.
+ *
+ * Polling (#256): every 2 s only while some source is syncing, otherwise
+ * every 30 s, and not while the tab is hidden. The list is fetched once on
+ * load (the shared poller defers its first tick, so StrictMode's double
+ * mount does not fetch twice). Add and Sync wake the poller, so the new
+ * "syncing" row and the fast cadence start at once.
  */
 import { useEffect, useRef, useState } from "react";
-import { api, ApiError } from "../api/client";
+import { api } from "../api/client";
 import type {
   GoogleDriveSourceConfig,
   LocalSourceConfig,
   SourceSummary,
 } from "../api/client";
-import { startSequentialPolling } from "../polling";
+import { IDLE_POLL_INTERVAL_MS, startSequentialPolling } from "../polling";
+import type { StopPolling } from "../polling";
+import { countOf, errorMessage } from "../text";
 import type { Toast } from "./useToasts";
 
-const POLL_INTERVAL_MS = 2000;
+/** Poll interval while at least one source is syncing. */
+const SYNCING_POLL_INTERVAL_MS = 2000;
 
 /** Narrow interface returned by `useSources`. */
 export interface UseSourcesResult {
@@ -59,6 +68,9 @@ export function useSources(
   // Ref, not state: must survive across polls without itself triggering a
   // re-render, and must reflect the very latest snapshot synchronously.
   const previousStatuses = useRef(new Map<string, SourceSummary["status"]>());
+  // Read by the poller after each tick to pick the next interval.
+  const anySyncing = useRef(false);
+  const poller = useRef<StopPolling | null>(null);
   // Latest callback, read by the poll loop that captured the first render.
   const onIndexChangedRef = useRef(onIndexChanged);
   useEffect(() => {
@@ -78,13 +90,14 @@ export function useSources(
           finished = true;
           pushToast(
             row.status === "done"
-              ? `"${row.label}" finished syncing (${row.documents} file${row.documents === 1 ? "" : "s"}, ${row.chunks} chunk${row.chunks === 1 ? "" : "s"}).`
+              ? `"${row.label}" finished syncing (${countOf(row.documents, "file")}, ${countOf(row.chunks, "chunk")}).`
               : `"${row.label}" failed to sync: ${row.error ?? "unknown error"}`,
             row.status === "done" ? "success" : "error",
           );
         }
         previousStatuses.current.set(row.id, row.status);
       }
+      anySyncing.current = rows.some((row) => row.status === "syncing");
       setSources(rows);
       setError(null);
       if (finished) onIndexChangedRef.current?.();
@@ -96,8 +109,14 @@ export function useSources(
   }
 
   useEffect(() => {
-    const stop = startSequentialPolling(refresh, POLL_INTERVAL_MS);
-    return stop;
+    const stop = startSequentialPolling(refresh, () =>
+      anySyncing.current ? SYNCING_POLL_INTERVAL_MS : IDLE_POLL_INTERVAL_MS,
+    );
+    poller.current = stop;
+    return () => {
+      poller.current = null;
+      stop();
+    };
     // Runs once on mount; refresh is stable in the sense that matters here
     // (pushToast identity changes don't need to restart the poll loop).
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -109,18 +128,19 @@ export function useSources(
   ) {
     try {
       await api.createSource({ label, source });
-      await refresh();
+      // Poll now (and fast while it syncs) instead of at the idle tick.
+      poller.current?.wake();
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Could not add source");
+      setError(errorMessage(err, "Could not add source"));
     }
   }
 
   async function syncSource(id: string) {
     try {
       await api.syncSource(id);
-      await refresh();
+      poller.current?.wake();
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Could not sync source");
+      setError(errorMessage(err, "Could not sync source"));
     }
   }
 
@@ -132,9 +152,7 @@ export function useSources(
       // Removing a source drops its chunks and wiki pages (#175).
       onIndexChangedRef.current?.();
     } catch (err) {
-      setError(
-        err instanceof ApiError ? err.message : "Could not delete source",
-      );
+      setError(errorMessage(err, "Could not delete source"));
     }
   }
 

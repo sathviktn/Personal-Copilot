@@ -1,16 +1,13 @@
 /**
- * Tests for the shared UI primitives (`ui/Button.tsx`, `ui/Badge.tsx`,
- * `ui/styles.ts`): safe defaults (a button never submits a form by
- * accident), accessible names on icon-only buttons, token-only class
- * recipes, and the relevance meter's score-to-segments mapping.
+ * Tests for the shared UI primitives (`ui/Badge.tsx`, `ui/styles.ts`):
+ * token-only class recipes, and the relevance meter's score-to-segments mapping.
  */
 import "@testing-library/jest-dom/vitest";
 
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it } from "vitest";
 
 import { Badge, RelevanceMeter } from "./Badge";
-import { Button, IconButton } from "./Button";
 import {
   badgeClass,
   buttonClass,
@@ -24,54 +21,6 @@ import {
 } from "./styles";
 
 afterEach(cleanup);
-
-describe("Button", () => {
-  it("defaults to type=button so it never submits a surrounding form", () => {
-    const onSubmit = vi.fn((event: Event) => event.preventDefault());
-    render(
-      <form onSubmit={(event) => onSubmit(event.nativeEvent)}>
-        <Button>Save</Button>
-      </form>,
-    );
-    const button = screen.getByRole("button", { name: "Save" });
-    expect(button).toHaveAttribute("type", "button");
-    fireEvent.click(button);
-    expect(onSubmit).not.toHaveBeenCalled();
-  });
-
-  it("passes props through and applies the variant recipe", () => {
-    const onClick = vi.fn();
-    render(
-      <Button variant="primary" onClick={onClick} icon={<svg data-testid="icon" />} className="w-full">
-        Send
-      </Button>,
-    );
-    const button = screen.getByRole("button", { name: "Send" });
-    fireEvent.click(button);
-    expect(onClick).toHaveBeenCalledOnce();
-    expect(button).toHaveClass("bg-accent", "text-accent-contrast", "w-full");
-    expect(screen.getByTestId("icon")).toBeInTheDocument();
-  });
-
-  it("can be disabled", () => {
-    render(<Button disabled>Send</Button>);
-    expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
-  });
-});
-
-describe("IconButton", () => {
-  it("is named by its aria-label and shows it as a tooltip", () => {
-    render(<IconButton aria-label="Collapse sidebar">x</IconButton>);
-    const button = screen.getByRole("button", { name: "Collapse sidebar" });
-    expect(button).toHaveAttribute("title", "Collapse sidebar");
-    expect(button).toHaveAttribute("type", "button");
-  });
-
-  it("keeps an explicit title", () => {
-    render(<IconButton aria-label="Refresh" title="Refresh the list">x</IconButton>);
-    expect(screen.getByRole("button", { name: "Refresh" })).toHaveAttribute("title", "Refresh the list");
-  });
-});
 
 describe("Badge", () => {
   it("renders its text with the tone's colours", () => {

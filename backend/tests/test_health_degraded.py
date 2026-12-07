@@ -181,3 +181,20 @@ async def test_keyword_leg_records_fts_outcome(monkeypatch) -> None:
     await service._keyword_rows([0.0] * 768, "alpha beta", 5, None, None)
     assert health_state.hybrid_search_status() == ("ok", None)
     health_state.reset()
+
+
+@pytest.mark.parametrize("gmail", [False, True])
+@pytest.mark.parametrize("drive", [False, True])
+def test_health_reports_which_optional_features_are_on(
+    health_client, monkeypatch: pytest.MonkeyPatch, gmail: bool, drive: bool
+) -> None:
+    """``features`` tells the UI what exists, so it never polls a route that
+    404s (#256). Flags only: no credentials, paths or ids."""
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "gmail_enabled", gmail)
+    monkeypatch.setattr(settings, "google_drive_enabled", drive)
+
+    body = health_client.get("/health").json()
+
+    assert body["features"] == {"gmail": gmail, "google_drive": drive}

@@ -1,7 +1,8 @@
 /**
  * Reader for `POST /query/stream`: streamed chat answers (#167).
  *
- * The backend sends Server-Sent Events: `status` (`searching` /
+ * The backend sends Server-Sent Events: `status` (`searching`, then
+ * `searching_again` when the agentic loop searches again, then
  * `answering`) before the first token, `token` text deltas, then one
  * `done` whose payload is exactly the `QueryResponse` `POST /query` would
  * return (authoritative answer + citations), or `error` with a readable
@@ -21,8 +22,20 @@
  */
 import type { QueryRequest, QueryResponse } from "./client";
 
-/** What the server is doing before the first token. */
-export type StreamStage = "searching" | "answering";
+/**
+ * What the server is doing before the first token. `searching_again` comes
+ * from the agentic retrieval loop (#171): the first search fell short and
+ * the server is searching with a rewritten query.
+ */
+export type StreamStage = "searching" | "searching_again" | "answering";
+
+/** Every stage this client can name; anything else is ignored. */
+const STREAM_STAGES: readonly string[] = ["searching", "searching_again", "answering"];
+
+/** Narrow a `status` payload to a known stage (a newer server may add more). */
+function isStreamStage(stage: unknown): stage is StreamStage {
+  return typeof stage === "string" && STREAM_STAGES.includes(stage);
+}
 
 /** Callbacks for the incremental parts of a streamed answer. */
 export interface QueryStreamHandlers {
@@ -150,7 +163,10 @@ export async function streamQuery(
   const feed = createSseParser(({ event, data }) => {
     state.started = true;
     const payload = JSON.parse(data) as Record<string, unknown>;
-    if (event === "status") handlers.onStatus?.(payload.stage as StreamStage);
+    if (event === "status") {
+      // An unknown stage would render an empty label; skip it instead.
+      if (isStreamStage(payload.stage)) handlers.onStatus?.(payload.stage);
+    }
     else if (event === "token") handlers.onToken?.(String(payload.text ?? ""));
     else if (event === "done") state.final = payload as unknown as QueryResponse;
     else if (event === "error") state.failure = String(payload.message ?? "The answer failed.");

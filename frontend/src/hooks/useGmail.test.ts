@@ -107,6 +107,20 @@ describe("useGmail", () => {
     await waitFor(() => expect(status).toHaveBeenCalledTimes(2));
   });
 
+  it("makes no request and adds no focus listener while Gmail is off (#256)", async () => {
+    const status = vi.spyOn(api, "gmailStatus").mockResolvedValue(notConnected);
+    const listen = vi.spyOn(window, "addEventListener");
+    const { result } = renderHook(() => useGmail(vi.fn(), false));
+
+    window.dispatchEvent(new Event("focus"));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(status).not.toHaveBeenCalled();
+    expect(listen.mock.calls.some(([type]) => type === "focus")).toBe(false);
+    // The card still explains how to turn Gmail on.
+    expect(result.current.disabled).toBe(true);
+  });
+
   it("summarises a clean disconnect as success", () => {
     expect(
       disconnectToast({

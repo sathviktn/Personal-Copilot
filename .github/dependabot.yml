@@ -44,6 +44,8 @@ updates:
     commit-message:
       prefix: chore
 
+  # Workflows pin every action to a commit SHA with the release in a trailing
+  # comment (#258); Dependabot rewrites both together.
   - package-ecosystem: github-actions
     directory: /
     target-branch: develop

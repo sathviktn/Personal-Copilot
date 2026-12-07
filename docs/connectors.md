@@ -18,7 +18,7 @@ class SourceConnector(Protocol):
 Connectors must:
 - Yield LangChain `Document` instances.
 - Set `metadata["source"]` to a **logical, source-relative path** (e.g. `"about-me/bio.md"`, not the absolute filesystem path) so downstream storage stays portable across hosts.
-- Preserve any extra metadata the loader provides (e.g. `page` from PyPDFLoader).
+- Preserve any extra metadata the loader provides (e.g. the 0-indexed `page` that `PdfLoader` and `PptxLoader` set).
 
 ## Enabled connector: `LocalFolderConnector`
 
@@ -26,7 +26,7 @@ Recursively walks `root_path`, loads supported file types, and yields documents.
 
 | Behaviour | Detail |
 |---|---|
-| Supported types | `.md`/`.txt` via `TextLoader` (UTF-8); `.pdf` via `PyPDFLoader` (one `Document` per page); `.docx` via `python-docx` (paragraphs + table rows); `.pptx` via `python-pptx` (one `Document` per slide, slide number = page for citations). The set lives once in `SUPPORTED_SUFFIXES` (`connectors/local_folder.py`) and is shared by the watcher and the upload endpoint |
+| Supported types | `.md`/`.txt` via `TextLoader` (UTF-8, stdlib); `.pdf` via `PdfLoader` on `pypdf` (one `Document` per page, empty pages kept so numbering never shifts); `.docx` via `python-docx` (paragraphs + table rows); `.pptx` via `python-pptx` (one `Document` per slide, slide number = page for citations). The set lives once in `SUPPORTED_SUFFIXES` (`connectors/local_folder.py`) and is shared by the watcher and the upload endpoint. The loaders are small classes in `connectors/local_folder.py`; the LangChain community loaders were removed in #18, and a `.docx`/`.pptx` that would inflate past `MAX_UPLOAD_FILE_MB` is refused before parsing (#258) |
 | Recursion | `Path.rglob("*")` over the vault root |
 | Hidden folders | Any directory whose name starts with `.` (e.g. `.obsidian`, `.trash`, `.git`) is skipped, along with all its descendants |
 | `metadata["source"]` | Path **relative to `root_path`**, overriding the absolute path that loaders set by default |

@@ -42,8 +42,18 @@ async def test_supported_frontends_pass_cors_preflight(origin: str) -> None:
     assert response.headers["access-control-allow-origin"] == origin
 
 
-async def test_unknown_origin_is_rejected() -> None:
+@pytest.mark.parametrize(
+    "origin",
+    [
+        "http://evil.example",
+        # Vite's own default ports: another dev server there is not this app
+        # (#258). The project serves only :5175 (Vite) and :3000 (Compose).
+        "http://localhost:5173",
+        "http://127.0.0.1:5174",
+    ],
+)
+async def test_unknown_origin_is_rejected(origin: str) -> None:
     """Origins outside the allowlist get no CORS grant (allowlist, not ``*``)."""
-    response = await _preflight("http://evil.example")
+    response = await _preflight(origin)
 
     assert "access-control-allow-origin" not in response.headers

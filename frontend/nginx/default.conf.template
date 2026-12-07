@@ -7,7 +7,9 @@
 # add_header in a block that declares its own, so a location-level add_header
 # would silently strip the CSP (guarded by backend/tests/test_frontend_nginx.py).
 server {
-    listen 80;
+    # Unprivileged image (#258): a non-root nginx cannot bind below 1024.
+    # Compose publishes it on 127.0.0.1:3000.
+    listen 8080;
     server_name _;
     root /usr/share/nginx/html;
     index index.html;

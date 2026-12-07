@@ -73,6 +73,20 @@ export interface HealthResponse {
    * Optional so an older backend without the field still type-checks.
    */
   models?: ModelStatus[];
+  /**
+   * Which optional integrations the backend has switched on (#256). The shell
+   * makes no `/gmail/*`, `/reminders` or `/google-drive/*` request while the
+   * matching flag is false. Optional: an older backend reads as "all off".
+   */
+  features?: FeatureFlags;
+}
+
+/** `GET /health` `features`: optional integrations enabled on the backend. */
+export interface FeatureFlags {
+  /** `GMAIL_ENABLED`: Gmail sync, reminders and the Upcoming panel. */
+  gmail: boolean;
+  /** `GOOGLE_DRIVE_ENABLED`: the experimental Drive connector. */
+  google_drive: boolean;
 }
 
 /** One captured background-job failure, as reported by `/health`. */

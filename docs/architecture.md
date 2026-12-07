@@ -2,20 +2,22 @@
 
 Personal Copilot is a local-first retrieval-augmented generation system, deliberately built as one modular monolith (FastAPI + Postgres/pgvector + Ollama), not microservices — see [ADR-007](adr/adr-007-descoping.md) for why that's the right call at solo, single-user scale.
 
-## Phase 2 Core Flow
+## Core Flow
 
 ```text
 workspace/
-  -> SourceConnector / LocalFolderConnector
-  -> Markdown/PDF loaders
+  -> LocalFolderConnector (or the experimental Drive connector)
+  -> hand-rolled loaders: text, pypdf, python-docx, python-pptx (#18)
   -> chunk_documents()
   -> OllamaEmbeddings(nomic-embed-text)
   -> ChunkRecord(namespace="raw") rows in PostgreSQL + pgvector
   -> WikiCompiler (manual via POST /wiki/compile; debounced auto-compile when WIKI_AUTO_COMPILE_ENABLED=true)
   -> ChunkRecord(namespace="wiki") rows in PostgreSQL + pgvector
   -> hybrid retrieval: pgvector cosine + Postgres full-text, RRF-fused
-  -> RagService wiki-first/raw-fallback routing (optional HyDE probe)
-  -> ChatOllama(qwen3:14b) with strict grounding prompt
+  -> RagService wiki-first/raw-fallback routing (optional HyDE probe;
+     optional agentic check → search again with a rewritten query, #171)
+  -> ChatOllama(qwen3:14b) with strict grounding prompt; passages fenced as
+     untrusted data and the rules restated after them (#252)
   -> FastAPI QueryResponse (POST /query), or the same answer as
      Server-Sent Events (POST /query/stream: status → tokens → done),
      with a refusal gate so a refusal is never streamed in part (#167)
@@ -37,6 +39,22 @@ watcher's poll loop.
 The proactive layer (Phase 3, M5) reuses the same primitives: three
 `SingletonTask`s own the Gmail poll loop, the manual sync and the reminder
 scheduler. It is described in its own section below.
+
+The MCP server (#172, opt-in) is a second front door to the same services,
+not a second pipeline: `app/mcp_server.py` runs as its own stdio process,
+started by the MCP client, and registers three read-only tools from
+`app/services/mcp_tools.py`, which call `RetrievalService.retrieve` (search),
+`RagService.query` (ask, so routing, the refusal contract and answer traces
+are those of `POST /query`) and the `GET /sources` route function (list
+sources). It reads the same settings and database as the API.
+
+```text
+MCP client (Claude Desktop / Claude Code)
+  -> stdin/stdout (no port)
+  -> app.mcp_server (MCPServer, off unless MCP_SERVER_ENABLED)
+  -> KnowledgeTools: search_documents | ask_documents | list_sources
+  -> RetrievalService | RagService | GET /sources route  -> Postgres / Ollama
+```
 
 ## Proactive Layer (Phase 3 / M5)
 
@@ -117,6 +135,9 @@ manual end-to-end walkthrough is [demo-gmail-reminders.md](demo-gmail-reminders.
 - **Grounding over fluency:** the assistant refuses unsupported questions instead of filling gaps with model knowledge.
 - **Namespace separation:** raw and wiki chunks share one table but are separated by `namespace`, which keeps retrieval reusable and migration to a future vector store simple.
 - **Every answer leaves a trace (#184):** `RagService` records one `answer_traces` row per question in the code path `/query` and `/query/stream` share: tiers tried, passage *references* (never text) with score, fused rank and cited, the outcome, and stage timings. It is written in the background so it can never fail or delay an answer, pruned after `TRACE_RETENTION_DAYS`, and read only through `/admin/traces`. It is the instrument for the answer-quality work (#168–#170).
+- **Every prompt's passages fit the context window (#254):** Ollama does not refuse an oversized prompt, it cuts it (measured: 100 passages at `LLM_NUM_CTX=8192`, about 48,000 characters, were evaluated as 4,098 tokens, so most of the context and the rules were lost). Each tier's context is cut to a character budget derived from `LLM_NUM_CTX` minus reserves for the answer and the fixed instructions and the actual question and chat context (`prompt_fence.passage_budget_chars`), keeping the best-scored passages in their order (`fit_to_context`; the best one is always kept). With the default modes this never bites (High sends 20 passages, about 9,000 characters, against about 20,000 at 8192); it bounds `POST /query` with `top_k` 50 and the agentic loop's merged context.
+- **Agentic retrieval is bounded and off by default (#171):** with `AGENTIC_RETRIEVAL_ENABLED`, before a tier's passages go to the answer model the chat model judges them in one JSON-schema call (`app/services/agentic_retrieval.py`: sufficient, what is missing, a search query). If they fall short, the same tier is searched with that query and the new passages are added; the answer is then written as before, so the refusal sentence and the citation rule are untouched. Hard caps: `AGENTIC_MAX_ROUNDS` searches per question (default 2) and `AGENTIC_TIME_BUDGET_SECONDS` (default 30) for checks and searches together, one budget shared across tiers (the check runs under `asyncio.wait_for` with the time left, and so does the search again, #254); a tier's context never grows past twice the mode's top-k; a failed, late or useless check just ends the loop. A failed check is logged as its exception type only, never the model's reply or a traceback, since a schema failure's message quotes the raw reply (#254). It runs in Medium and High only (`AGENTIC_RETRIEVAL_MODES`), lives in the tier walk `/query` and `/query/stream` share, streams a `searching_again` status, and records every check as a round on its tier in the answer trace: verdict, timings, passage references and the query as a length and hash, never model-written text (#254). The check sees passages through the same fences as the answer (`app/services/prompt_fence.py`) and uses the chat model's settings, so Ollama never reloads. Measured in `docs/evaluation.md`.
+- **Other assistants get a read-only, opt-in door (#172):** the MCP server is stdio only (no listener, so no new network surface), off by default, and exposes exactly three read-only tools that reuse the existing retrieval and answer services. Its one privacy cost is stated where it is enabled: a cloud assistant as the client receives the passages it asks for ([mcp.md](mcp.md), [security.md](security.md#10-mcp-server-172)).
 - **Chats persist, memory doesn't get clever:** conversations are plain CRUD rows in Postgres, not LLM-managed memory — see docs/research.md's MemGPT entry for why that restraint matters on a local 14B model.
 
 ## Tech Stack — ADR Summary Table
@@ -126,14 +147,14 @@ manual end-to-end walkthrough is [demo-gmail-reminders.md](demo-gmail-reminders.
 | 001 | Backend language | Python 3.11 | 3.12, Node.js, Go | Best library compat for LangChain, FastAPI, pgvector in 2026 |
 | 002 | Package manager | uv | pip, poetry, conda | 100x faster than pip; lockfile for reproducible installs |
 | 003 | Web framework | FastAPI | Flask, Django, Express | Async-native; built-in Pydantic v2 validation; auto-docs |
-| 004 | LLM orchestration | LangChain v0.3+ | LlamaIndex, Haystack, raw SDK | Ready-made RAG building blocks; best connector ecosystem |
+| 004 | LLM orchestration | LangChain 1.x, used narrowly: `langchain-core`, `langchain-ollama`, `langchain-text-splitters` | LlamaIndex, Haystack, raw SDK | The text splitter and the Ollama clients are worth borrowing; loaders are hand-rolled (#18) and retrieval is hand-written SQL ([ADR-003](adr/adr-003-langchain-scoped.md)) |
 | 005 | Local model runner | Ollama (MLX) | OpenAI API, HuggingFace, LM Studio | Runs on M5 GPU; zero cost; 100% private; easy model swap |
-| 006 | Embedding model | Nomic Embed v2 | OpenAI text-embedding-3-small, BGE-M3 | Free, local, top-10 MTEB quality, 8K context, runs on CPU |
+| 006 | Embedding model | `nomic-embed-text` (v1.5, 768-dim) via Ollama | OpenAI text-embedding-3-small, BGE-M3 | Free, local, strong MTEB quality; the `vector(768)` column is tied to it ([ADR-004](adr/adr-004-ollama-local.md)) |
 | 007 | LLM (generation) | qwen3:14b | llama3.3, gemma3, gpt-4o-mini | Best instruction-following + reasoning locally on 24GB M5 |
 | 008 | Vector store | pgvector (Postgres) | Qdrant, Pinecone, ChromaDB | One DB for everything; SQL joins; typed metadata columns |
 | 009 | Frontend | React + TypeScript + Vite | Streamlit, Gradio, Vue, Next.js | Production-grade; AU market standard; type-safe |
 | 010 | Containers | Docker + Compose (ARM64) | Manual install, Podman, Kubernetes | One-command setup; identical env on any machine; native M5; K8s/Terraform deliberately descoped (ADR-007) |
-| 013 | CI/CD | GitHub Actions | CircleCI, Jenkins, GitLab CI | Free for public repos; native GitHub integration; badges |
+| 013 | CI/CD | GitHub Actions | CircleCI, Jenkins, GitLab CI | Native GitHub integration. Test workflows run once per promotion PR (`phase-N` → `develop` → `main`); the security scan runs on every PR and weekly; issue PRs into a phase branch are gated by the full local checks (#213, #215, #220) |
 | 014 | Testing | Pytest + small DeepEval golden set | unittest, RAGAS, manual | TDD discipline + lightweight LLM-as-judge eval |
 
 (Old rows 011 — Kubernetes and 012 — Terraform were removed when the roadmap

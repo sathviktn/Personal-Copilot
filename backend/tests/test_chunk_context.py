@@ -232,7 +232,7 @@ async def test_ollama_call_uses_shared_settings(
         async def ainvoke(self, messages: Any) -> Any:
             return type("R", (), {"content": _reply("x.")})()
 
-    monkeypatch.setattr(cc, "ChatOllama", RecordingChat)
+    monkeypatch.setattr("app.services.chat_model.ChatOllama", RecordingChat)
     monkeypatch.setattr(settings, "llm_num_ctx", 12288)
 
     reply = await cc.OllamaContextLLM().generate("sys", "user")

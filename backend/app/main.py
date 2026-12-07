@@ -34,6 +34,7 @@ from app.api import (
 from app.api.ingest import _cleanup_orphan_upload_dirs
 from app.core.config import APP_VERSION, settings
 from app.core.database import engine, init_db
+from app.core.log_config import configure_logging
 from app.core.request_guards import (
     HostGuardMiddleware,
     OriginGuardMiddleware,
@@ -53,6 +54,7 @@ async def lifespan(app: FastAPI):
     client and DB engine are closed on shutdown so reloads and tests do
     not leak sockets.
     """
+    configure_logging(settings.log_level)  # LOG_LEVEL (#255)
     await _cleanup_orphan_upload_dirs()
     try:
         await init_db()

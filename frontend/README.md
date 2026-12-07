@@ -22,15 +22,22 @@ and [`docs/development-guide.md`](../docs/development-guide.md).
 - **Unit/component (Vitest + Testing Library):** colocated as
   `src/**/*.test.ts(x)`. They stub `api.*` with `vi.spyOn`, so no backend
   is needed.
-- **E2E smoke (Playwright, Chromium only):** `e2e/ingest-ask-cite.e2e.ts`
-  drives the real app in a browser: upload a file through the composer's
-  ingest menu, wait for ingest to finish, ask a question, and check that the
-  answer and its `% match` citation card render. The query body must also
-  be scoped to the uploaded file (`artifact_files`).
+- **Browser tests (Playwright, Chromium only):** `e2e/*.e2e.ts` drive the
+  real React app in a browser:
+
+  | Spec | What it proves |
+  |---|---|
+  | `ingest-ask-cite.e2e.ts` | Upload a file through the composer, wait for ingest, ask, see the answer and its `% match` citation card; the query is scoped to the uploaded file (`artifact_files`) |
+  | `narrow-viewports.e2e.ts` | The same flow at tablet and phone widths (#159) |
+  | `first-run.e2e.ts` | Empty app → first cited answer through the first-run guide, both themes (#207) |
+  | `indexed-files.e2e.ts` | The Indexed files view at tablet and phone widths, both themes (#183) |
+  | `sidebar.e2e.ts` | Collapsible rail survives a reload; a row menu at the bottom of a long chat list opens fully on screen; the drawer below `lg`; deleting the active chat (#186, #188) |
+  | `answer-markdown.e2e.ts` | Document-supplied Markdown renders with no remote image fetch and with link hosts visible (#253) |
+  | `idle-network.e2e.ts` | With Gmail off: no `/gmail` or `/reminders` request, one `/sources` request on load, nothing more until the 30 s tick (#256) |
 
   The backend is stubbed at the HTTP boundary by `e2e/fakeBackend.ts`, which
   uses `page.route`. So the test needs **no FastAPI, Postgres, or Ollama**,
-  it is deterministic, and it runs in about 10 s. This was a deliberate
+  it is deterministic, and the whole suite runs in about 15 s. This was a deliberate
   choice: stubbing only the LLM and embeddings would need a test hook in the
   backend and a live database. Retrieval quality and the refusal contract are
   already covered by the backend pytest suite and the golden-set eval

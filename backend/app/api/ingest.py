@@ -103,10 +103,6 @@ class IngestStatusStore(StatusStore):
             }
         )
 
-    def reset_running(self, folder_label: str | None = None) -> None:
-        """Force-start a new job, clearing artifacts from the previous one."""
-        self.reset(state="running", folder_label=folder_label)
-
     def start_running(self, folder_label: str | None = None) -> bool:
         """Start a job only if no other ingest is currently running."""
         with self._lock:
@@ -189,49 +185,30 @@ def _on_progress(file_path: str, done: int, total: int) -> None:
     _ingest_status.mark_progress(done, total)
 
 
-async def _dispatch_ingest(
-    req_or_folder: IngestRequest | str, source_type: str | None
-) -> tuple[dict, str | None]:
-    """Run the right ingest for a typed request or a legacy folder path.
+async def _dispatch_ingest(req: IngestRequest) -> tuple[dict, str | None]:
+    """Run the ingest for a typed request.
 
     Returns:
         ``(service result, folder to watch afterwards or None)`` — only
         local-folder ingests get a watcher.
     """
-    if isinstance(req_or_folder, IngestRequest):
-        result = await IngestService().ingest_source(
-            req_or_folder.source,
-            progress=_on_progress,
-        )
-        if isinstance(req_or_folder.source, LocalSourceConfig):
-            return result, req_or_folder.source.folder_path
-        return result, None
-    result = await IngestService().ingest_folder(
-        req_or_folder,
-        source_type or "local",
-        progress=_on_progress,
-    )
-    return result, req_or_folder if (source_type or "local") == "local" else None
+    result = await IngestService().ingest_source(req.source, progress=_on_progress)
+    if isinstance(req.source, LocalSourceConfig):
+        return result, req.source.folder_path
+    return result, None
 
 
-async def _run_ingest(
-    req_or_folder: IngestRequest | str,
-    source_type: str | None = None,
-) -> None:
-    """Background-task wrapper around :meth:`IngestService.ingest_folder`.
+async def _run_ingest(req: IngestRequest) -> None:
+    """Background-task wrapper around :meth:`IngestService.ingest_source`.
 
     Maintains the process-local status store end-to-end. The wrapper is
     what FastAPI schedules via ``BackgroundTasks``; the actual business
     logic stays in :class:`~app.services.ingestion.IngestService` so
     tests can drive it without an HTTP boundary.
     """
-    log_target: object = (
-        req_or_folder.source
-        if isinstance(req_or_folder, IngestRequest)
-        else req_or_folder
-    )
+    log_target = req.source
     try:
-        result, watched_folder = await _dispatch_ingest(req_or_folder, source_type)
+        result, watched_folder = await _dispatch_ingest(req)
         _ingest_status.complete(result)
         if watched_folder is not None:
             watcher._ensure_watcher_for_folder(watched_folder)

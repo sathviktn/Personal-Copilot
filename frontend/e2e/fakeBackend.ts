@@ -235,6 +235,9 @@ export async function installFakeBackend(
               { role: "embedding", name: "nomic-embed-text", present: true },
               { role: "chat", name: "qwen3:14b", present: true },
             ],
+            // Default config (#256): Gmail and Drive off, so the UI must not
+            // call /gmail/* or /reminders at all.
+            features: { gmail: false, google_drive: false },
           });
         case "GET /wiki/status":
           return json(route, { state: "idle", pages: 0, chunks: 0, last_compiled_at: null, error: null });

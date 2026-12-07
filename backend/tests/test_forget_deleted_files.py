@@ -24,8 +24,12 @@ import pytest
 import pytest_asyncio
 from fastapi.testclient import TestClient
 from langchain_core.documents import Document
+from langchain_core.messages import BaseMessage
 
 from tests.eval.test_golden_set_fast import HashEmbeddings
+
+# monkeypatch targets: the production wiring builds these (#255).
+ANSWERER_TARGET = "app.services.rag_service.OllamaAnswerer"
 
 GYM_PLAN = "Current squat working weight is 92.5 kg for five sets of five."
 BIO = "Sat builds Personal Copilot, a local-first assistant."
@@ -236,10 +240,11 @@ async def test_reconcile_never_touches_chunks_without_a_source(
 
 
 class _EchoWikiLLM:
-    """Wiki LLM stand-in: the page body is the prompt's raw content."""
+    """Wiki LLM stand-in: the page body is the fenced document's raw content."""
 
-    async def ainvoke(self, prompt: str) -> str:
-        return prompt.rsplit("\n\n", 1)[-1]
+    async def ainvoke(self, messages: list[BaseMessage]) -> str:
+        fenced = str(messages[-1].content)
+        return fenced.split(">\n", 2)[2].rsplit("\n</document>", 1)[0]
 
 
 async def _compile_wiki() -> None:
@@ -526,11 +531,10 @@ async def test_deleted_file_is_no_longer_answerable(
     client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """After delete + sync, the only-that-file question gets the refusal."""
-    import app.api.query as query_module
     import app.services.retrieval as retrieval_module
     from app.services.rag_service import REFUSAL
 
-    monkeypatch.setattr(query_module, "OllamaAnswerer", _GymAnswerer)
+    monkeypatch.setattr(ANSWERER_TARGET, _GymAnswerer)
     monkeypatch.setattr(
         retrieval_module, "_get_embeddings_for_running_loop", lambda: HashEmbeddings()
     )

@@ -17,6 +17,7 @@ from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from pydantic import (
+    AfterValidator,
     AwareDatetime,
     BaseModel,
     ConfigDict,
@@ -25,6 +26,22 @@ from pydantic import (
     field_validator,
     model_validator,
 )
+
+
+def reject_nul(value: str) -> str:
+    """Refuse U+0000 in text that may be stored in Postgres (#258).
+
+    Postgres ``text`` cannot hold a NUL byte: the INSERT fails, so a trace
+    or chat message carrying one would be lost after the answer was sent.
+    No user types a NUL, so refusing it with a 422 loses nothing.
+    """
+    if "\x00" in value:
+        raise ValueError("must not contain a NUL character")
+    return value
+
+
+#: Request text that is stored, or may be: refuses NUL at the boundary.
+NulFreeStr = Annotated[str, AfterValidator(reject_nul)]
 
 
 class LocalSourceConfig(BaseModel):
@@ -52,41 +69,23 @@ class IngestRequest(BaseModel):
 
     source: SourceConfig
 
-    @model_validator(mode="before")
-    @classmethod
-    def coerce_legacy_local_payload(cls, data):
-        """Keep legacy `{folder_path, source_type}` clients working."""
-        if isinstance(data, dict) and "source" not in data and "folder_path" in data:
-            source_type = data.get("source_type", "local")
-            if source_type == "local":
-                data = {
-                    **data,
-                    "source": {"type": "local", "folder_path": data["folder_path"]},
-                }
-        return data
-
 
 class QueryRequest(BaseModel):
     """Body of ``POST /query``."""
 
     # The user's natural-language question. Context-window limits are
     # enforced implicitly by retrieval.
-    question: str = Field(min_length=1)
+    question: NulFreeStr = Field(min_length=1)
 
     # Retrieval depth mode. Phase 2 still sends this through RagService,
     # which maps it to top-k/context-window behavior internally.
     mode: Literal["fast", "medium", "high"] = "medium"
 
-    # Explicit top_k override kept for API backwards compatibility and
-    # test fixtures. When ``mode`` is set the per-mode default takes
-    # precedence; this field is only honoured if mode is omitted entirely.
-    top_k: int = Field(default=10, ge=1, le=50)
-
     # Recent chat/artifact hints from the frontend. These are used only
     # to improve retrieval for vague follow-ups like "who is that person?";
     # final answers must still come from retrieved document chunks.
-    conversation_context: str | None = None
-    artifact_files: list[str] = Field(default_factory=list)
+    conversation_context: NulFreeStr | None = None
+    artifact_files: list[NulFreeStr] = Field(default_factory=list)
 
     @field_validator("question")
     @classmethod
@@ -180,6 +179,17 @@ class ModelStatus(BaseModel):
     present: bool | None
 
 
+class FeatureFlags(BaseModel):
+    """Optional features that are switched on (#256).
+
+    The UI reads these from ``/health`` so it never polls a route that
+    404s because its feature is off. Flags only: no credentials or paths.
+    """
+
+    gmail: bool = False
+    google_drive: bool = False
+
+
 class HealthResponse(BaseModel):
     """Body of ``GET /health``.
 
@@ -215,12 +225,14 @@ class HealthResponse(BaseModel):
     last_background_error: BackgroundErrorInfo | None = None
     degraded: bool = False
     models: list[ModelStatus] = Field(default_factory=list)
+    # Which optional features exist on this server (#256).
+    features: FeatureFlags = Field(default_factory=FeatureFlags)
 
 
 class SourceCreateRequest(BaseModel):
     """Body of ``POST /sources``: a durable, named connection to add."""
 
-    label: str = Field(min_length=1, max_length=255)
+    label: NulFreeStr = Field(min_length=1, max_length=255)
     source: SourceConfig
 
 
@@ -251,7 +263,7 @@ class ConversationCreateRequest(BaseModel):
 
     # Optional explicit title; untitled chats get "New chat" and are
     # auto-titled from the first user message.
-    title: str | None = None
+    title: NulFreeStr | None = None
 
 
 class MessageCreateRequest(BaseModel):
@@ -260,7 +272,7 @@ class MessageCreateRequest(BaseModel):
     # Only end-user-visible turns are persisted; system prompts are
     # rebuilt per query and never stored.
     role: Literal["user", "assistant"]
-    content: str = Field(min_length=1)
+    content: NulFreeStr = Field(min_length=1)
     sources: list[QuerySource] = Field(default_factory=list)
     # The ``trace_id`` the answer came back with (#184). On an assistant
     # message it links that trace to this message and its conversation, so
@@ -767,13 +779,51 @@ TraceTierName = Literal["artifact", "wiki", "raw"]
 TraceTierResult = Literal["empty", "refused", "answered", "unfinished"]
 
 
+#: The agentic check's verdict on one round (#171): ``sufficient`` or
+#: ``insufficient`` from the model, ``failed`` when its reply was unusable or
+#: the call raised, ``timeout`` when ``AGENTIC_TIME_BUDGET_SECONDS`` ran out.
+TraceVerdict = Literal["sufficient", "insufficient", "failed", "timeout"]
+
+
+class TraceRound(BaseModel):
+    """One agentic check of a tier's passages and what followed it (#171).
+
+    Stored inside its tier in the ``tiers`` JSONB column, so traces written
+    before #171 (no rounds) still read back.
+
+    References only (#254), like the rest of the trace: the model's
+    "what is missing" sentence is not kept, and the query it wrote is kept
+    as a length and a short hash, never as text. Both are written by the
+    model while reading the passages and can restate document content. The
+    fingerprint still shows whether a search happened, roughly how long the
+    query was, and whether two rounds searched the same thing.
+    """
+
+    # The round whose passages were judged; round 1 is the ordinary search.
+    round: int
+    verdict: TraceVerdict
+    # Characters in the query searched next, after cleaning; ``None`` if no
+    # search followed.
+    search_query_chars: int | None = None
+    # First 12 hex digits of that query's SHA-256; ``None`` if no search.
+    search_query_hash: str | None = None
+    # The search after this check was cut off by AGENTIC_TIME_BUDGET_SECONDS.
+    search_timed_out: bool = False
+    # Passages that search added that the context did not have yet.
+    added_passages: int = 0
+    # Wall-clock time of the check call.
+    check_ms: float
+
+
 class TraceTier(BaseModel):
     """One routing tier that was retrieved for a question, and what it did."""
 
     tier: TraceTierName
-    # Passages it retrieved; 0 means the tier was empty and skipped.
+    # Passages it retrieved, over every round; 0 means the tier was empty.
     passages: int
     result: TraceTierResult
+    # Agentic checks run on this tier, in order (#171); empty when off.
+    rounds: list[TraceRound] = Field(default_factory=list)
 
 
 class TracePassage(BaseModel):
@@ -797,6 +847,8 @@ class TracePassage(BaseModel):
     rank: int
     # Whether the passage's file is among the answer's citations.
     cited: bool
+    # The agentic round whose search found it (#171); 1 = the first search.
+    round: int = 1
 
 
 class TraceTimings(BaseModel):

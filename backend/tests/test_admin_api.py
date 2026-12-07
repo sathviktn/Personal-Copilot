@@ -602,8 +602,12 @@ async def test_one_trace_returns_the_full_record(
     assert body["id"] == str(newest.id)
     assert body["conversation_id"] == str(chat.id)
     assert body["message_id"] == str(chat.messages[0].id)
-    assert body["tiers"] == [{"tier": "raw", "passages": 1, "result": "answered"}]
+    # Rows stored before #171 have no rounds; they read back as an empty list.
+    assert body["tiers"] == [
+        {"tier": "raw", "passages": 1, "result": "answered", "rounds": []}
+    ]
     assert body["passages"][0]["file_path"] == "notes/a.md"
+    assert body["passages"][0]["round"] == 1
     assert body["timings"] == {
         "hyde_ms": None,
         "embed_ms": 10.0,

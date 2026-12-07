@@ -21,10 +21,13 @@ from test_google_drive_auth import FakeGoogleDriveHttpClient
 
 import app.api.health as health_api
 import app.api.ingest as ingest_api
-import app.api.query as query_api
 import app.api.watcher as watcher_api
 import app.api.wiki as wiki_api
 from app.core.jobs import SingletonTask
+
+# monkeypatch targets: the production wiring builds these (#255).
+RETRIEVAL_TARGET = "app.services.rag_service.RetrievalService"
+CHAT_MODEL_TARGET = "app.services.chat_model.ChatOllama"
 
 
 class FakeEmbeddings:
@@ -355,29 +358,6 @@ async def test_lifespan_removes_orphan_upload_temp_dirs(
         assert unrelated.exists()
 
 
-def test_ingest_endpoint_accepts_folder(
-    require_db,
-    client: TestClient,
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-) -> None:
-    """POST /ingest returns {'status': 'started'} (work happens in background)."""
-    import app.services.ingestion as ingestion_module
-
-    monkeypatch.setattr(ingestion_module, "get_embeddings", lambda: FakeEmbeddings())
-    vault = tmp_path / "ingest-corpus"
-    vault.mkdir()
-    (vault / "notes.md").write_text(
-        "# Notes\n\nSat works on local RAG.",
-        encoding="utf-8",
-    )
-
-    resp = client.post("/ingest", json={"folder_path": str(vault)})
-
-    assert resp.status_code in (200, 202)
-    assert resp.json().get("status") == "started"
-
-
 def test_ingest_endpoint_accepts_typed_local_source(
     require_db,
     client: TestClient,
@@ -700,7 +680,7 @@ def test_system_prompt_for_fast_mode_includes_style() -> None:
 def test_reset_ingest_status_sets_running_state() -> None:
     """Compatibility reset helper should still delegate to the status store."""
 
-    ingest_api._ingest_status.reset_running("manual")
+    ingest_api._ingest_status.reset(state="running", folder_label="manual")
 
     snapshot = ingest_api._ingest_status.snapshot()
     assert snapshot["state"] == "running"
@@ -711,7 +691,7 @@ def test_reset_ingest_status_sets_running_state() -> None:
 def test_progress_with_zero_total_does_not_divide() -> None:
     """Progress callbacks may report zero files without changing percent math."""
 
-    ingest_api._ingest_status.reset_running("manual")
+    ingest_api._ingest_status.reset(state="running", folder_label="manual")
     ingest_api._on_progress("empty.md", 0, 0)
 
     snapshot = ingest_api._ingest_status.snapshot()
@@ -723,7 +703,7 @@ def test_progress_with_zero_total_does_not_divide() -> None:
 def test_progress_with_positive_total_updates_percent() -> None:
     """Normal progress events should map into the 5-95 percent band."""
 
-    ingest_api._ingest_status.reset_running("manual")
+    ingest_api._ingest_status.reset(state="running", folder_label="manual")
     ingest_api._on_progress("notes.md", 1, 2)
 
     snapshot = ingest_api._ingest_status.snapshot()
@@ -848,6 +828,15 @@ async def test_lifespan_initializes_database(monkeypatch: pytest.MonkeyPatch) ->
     assert calls == ["init", "inside"]
 
 
+def _local_request(folder_path: str):
+    """A typed local-folder ``POST /ingest`` body."""
+    from app.models.schemas import IngestRequest
+
+    return IngestRequest.model_validate(
+        {"source": {"type": "local", "folder_path": folder_path}}
+    )
+
+
 @pytest.mark.asyncio
 async def test_run_ingest_updates_done_status(monkeypatch: pytest.MonkeyPatch) -> None:
     """Background folder ingest should mark the status store done on success."""
@@ -856,7 +845,7 @@ async def test_run_ingest_updates_done_status(monkeypatch: pytest.MonkeyPatch) -
     started_watchers: list[str] = []
 
     class FakeIngestService:
-        async def ingest_folder(self, folder_path, source_type, progress):
+        async def ingest_source(self, source, progress):
             progress("scanned", 0, 1)
             return {"documents": 1, "chunks": 2, "files": [{"file_path": "a.md"}]}
 
@@ -871,9 +860,9 @@ async def test_run_ingest_updates_done_status(monkeypatch: pytest.MonkeyPatch) -
         "_ensure_watcher_for_folder",
         lambda folder_path: started_watchers.append(folder_path),
     )
-    ingest_api._ingest_status.reset_running("manual")
+    ingest_api._ingest_status.reset(state="running", folder_label="manual")
 
-    await ingest_api._run_ingest("/tmp/vault", "local")
+    await ingest_api._run_ingest(_local_request("/tmp/vault"))
 
     snapshot = ingest_api._ingest_status.snapshot()
     assert snapshot["state"] == "done"
@@ -889,13 +878,13 @@ async def test_run_ingest_records_background_failure(
     """Background folder ingest exceptions should surface through status."""
 
     class BrokenIngestService:
-        async def ingest_folder(self, folder_path, source_type, progress):
+        async def ingest_source(self, source, progress):
             raise RuntimeError("ingest failed")
 
     monkeypatch.setattr(ingest_api, "IngestService", BrokenIngestService)
-    ingest_api._ingest_status.reset_running("manual")
+    ingest_api._ingest_status.reset(state="running", folder_label="manual")
 
-    await ingest_api._run_ingest("/tmp/vault", "local")
+    await ingest_api._run_ingest(_local_request("/tmp/vault"))
 
     snapshot = ingest_api._ingest_status.snapshot()
     assert snapshot["state"] == "error"
@@ -1133,7 +1122,7 @@ async def test_run_uploaded_ingest_cleans_temp_and_records_result(
     temp_root = tmp_path / "upload"
     temp_root.mkdir()
     monkeypatch.setattr(ingest_api, "IngestService", FakeIngestService)
-    ingest_api._ingest_status.reset_running("upload")
+    ingest_api._ingest_status.reset(state="running", folder_label="upload")
 
     await ingest_api._run_uploaded_ingest(str(temp_root), "upload", [])
 
@@ -1157,7 +1146,7 @@ async def test_run_uploaded_ingest_records_failure_and_cleans_temp(
     temp_root = tmp_path / "upload"
     temp_root.mkdir()
     monkeypatch.setattr(ingest_api, "IngestService", BrokenIngestService)
-    ingest_api._ingest_status.reset_running("upload")
+    ingest_api._ingest_status.reset(state="running", folder_label="upload")
 
     await ingest_api._run_uploaded_ingest(str(temp_root), "upload", [])
 
@@ -1170,7 +1159,6 @@ async def test_run_uploaded_ingest_records_failure_and_cleans_temp(
 @pytest.mark.asyncio
 async def test_ingest_initializes_status_before_background_task() -> None:
     """Polling immediately after POST /ingest should see the new running job."""
-    from app.models.schemas import IngestRequest
 
     ingest_api._ingest_status.complete(
         {"documents": 2, "chunks": 4, "files": [{"file_path": "old.md"}]}
@@ -1178,7 +1166,7 @@ async def test_ingest_initializes_status_before_background_task() -> None:
     background = FakeBackgroundTasks()
 
     resp = await ingest_api.ingest(
-        IngestRequest(folder_path="/tmp/new-vault"),
+        _local_request("/tmp/new-vault"),
         background,
     )
 
@@ -1242,13 +1230,12 @@ async def test_ingest_rejects_google_drive_when_disabled(
 @pytest.mark.asyncio
 async def test_ingest_rejects_concurrent_job() -> None:
     """A second folder ingest must not start while one is already running."""
-    from app.models.schemas import IngestRequest
 
-    ingest_api._ingest_status.reset_running("active")
+    ingest_api._ingest_status.reset(state="running", folder_label="active")
 
     with pytest.raises(HTTPException) as exc_info:
         await ingest_api.ingest(
-            IngestRequest(folder_path="/tmp/new-vault"),
+            _local_request("/tmp/new-vault"),
             FakeBackgroundTasks(),
         )
 
@@ -1414,7 +1401,7 @@ def test_ingest_upload_does_not_mislabel_other_value_errors(
 async def test_ingest_upload_rejects_concurrent_job() -> None:
     """Folder uploads share the same single active ingest slot."""
 
-    ingest_api._ingest_status.reset_running("active")
+    ingest_api._ingest_status.reset(state="running", folder_label="active")
 
     with pytest.raises(HTTPException) as exc_info:
         await ingest_api.ingest_upload(
@@ -1455,7 +1442,8 @@ def test_safe_relative_path_normalizes_windows_separators() -> None:
 
 
 def test_cors_allows_localhost_and_loopback_dev_origins() -> None:
-    """Vite dev ports and the compose frontend (:3000), via localhost or 127.0.0.1."""
+    """The two frontends the project serves, via localhost or 127.0.0.1 (#258):
+    Vite dev (:5175) and the Compose nginx build (:3000)."""
     from starlette.middleware.cors import CORSMiddleware
 
     import app.main as main_module
@@ -1470,10 +1458,6 @@ def test_cors_allows_localhost_and_loopback_dev_origins() -> None:
     assert set(main_module.settings.cors_origins) == {
         "http://localhost:5175",
         "http://127.0.0.1:5175",
-        "http://localhost:5173",
-        "http://localhost:5174",
-        "http://127.0.0.1:5173",
-        "http://127.0.0.1:5174",
         "http://localhost:3000",
         "http://127.0.0.1:3000",
     }
@@ -1517,9 +1501,7 @@ def test_query_endpoint_returns_answer(
     require_ollama, seeded_db, client: TestClient
 ) -> None:
     """POST /query returns an answer string and source citations."""
-    resp = client.post(
-        "/query", json={"question": "What are Sat's skills?", "top_k": 5}
-    )
+    resp = client.post("/query", json={"question": "What are Sat's skills?"})
 
     assert resp.status_code == 200
     body = resp.json()
@@ -1576,54 +1558,6 @@ def test_query_request_rejects_blank_questions(question: str) -> None:
         QueryRequest(question=question)
 
 
-def test_query_uses_explicit_top_k_when_mode_omitted(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Legacy callers can still set top_k without also sending mode."""
-
-    observed: dict[str, int] = {}
-
-    class FakeRetrievalService:
-        async def retrieve(
-            self,
-            question: str,
-            top_k: int,
-            namespace: str | None = None,
-            file_paths: list[str] | None = None,
-        ) -> list[Document]:
-            observed["top_k"] = top_k
-            return [
-                Document(
-                    page_content="Sat works on Personal Copilot.",
-                    metadata={
-                        "file_path": "notes.md",
-                        "page_number": 1,
-                        "chunk_index": 0,
-                        "score": 0.99,
-                    },
-                )
-            ]
-
-    class FakeChatOllama:
-        def __init__(self, **kwargs) -> None:
-            pass
-
-        async def ainvoke(self, messages):
-            return type(
-                "FakeResponse",
-                (),
-                {"content": "Sat works on Personal Copilot."},
-            )()
-
-    monkeypatch.setattr(query_api, "RetrievalService", FakeRetrievalService)
-    monkeypatch.setattr(query_api, "ChatOllama", FakeChatOllama)
-
-    resp = client.post("/query", json={"question": "What project?", "top_k": 3})
-
-    assert resp.status_code == 200
-    assert observed["top_k"] == 3
-
-
 def test_query_returns_503_when_ollama_generation_fails(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1656,8 +1590,8 @@ def test_query_returns_503_when_ollama_generation_fails(
         async def ainvoke(self, messages):
             raise ConnectionError("ollama down")
 
-    monkeypatch.setattr(query_api, "RetrievalService", FakeRetrievalService)
-    monkeypatch.setattr(query_api, "ChatOllama", BrokenChatOllama)
+    monkeypatch.setattr(RETRIEVAL_TARGET, FakeRetrievalService)
+    monkeypatch.setattr(CHAT_MODEL_TARGET, BrokenChatOllama)
 
     resp = client.post("/query", json={"question": "What project?"})
 
@@ -1683,7 +1617,7 @@ def test_query_returns_503_when_retrieval_embedding_fails(
         ) -> list[Document]:
             raise ConnectionError("ollama down during embedding")
 
-    monkeypatch.setattr(query_api, "RetrievalService", BrokenRetrievalService)
+    monkeypatch.setattr(RETRIEVAL_TARGET, BrokenRetrievalService)
 
     resp = client.post("/query", json={"question": "What project?"})
 
@@ -1720,7 +1654,7 @@ async def test_ingest_upload_rejects_bad_chunk_settings() -> None:
 def test_query_uses_mode_top_k_when_mode_present(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Current UI mode should drive top_k even when top_k is also sent."""
+    """The mode decides top_k; a stray ``top_k`` from old clients is ignored."""
 
     observed: dict[str, int] = {}
 
@@ -1735,7 +1669,7 @@ def test_query_uses_mode_top_k_when_mode_present(
             observed["top_k"] = top_k
             return []
 
-    monkeypatch.setattr(query_api, "RetrievalService", FakeRetrievalService)
+    monkeypatch.setattr(RETRIEVAL_TARGET, FakeRetrievalService)
 
     resp = client.post(
         "/query",
@@ -1808,14 +1742,14 @@ def test_query_prioritizes_current_artifacts_then_keeps_global_fallback(
                 {"content": "Kian Shivanna is the person in the report."},
             )()
 
-    monkeypatch.setattr(query_api, "RetrievalService", FakeRetrievalService)
-    monkeypatch.setattr(query_api, "ChatOllama", FakeChatOllama)
+    monkeypatch.setattr(RETRIEVAL_TARGET, FakeRetrievalService)
+    monkeypatch.setattr(CHAT_MODEL_TARGET, FakeChatOllama)
 
     resp = client.post(
         "/query",
         json={
             "question": "who is that person?",
-            "top_k": 2,
+            "mode": "fast",
             "conversation_context": "We just ingested the OT FCA report.",
             "artifact_files": ["Kian Shivanna's OT FCA report.pdf"],
         },
@@ -1825,15 +1759,16 @@ def test_query_prioritizes_current_artifacts_then_keeps_global_fallback(
     assert observed == [
         {
             "question": "who is that person?",
-            "top_k": 2,
+            "top_k": 5,
             "file_paths": ["Kian Shivanna's OT FCA report.pdf"],
         },
-        {"question": "who is that person?", "top_k": 6, "file_paths": None},
+        {"question": "who is that person?", "top_k": 15, "file_paths": None},
     ]
     sources = resp.json()["sources"]
     assert [source["file_path"] for source in sources] == [
         "Kian Shivanna's OT FCA report.pdf",
         "older/profile.md",
+        "older/notes.md",
     ]
 
 
@@ -1877,8 +1812,8 @@ def test_query_includes_conversation_context_as_non_authoritative_prompt_hint(
                 {"content": "Kian Shivanna is the person in the report."},
             )()
 
-    monkeypatch.setattr(query_api, "RetrievalService", FakeRetrievalService)
-    monkeypatch.setattr(query_api, "ChatOllama", FakeChatOllama)
+    monkeypatch.setattr(RETRIEVAL_TARGET, FakeRetrievalService)
+    monkeypatch.setattr(CHAT_MODEL_TARGET, FakeChatOllama)
 
     resp = client.post(
         "/query",
@@ -1936,9 +1871,7 @@ def test_query_grounded_answer(require_ollama, seeded_db, client: TestClient) ->
     """
     from app.services.rag_service import REFUSAL
 
-    resp = client.post(
-        "/query", json={"question": "What are Sat's skills?", "top_k": 5}
-    )
+    resp = client.post("/query", json={"question": "What are Sat's skills?"})
 
     assert resp.status_code == 200
     body = resp.json()

@@ -4,7 +4,7 @@ on:
   # Runs only where it gates a promotion: pull requests into `develop` or
   # `main`. A pull request into a phase branch is gated by the full local
   # checks instead (CLAUDE.md "Git Workflow"): the repo is private until
-  # 1.0.0, so Actions minutes are metered (#213, #215).
+  # the owner makes it public, so Actions minutes are metered (#213, #215).
   #
   # No `push` trigger (#220): the pull-request run tests the merge of head
   # into base, which is the tree the merge then puts on the branch, so a push
@@ -14,6 +14,12 @@ on:
     branches: ["main", "develop"]
     paths: ["backend/**", ".github/workflows/ci-backend.yml"]
   workflow_dispatch:
+
+# Least privilege for the run's GITHUB_TOKEN (#258): this workflow only checks
+# the code out. Without a block the token gets the repository default, which
+# can include write access. Guarded by backend/tests/test_ci_workflows.py.
+permissions:
+  contents: read
 
 # One run per workflow and ref. A newer push to a pull request cancels the run
 # for the commit it replaces; scheduled and manual runs always finish (#213).
@@ -26,7 +32,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: pgvector/pgvector:pg16
+        image: pgvector/pgvector:0.8.7-pg16  # same as infra/docker/docker-compose.yml
         env:
           POSTGRES_USER: copilot
           POSTGRES_PASSWORD: copilot
@@ -40,9 +46,9 @@ jobs:
           --health-retries 5
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
-      - uses: astral-sh/setup-uv@v10.4.1  # exact: setup-uv publishes no `v10` tag (#67)
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e  # v10.4.1
         with:
           python-version: "3.11"
           # Reuse downloaded wheels between runs; invalidated when the lockfile changes.
@@ -75,5 +81,4 @@ jobs:
           CHUNK_OVERLAP: "50"
           EMBEDDING_MODEL: nomic-embed-text
           LLM_MODEL: qwen3:14b
-          LLM_PROVIDER: ollama
         run: uv run pytest tests/ -v
