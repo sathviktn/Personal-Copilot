@@ -17,13 +17,13 @@
  * `.answer-streaming` in `index.css`), `stopped` adds a "Stopped" note, and `error` shows why a
  * partial answer ended early.
  *
- * The Markdown renderer here is deliberately permissive (no custom
- * remark/rehype plugins) — the system prompt constrains the model
- * enough that we don't need a separate sanitisation layer here.
+ * Answer text is untrusted: it can quote Markdown from a hostile document.
+ * It renders through `SafeMarkdown` (#253), which never produces an image or
+ * other fetching element and keeps every link's real destination visible.
  */
-import ReactMarkdown from "react-markdown";
 import { CircleCheck } from "lucide-react";
 import type { QuerySource } from "../api/client";
+import { SafeMarkdown } from "./SafeMarkdown";
 import { SourceCard } from "./SourceCard";
 import { Badge } from "./ui/Badge";
 import { cx } from "./ui/styles";
@@ -117,7 +117,7 @@ export function ChatMessage({
       {/* `.prose` is Tailwind's typography plugin; its colours are mapped
           to the theme tokens in index.css. */}
       <div className={cx("prose prose-sm max-w-none text-[15px] leading-relaxed", streaming && "answer-streaming")}>
-        <ReactMarkdown>{content}</ReactMarkdown>
+        <SafeMarkdown>{content}</SafeMarkdown>
       </div>
       {stopped && <p className="text-xs text-text-muted">Stopped</p>}
       {error && (

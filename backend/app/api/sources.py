@@ -25,18 +25,22 @@ A sync that cannot list the folder fails before that step and deletes
 nothing.
 
 Scope note (v1): sources sync on demand (create, or the manual "sync"
-endpoint) — there is no automatic per-source file watcher yet. The
-existing global watcher (``app/api/watcher.py``) still covers the older
-single-folder flow. Automatic per-source watching is a natural follow-up,
-not built here to keep this feature's blast radius contained.
+endpoint) — there is no per-source watcher. The global watcher
+(``app/api/watcher.py``) writes a changed file inside a source folder as
+that source's file, holding the source's claim (state ``watching``) while
+it does, so a sync or delete answers 409 meanwhile (#260).
 """
 
 import logging
+import os
+from pathlib import Path
+from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, BackgroundTasks, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from sqlalchemy import select
 
+from app.api.google_drive import _require_google_drive_enabled
 from app.api.ingest import require_allowed_source
 from app.core.database import AsyncSessionLocal
 from app.core.jobs import StatusStore
@@ -49,7 +53,7 @@ from app.models.schemas import (
 )
 from app.models.source import SourceRecord, _utcnow
 from app.services.ingestion import IngestService, ProgressCallback
-from app.services.reconcile import reconcile_source_row
+from app.services.reconcile import reconcile_source, reconcile_source_row
 
 logger = logging.getLogger(__name__)
 
@@ -59,6 +63,11 @@ router = APIRouter()
 # Created lazily so a source that has never synced still has a well-defined
 # "idle" entry to check concurrency against.
 _source_progress: dict[str, StatusStore] = {}
+
+# States in which a source belongs to one job: a running sync, a delete in
+# progress, or the watcher writing one of its files (#260). A sync or delete
+# finding any of them answers 409 (#259).
+_BUSY_STATES = frozenset({"running", "deleting", "watching"})
 
 
 def _progress_store(source_id: str) -> StatusStore:
@@ -138,16 +147,20 @@ async def _run_source_sync(source_id: str) -> None:
 
     Scheduled as a FastAPI background task in normal operation; tests
     await it directly for deterministic control (see tests/test_sources.py).
+    A source claimed by a delete is left alone: ``create_source`` does not
+    claim before scheduling, so its first sync can meet a delete (#259).
     """
     store = _progress_store(source_id)
-    store.reset(state="running")
+    # No await between this check and the mark: a delete cannot slip in.
+    if not store.try_claim("running", busy={"deleting"}):
+        return
     async with AsyncSessionLocal() as session:
         row = await session.get(SourceRecord, UUID(source_id))
         if row is None:
             store.update(state="error", error="Source was deleted")
             return
         config = _source_config(row)
-
+    folder = getattr(config, "folder_path", None)
     try:
         result = await IngestService().ingest_source(
             config,
@@ -155,32 +168,56 @@ async def _run_source_sync(source_id: str) -> None:
             progress=_on_progress_for(source_id),
             source_id=UUID(source_id),
         )
-        sync_error = _sync_error(result)
+        sync_error = _sync_error(result, folder)
         await _record_sync_result(source_id, result, sync_error)
         store.update(
-            state="error" if sync_error else "done",
-            progress=100,
-            error=sync_error,
+            state="error" if sync_error else "done", progress=100, error=sync_error
         )
     except Exception as exc:
         logger.exception("source sync failed for %s", source_id)
-        await _record_sync_failure(source_id, str(exc))
-        store.update(state="error", error=str(exc))
+        error = _scrub_folder(str(exc), folder)
+        await _record_sync_failure(source_id, error)
+        store.update(state="error", error=error)
 
 
-def _sync_error(result: dict) -> str | None:
-    """Summarise per-file failures, or ``None`` if every file ingested.
+def _scrub_folder(message: str, folder: str | None) -> str:
+    """Strip the source folder's own path from a message (#259).
+
+    Loader and filesystem errors quote absolute paths; the stored error is
+    returned by ``GET /sources`` and the MCP ``list_sources`` tool, so it
+    names files relative to the source folder instead.
+    """
+    if not folder:
+        return message
+    # Longest first: the resolved path may extend the configured one.
+    for prefix in sorted({str(Path(folder).resolve()), folder}, key=len, reverse=True):
+        message = message.replace(prefix.rstrip(os.sep) + os.sep, "")
+    return message
+
+
+def _sync_error(result: dict, folder: str | None = None) -> str | None:
+    """Summarise per-file failures and skips, or ``None`` if every file ingested.
 
     A per-file failure is caught inside IngestService and reported in
     ``result["files"]`` rather than raised — without this check a source
-    where every file failed to embed would still read "done".
+    where every file failed to embed would still read "done". A skipped
+    file (a link pointing outside the folder, #259) is reported the same
+    way, so the user learns it was not indexed.
     """
-    failed = [f for f in result["files"] if f["status"] == "failed"]
-    if not failed:
+    files = result["files"]
+    failed = [f for f in files if f["status"] == "failed"]
+    skipped = [f for f in files if f["status"] == "skipped"]
+    if failed:
+        message = f"{len(failed)} of {len(files)} file(s) failed: {failed[0]['error']}"
+    elif skipped:
+        first = skipped[0]
+        message = (
+            f"{len(skipped)} of {len(files)} file(s) skipped: "
+            f"{first['file_path']} ({first['error']})"
+        )
+    else:
         return None
-    return (
-        f"{len(failed)} of {len(result['files'])} file(s) failed: {failed[0]['error']}"
-    )
+    return _scrub_folder(message, folder)
 
 
 async def _record_sync_result(
@@ -195,6 +232,13 @@ async def _record_sync_result(
         async with session.begin():
             row = await session.get(SourceRecord, UUID(source_id))
             if row is None:
+                # Unreachable through the API (delete is refused while a sync
+                # runs, #259), but a row removed some other way must not
+                # leave this sync's passages behind, owned by no source.
+                await reconcile_source(session, UUID(source_id), present=())
+                logger.warning(
+                    "source %s vanished mid-sync; dropped its rows", source_id
+                )
                 return
             # Only a strict local listing carries "present" (see ingestion).
             removed = await reconcile_source_row(session, row, result.get("present"))
@@ -215,6 +259,42 @@ async def _record_sync_failure(source_id: str, error: str) -> None:
             await session.commit()
 
 
+def _parse_source_id(source_id: str) -> UUID:
+    """Path dependency: the ``{source_id}`` of every ``/sources/{id}`` route.
+
+    A malformed id names no source, so it is a 404 like an unknown one,
+    never the 500 an unguarded ``UUID()`` raised (#259).
+    """
+    try:
+        return UUID(source_id)
+    except ValueError:
+        raise HTTPException(status_code=404, detail="Source not found") from None
+
+
+SourceId = Annotated[UUID, Depends(_parse_source_id)]
+
+
+def _require_source_enabled(
+    config: LocalSourceConfig | GoogleDriveSourceConfig,
+) -> None:
+    """404 a Google Drive source while Drive is disabled, like every Drive route.
+
+    Checked on create and on every sync, so a Drive row stored while Drive
+    was on cannot be synced after it is turned off (#259).
+    """
+    if isinstance(config, GoogleDriveSourceConfig):
+        _require_google_drive_enabled()
+
+
+def _busy_detail(store: StatusStore, action: str) -> str:
+    """The 409 message for a source another request has claimed."""
+    if store["state"] == "deleting":
+        return "This source is being deleted."
+    if action == "delete":
+        return "This source is syncing. Wait for it to finish, then delete it."
+    return "This source is already syncing"
+
+
 @router.post("/sources", response_model=SourceSummary, status_code=201)
 async def create_source(
     req: SourceCreateRequest, background: BackgroundTasks
@@ -222,8 +302,10 @@ async def create_source(
     """Register a new source and kick off its first background sync.
 
     Local folders outside ``ALLOWED_INGEST_ROOTS`` are refused with 403
-    before any row is written (#25).
+    (#25), and a Drive source with Drive disabled with 404 (#259), before
+    any row is written.
     """
+    _require_source_enabled(req.source)
     require_allowed_source(req.source)
     async with AsyncSessionLocal() as session:
         row = SourceRecord(
@@ -249,39 +331,67 @@ async def list_sources() -> SourceListResponse:
     return SourceListResponse(sources=[_summary(row) for row in rows])
 
 
-@router.post("/sources/{source_id}/sync", response_model=SourceSummary)
-async def sync_source(source_id: str, background: BackgroundTasks) -> SourceSummary:
-    """Manually re-sync one source ("refresh")."""
-    store = _progress_store(source_id)
-    if store["state"] == "running":
-        raise HTTPException(status_code=409, detail="This source is already syncing")
-
+async def _get_row(source_id: UUID) -> SourceRecord:
+    """Load one source row, or 404."""
     async with AsyncSessionLocal() as session:
-        row = await session.get(SourceRecord, UUID(source_id))
-        if row is None:
-            raise HTTPException(status_code=404, detail="Source not found")
+        row = await session.get(SourceRecord, source_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Source not found")
+    return row
 
-    # Re-checked on every sync: a row created before the allowlist existed
-    # (or before ALLOWED_INGEST_ROOTS was narrowed) must not keep reading
-    # a now-disallowed folder (#25).
-    require_allowed_source(_source_config(row))
-    store.reset(state="running")
-    background.add_task(_run_source_sync, source_id)
+
+@router.post("/sources/{source_id}/sync", response_model=SourceSummary)
+async def sync_source(
+    source_id: SourceId, background: BackgroundTasks
+) -> SourceSummary:
+    """Manually re-sync one source ("refresh").
+
+    The source is claimed (marked running) before the first ``await``, so
+    of two simultaneous requests exactly one starts a job; the other, and
+    any request during a delete, gets 409 (#259). A refused request drops
+    its claim.
+    """
+    key = str(source_id)
+    store = _progress_store(key)
+    if not store.try_claim("running", busy=_BUSY_STATES):
+        raise HTTPException(status_code=409, detail=_busy_detail(store, "sync"))
+    try:
+        row = await _get_row(source_id)
+        config = _source_config(row)
+        _require_source_enabled(config)
+        # Re-checked on every sync: a row created before the allowlist
+        # existed (or before ALLOWED_INGEST_ROOTS was narrowed) must not
+        # keep reading a now-disallowed folder (#25).
+        require_allowed_source(config)
+    except BaseException:
+        _source_progress.pop(key, None)  # nothing started: back to idle
+        raise
+    background.add_task(_run_source_sync, key)
     return _summary(row)
 
 
 @router.delete("/sources/{source_id}", status_code=204)
-async def delete_source(source_id: str) -> None:
+async def delete_source(source_id: SourceId) -> None:
     """Disconnect a source: delete its chunks and wiki pages, then the source.
 
+    Refused with 409 while the source syncs (#259): the sync would keep
+    writing passages under a source that no longer exists. The delete
+    claims the source first, so no sync can start until it is done.
     Reconciling against an empty folder listing is exactly "forget every
     file of this source", wiki pages included (#103).
     """
-    async with AsyncSessionLocal() as session:
-        async with session.begin():
-            row = await session.get(SourceRecord, UUID(source_id))
-            if row is None:
-                raise HTTPException(status_code=404, detail="Source not found")
-            await reconcile_source_row(session, row, present=())
-            await session.delete(row)
-    _source_progress.pop(source_id, None)
+    key = str(source_id)
+    store = _progress_store(key)
+    if not store.try_claim("deleting", busy=_BUSY_STATES):
+        raise HTTPException(status_code=409, detail=_busy_detail(store, "delete"))
+    try:
+        async with AsyncSessionLocal() as session:
+            async with session.begin():
+                row = await session.get(SourceRecord, source_id)
+                if row is None:
+                    raise HTTPException(status_code=404, detail="Source not found")
+                await reconcile_source_row(session, row, present=())
+                await session.delete(row)
+    finally:
+        # Deleted, missing or failed: either way no claim may linger.
+        _source_progress.pop(key, None)

@@ -288,7 +288,7 @@ GET  /watcher/status
 }
 ```
 
-Watcher events re-ingest raw documents. A debounced wiki rebuild is scheduled afterwards only when `WIKI_AUTO_COMPILE_ENABLED=true` (default `false`); otherwise refresh the wiki with `POST /wiki/compile`.
+Watcher events re-ingest raw documents. A file inside a source folder is written as that source's file (same path and `source_id` as its sync; innermost source for nested ones), retried on a later poll while that source syncs or is being deleted (#264), and a file in no source is indexed relative to the watched folder with no source (#260, [ingestion-pipeline.md](ingestion-pipeline.md)). A debounced wiki rebuild is scheduled afterwards only when `WIKI_AUTO_COMPILE_ENABLED=true` (default `false`); otherwise refresh the wiki with `POST /wiki/compile`.
 
 ## Sources Endpoints
 
@@ -299,11 +299,14 @@ restarts, sync independently in the background, and own the chunks they
 produced, so refreshing or deleting one never touches another's data.
 
 ```http
-POST   /sources              {"label", "source": {...}}  -> 201 summary (403 if outside ALLOWED_INGEST_ROOTS)
+POST   /sources              {"label", "source": {...}}  -> 201 summary (403 if outside ALLOWED_INGEST_ROOTS, 404 for a Drive source while Drive is disabled)
 GET    /sources              -> {"sources": [...]}
-POST   /sources/{id}/sync    -> 200 summary (409 if already syncing, 403 if outside ALLOWED_INGEST_ROOTS)
-DELETE /sources/{id}         -> 204 (chunks cascade)
+POST   /sources/{id}/sync    -> 200 summary (409 if already syncing or being deleted, 403 if outside ALLOWED_INGEST_ROOTS, 404 for a Drive source while Drive is disabled)
+DELETE /sources/{id}         -> 204 (chunks cascade; 409 while the source syncs)
 ```
+
+Every `/sources/{id}` route answers `404 {"detail": "Source not found"}` for
+an unknown **or malformed** id (#259).
 
 ```json
 {
@@ -324,10 +327,28 @@ DELETE /sources/{id}         -> 204 (chunks cascade)
 - `status` is `idle` | `syncing` | `done` | `error`. A sync where some
   files failed to embed reports `error` (with a count + reason), not
   `done` — a source is never silently marked healthy when it isn't.
+- One request at a time per source (#259). A sync claims the source
+  before it does anything else, so of two simultaneous `sync` requests one
+  starts and the other gets `409`. `DELETE` while the source syncs is
+  refused with `409 {"detail": "This source is syncing. Wait for it to
+  finish, then delete it."}`: deleting under a running sync would leave the
+  passages it keeps writing, owned by no source. Wait for `done` or
+  `error`, then delete. A sync requested while a delete runs also gets
+  `409`.
+- A file in a local source that is a symlink pointing **outside** the
+  source folder is never read (#259). It is skipped and reported, the rest
+  of the folder is ingested, and the source ends in `error` with a message
+  such as `1 of 3 file(s) skipped: outside.md (link points outside the
+  folder)`. A link to a file inside the folder is ingested as usual.
+- `error` names files relative to the source folder; the source folder's
+  own path is removed from loader and filesystem messages, and a skipped
+  link is named by its name in the folder, never by its target. The same
+  text reaches the MCP `list_sources` tool.
 - v1 scope: sources sync on demand (creation, or the manual `sync`
-  endpoint) — there is no automatic per-source file watcher yet. The
-  existing global watcher (`/watcher/*`) still covers the older
-  single-folder `/ingest` flow.
+  endpoint) — there is no per-source watcher. The global watcher
+  (`/watcher/*`) follows the folder it watches; a change to a file inside a
+  source folder updates that source's rows (#260). While it writes, the
+  source answers `409` to `sync` and `DELETE`, as during a sync.
 
 ## Indexed Files Endpoints
 

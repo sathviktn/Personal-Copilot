@@ -115,6 +115,19 @@ def test_status_store_unpacks_like_a_dict() -> None:
     assert sorted(store.keys()) == ["count", "state"]
 
 
+def test_try_claim_marks_an_idle_store_and_refuses_a_busy_one() -> None:
+    """``try_claim`` is check-and-mark in one step (#259)."""
+    store = StatusStore({"state": "idle", "progress": 7})
+
+    assert store.try_claim("running", busy={"running", "deleting"}) is True
+    assert store.snapshot() == {"state": "running", "progress": 7}
+    assert store.try_claim("deleting", busy={"running", "deleting"}) is False
+    assert store["state"] == "running"
+    store.reset(state="done")
+    assert store.try_claim("deleting", busy=("running",)) is True
+    assert store["state"] == "deleting"
+
+
 # -------------------------------------------------------------- SingletonTask
 
 
