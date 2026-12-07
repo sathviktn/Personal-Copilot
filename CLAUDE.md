@@ -105,6 +105,7 @@ personal-copilot/
 │   │   │   ├── config.py            ← Pydantic Settings (loads .env)
 │   │   │   ├── database.py          ← async SQLAlchemy + pgvector bootstrap
 │   │   │   ├── jobs.py              ← shared background-task state pattern
+│   │   │   ├── log_config.py        ← applies LOG_LEVEL to the root logger at startup (API lifespan + MCP main; #255)
 │   │   │   ├── health_state.py      ← degraded-state registry behind /health (#32)
 │   │   │   ├── path_policy.py       ← ingest folder allowlist (ALLOWED_INGEST_ROOTS, symlink-safe)
 │   │   │   ├── request_guards.py    ← pure-ASGI Host (400), Origin (403) and upload-size (413) guards; order set in main.py (#98, #99, #101)
@@ -117,9 +118,11 @@ personal-copilot/
 │   │   │   ├── wiki_paths.py        ← wiki/<raw path> page paths ↔ originals (shared, cycle-free)
 │   │   │   ├── retrieval.py         ← namespace-aware pgvector cosine search
 │   │   │   ├── citations.py         ← chunks → one citation per file, weak files dropped unless the answer used them, wiki → original path (#157, #234)
-│   │   │   ├── rag_service.py       ← wiki-first routing + refusal contract; query() and stream() share one tier walk (and one trace, #184)
+│   │   │   ├── rag_service.py       ← wiki-first routing + refusal contract; query() and stream() share one tier walk (and one trace, #184); production_rag_service() = the one wiring for /query, its stream and MCP (#255)
+│   │   │   ├── chat_model.py        ← local_chat_model(): the only ChatOllama construction; reasoning=False + LLM_NUM_CTX for every call (#155, #158, #255)
+│   │   │   ├── model_errors.py      ← failure_message(): model failure → what the user should do; shared by /query and MCP (#204, #255)
 │   │   │   ├── agentic_retrieval.py ← #171 loop pieces: structured sufficiency check, round/time budget, query cleaning, context merge; off by default
-│   │   │   ├── prompt_fence.py      ← <context>/<document>/<conversation> fencing shared by the answer and the agentic check (#27, #171)
+│   │   │   ├── prompt_fence.py      ← <context>/<document>/<conversation> fencing shared by the answer and the agentic check (#27, #171); tag_escaper() also used by chunk_context + fact_extractor (#255)
 │   │   │   ├── answer_trace.py      ← in-memory TraceRecorder: exclusive stage timings, tiers, passage references, outcome (#184)
 │   │   │   ├── trace_store.py       ← background TraceWriter, link to saved message, retention prune loop (#184)
 │   │   │   ├── answer_stream.py     ← SSE event type + RefusalGate: a refusal is never streamed in part (#167)
@@ -136,10 +139,10 @@ personal-copilot/
 │   │   │   ├── gmail_pipeline.py    ← MessageProcessor: prefilter → extractor → save_fact + planner (#132)
 │   │   │   ├── reminder_scheduler.py ← SingletonTask loop; fire_due_reminders() = M7 notification hook (#78)
 │   │   │   ├── mcp_tools.py         ← KnowledgeTools: search / ask / list-sources adapter over RetrievalService, RagService, GET /sources; size caps + untrusted notice (#172)
-│   │   │   ├── knowledge_index.py   ← read-only summary/files/passages SQL for /knowledge; namespace counts shared with admin_data (#183)
+│   │   │   ├── knowledge_index.py   ← read-only summary/files/passages SQL for /knowledge; namespace counts shared with admin_data (#183); WikiFreshness = the one staleness rule, also behind /wiki/status (#255)
 │   │   │   └── admin_data.py        ← count/list/clear SQL behind the admin API (traces #184, conversations #185); data only, never schema (#161)
 │   │   ├── connectors/
-│   │   │   ├── base.py              ← SourceConnector Protocols + factory
+│   │   │   ├── base.py              ← AsyncSourceConnector Protocol + factory (Drive; local folders go through IngestService.ingest_folder)
 │   │   │   ├── local_folder.py      ← .md/.txt/.pdf/.docx/.pptx loader
 │   │   │   ├── google_drive.py      ← Drive BFS connector (experimental)
 │   │   │   └── gmail.py             ← read-only Gmail REST connector (GmailConnector Protocol; bodies in memory only; #73)
@@ -153,7 +156,7 @@ personal-copilot/
 │   │       ├── answer_trace.py      ← one answer trace per question; passages as references; cascades with its conversation (#184)
 │   │       ├── ownership.py         ← UserOwnedMixin: user_confirmed_at / user_edited_at stamps on email_facts + reminders (#145)
 │   │       └── schemas.py           ← Pydantic request/response models
-│   └── tests/                       ← 1,441 tests (+ 45 `-m eval`); require_db / require_ollama skip-gates;
+│   └── tests/                       ← 1,580 tests (+ 97 `-m eval`); require_db / require_ollama skip-gates;
 │                                       tests/eval/ = two golden sets. RAG: 42 cases over a 24-file synthetic
 │                                       corpus (golden_set.py, golden_corpus.py) in three tiers: fast gate (default,
 │                                       no Ollama), retrieval metrics (`-m eval`, embeddings only, seconds; JSON +
@@ -307,11 +310,12 @@ MCP_PASSAGE_MAX_CHARS=1000
 # App (config.py default also allows :5173/:5174 and the compose frontend on :3000)
 CORS_ORIGINS=["http://localhost:5175","http://127.0.0.1:5175"]   # also gates writes: POST/PUT/PATCH/DELETE from any other Origin → 403 (#98)
 ALLOWED_HOSTS=["localhost","127.0.0.1","[::1]","backend"]       # Host names the API answers to, any port; others → 400 (DNS rebinding, #99)
-LOG_LEVEL=INFO
+LOG_LEVEL=INFO               # DEBUG/INFO/WARNING/ERROR/CRITICAL, any case; anything else fails at startup (#255)
 ```
 
 Settings are case-insensitive and use `AliasChoices`, so repo-friendly names bind to internal field
-names (`EMBEDDING_MODEL` → `embed_model`, `DATABASE_URL` → `postgres_dsn`). The test suite forces
+names (`EMBEDDING_MODEL` → `embed_model`, `DATABASE_URL` → `postgres_dsn`). Two older spellings still
+bind for existing env files: `EMBED_MODEL` and `POSTGRES_DSN`; use the documented names. The test suite forces
 `DATABASE_URL` to `TEST_DATABASE_URL` in `tests/conftest.py` so tests never touch the dev corpus.
 
 ***
