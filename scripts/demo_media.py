@@ -355,10 +355,69 @@ def check_prerequisites() -> None:
     wait_for_http(f"{base}/api/tags", 5, "Ollama")
 
 
+# The recorder deletes its work folder, and DEMO_WORK_DIR can point it
+# anywhere. So it only ever deletes a folder it created itself: one holding
+# this marker file. Anything else is left alone.
+WORK_MARKER = ".copilot-demo-work-dir"
+
+
+def _refuse_unsafe_target(path: Path, home: Path, repo_root: Path) -> None:
+    """Refuse the filesystem root, home, the repository and their ancestors.
+
+    Raises:
+        RuntimeError: before anything is created or removed.
+    """
+    resolved = path.resolve()
+    for protected in (home.resolve(), repo_root.resolve()):
+        # An ancestor (or the folder itself) would take the protected one with it.
+        if protected == resolved or resolved in protected.parents:
+            raise RuntimeError(
+                f"refusing to use {resolved} as the work folder: it is or contains "
+                f"{protected}. Set DEMO_WORK_DIR to an empty or new folder."
+            )
+    if resolved == Path(resolved.anchor):
+        raise RuntimeError(
+            f"refusing to use the filesystem root {resolved} as the work folder"
+        )
+
+
+def claim_work_dir(path: Path, *, home: Path, repo_root: Path) -> None:
+    """Make ``path`` an empty work folder that carries the recorder's marker.
+
+    A folder left by an earlier run (marker present) is replaced. Any other
+    existing folder is refused and left untouched.
+
+    Args:
+        path: The work folder (``DEMO_WORK_DIR``).
+        home: The user's home directory; never used, nor any ancestor.
+        repo_root: The repository root; never used, nor any ancestor.
+
+    Raises:
+        RuntimeError: for an unsafe target or an existing unmarked folder.
+    """
+    _refuse_unsafe_target(path, home, repo_root)
+    if path.exists():
+        if not (path / WORK_MARKER).is_file():
+            raise RuntimeError(
+                f"{path} already exists and was not created by this recorder; "
+                "nothing was deleted. Set DEMO_WORK_DIR to an empty or new folder."
+            )
+        shutil.rmtree(path)
+    path.mkdir(parents=True)
+    (path / WORK_MARKER).write_text(
+        "Created by scripts/demo_media.py; deleted after each run.\n"
+    )
+
+
+def remove_work_dir(path: Path) -> None:
+    """Delete the work folder, but only if it carries the recorder's marker."""
+    if (path / WORK_MARKER).is_file():
+        shutil.rmtree(path, ignore_errors=True)
+
+
 def prepare_work_dir(cfg: Config) -> None:
     """A fresh copy of the samples; the tracked files are never edited."""
-    if cfg.work_dir.exists():
-        shutil.rmtree(cfg.work_dir)
+    claim_work_dir(cfg.work_dir, home=Path.home(), repo_root=REPO_ROOT)
     shutil.copytree(SAMPLE_DIR, cfg.docs_folder)
     cfg.server_dir.mkdir()
 
@@ -561,7 +620,11 @@ def main() -> int:
     cfg = Config.from_env(os.environ)
     check_prerequisites()
     admin_value = make_admin_value()
-    prepare_work_dir(cfg)
+    try:
+        prepare_work_dir(cfg)
+    except RuntimeError as error:
+        log(f"failed: {error}")
+        return 1
     try:
         with (
             tempfile.TemporaryDirectory(prefix="demo-media-") as raw,
@@ -577,7 +640,7 @@ def main() -> int:
     except (RuntimeError, subprocess.CalledProcessError) as error:
         log(f"failed: {error}. Server logs: {cfg.work_dir}/backend.log, frontend.log")
         return 1
-    shutil.rmtree(cfg.work_dir, ignore_errors=True)
+    remove_work_dir(cfg.work_dir)
     log(f"done: media in {MEDIA_DIR.relative_to(REPO_ROOT)}")
     return 0
 

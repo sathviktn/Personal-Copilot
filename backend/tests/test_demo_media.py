@@ -217,3 +217,83 @@ def test_trim_note_matches_the_clips() -> None:
         assert entry["duration_s"] == pytest.approx(gif_s, abs=0.3), name
         assert entry["trimmed_wait_s"] >= 0
         assert entry["recorded_s"] >= entry["duration_s"]
+
+
+# --- work folder safety --------------------------------------------------------
+#
+# The work folder can be overridden (DEMO_WORK_DIR), and the recorder deletes
+# it. It may only ever delete a folder it created itself (one holding its
+# marker file), and it refuses the filesystem root, home, the repository and
+# their ancestors outright. Every path here is under tmp_path.
+
+
+@pytest.fixture
+def places(tmp_path: Path) -> dict[str, Path]:
+    """A fake home with the repository inside it, both under tmp_path."""
+    home = tmp_path / "home"
+    repo = home / "repo"
+    repo.mkdir(parents=True)
+    return {"home": home, "repo": repo}
+
+
+def test_claim_work_dir_creates_a_fresh_folder_with_the_marker(
+    tmp_path: Path, places: dict[str, Path]
+) -> None:
+    work = tmp_path / "demo-work"
+    demo.claim_work_dir(work, home=places["home"], repo_root=places["repo"])
+    assert work.is_dir()
+    assert (work / demo.WORK_MARKER).is_file()
+
+
+def test_claim_work_dir_replaces_a_folder_it_marked_before(
+    tmp_path: Path, places: dict[str, Path]
+) -> None:
+    work = tmp_path / "demo-work"
+    demo.claim_work_dir(work, home=places["home"], repo_root=places["repo"])
+    (work / "left-over.txt").write_text("from the last run")
+    demo.claim_work_dir(work, home=places["home"], repo_root=places["repo"])
+    assert not (work / "left-over.txt").exists()
+    assert (work / demo.WORK_MARKER).is_file()
+
+
+def test_claim_work_dir_refuses_an_unmarked_folder_and_leaves_it_alone(
+    tmp_path: Path, places: dict[str, Path]
+) -> None:
+    work = tmp_path / "someones-documents"
+    work.mkdir()
+    (work / "precious.txt").write_text("keep me")
+    with pytest.raises(RuntimeError, match="someones-documents") as error:
+        demo.claim_work_dir(work, home=places["home"], repo_root=places["repo"])
+    assert "empty or new folder" in str(error.value)
+    assert (work / "precious.txt").read_text() == "keep me"
+    assert not (work / demo.WORK_MARKER).exists()
+
+
+@pytest.mark.parametrize("target", ["home", "repo", "ancestor", "root"])
+def test_claim_work_dir_refuses_root_home_repo_and_their_ancestors(
+    tmp_path: Path, places: dict[str, Path], target: str
+) -> None:
+    path = {
+        "home": places["home"],
+        "repo": places["repo"],
+        "ancestor": tmp_path,  # holds both home and the repository
+        "root": Path(tmp_path.anchor),
+    }[target]
+    before = sorted(p.name for p in path.iterdir())
+    with pytest.raises(RuntimeError, match="refusing"):
+        demo.claim_work_dir(path, home=places["home"], repo_root=places["repo"])
+    assert sorted(p.name for p in path.iterdir()) == before
+    assert not (path / demo.WORK_MARKER).exists()
+
+
+def test_remove_work_dir_deletes_only_a_marked_folder(
+    tmp_path: Path, places: dict[str, Path]
+) -> None:
+    marked = tmp_path / "demo-work"
+    demo.claim_work_dir(marked, home=places["home"], repo_root=places["repo"])
+    unmarked = tmp_path / "other"
+    unmarked.mkdir()
+    demo.remove_work_dir(marked)
+    demo.remove_work_dir(unmarked)
+    assert not marked.exists()
+    assert unmarked.is_dir()

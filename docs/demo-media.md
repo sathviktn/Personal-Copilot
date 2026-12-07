@@ -77,6 +77,8 @@ The default ports are chosen to avoid the app's usual ones. Each can be overridd
 | `DEMO_POSTGRES_IMAGE` | `pgvector/pgvector:pg16` |
 | `DEMO_WORK_DIR` | `/tmp/copilot-demo` |
 
+The work folder is deleted after each run, so the script only ever deletes one it created (it holds a `.copilot-demo-work-dir` marker): an existing folder without the marker, the filesystem root, your home, the repository or any of their ancestors is refused and nothing is deleted.
+
 If a run fails, the script says so and leaves the server logs in the work folder (`backend.log`,
 `frontend.log`).
 
