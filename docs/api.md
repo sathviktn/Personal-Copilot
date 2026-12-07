@@ -288,7 +288,7 @@ GET  /watcher/status
 }
 ```
 
-Watcher events re-ingest raw documents. A debounced wiki rebuild is scheduled afterwards only when `WIKI_AUTO_COMPILE_ENABLED=true` (default `false`); otherwise refresh the wiki with `POST /wiki/compile`.
+Watcher events re-ingest raw documents. A file inside a source folder is written as that source's file (same path and `source_id` as its sync; innermost source for nested ones), skipped while that source syncs or is being deleted, and a file in no source is indexed relative to the watched folder with no source (#260, [ingestion-pipeline.md](ingestion-pipeline.md)). A debounced wiki rebuild is scheduled afterwards only when `WIKI_AUTO_COMPILE_ENABLED=true` (default `false`); otherwise refresh the wiki with `POST /wiki/compile`.
 
 ## Sources Endpoints
 
@@ -345,9 +345,10 @@ an unknown **or malformed** id (#259).
   link is named by its name in the folder, never by its target. The same
   text reaches the MCP `list_sources` tool.
 - v1 scope: sources sync on demand (creation, or the manual `sync`
-  endpoint) — there is no automatic per-source file watcher yet. The
-  existing global watcher (`/watcher/*`) still covers the older
-  single-folder `/ingest` flow.
+  endpoint) — there is no per-source watcher. The global watcher
+  (`/watcher/*`) follows the folder it watches; a change to a file inside a
+  source folder updates that source's rows (#260). While it writes, the
+  source answers `409` to `sync` and `DELETE`, as during a sync.
 
 ## Indexed Files Endpoints
 
