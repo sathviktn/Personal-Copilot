@@ -21,6 +21,7 @@ Deliberately collapsed from six phases to three after an architecture review ([A
 | **M8 — Answer quality + security** | Answer traces and an admin page, a 42-case golden set as the regression gate, multi-file citations; the API refuses cross-origin writes, foreign hosts and oversized uploads | ✅ shipped (v0.9.0) |
 | **M9 — Agentic retrieval and MCP** | Read-only MCP server for other assistants; an opt-in "search again" loop | ✅ shipped (v1.0.0) |
 | **M10 — Pre-1.0 hardening** | Prompt-injection and Markdown hardening, source/watcher races, clean-up, live [performance numbers](evaluation.md#performance-and-accuracy-live-api-final-code-2026-12-07) | ✅ shipped (v1.0.0) |
+| **M11 — Public launch** | Sample documents and recorded demo clips, a one-minute README with detail in `docs/`, contributing and security files, internal notes removed | ✅ shipped (v1.0.1) |
 
 Cut on purpose: Terraform, Qdrant/BGE-M3 migration, ElevenLabs TTS (cloud TTS contradicts local-first; any future voice will be local-only). Kubernetes survives only as a possible one-weekend portfolio demo, never a phase.
 

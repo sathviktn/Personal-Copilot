@@ -6,6 +6,27 @@ this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-08
+
+Getting the repository ready to be read by others: sample documents to try it with, short clips of the real app on the front page, a README that reads in a minute, and the files a public project is expected to have. No behaviour change in the app: the HTTP API, settings, schema and MCP tools are the same as in 1.0.0.
+
+### Added
+- **Sample documents** (#279). `examples/sample-documents/` holds ten short made-up personal notes (finance, health, home, travel, work), so a fresh install can be tried without your own files. The README's quick path ends with a question they answer.
+- **Recorded demo clips** (#279). The README shows GIF clips and stills recorded against the real app with the real local model and the sample documents: adding a folder, a cited answer, a refusal, an edited file being picked up, and an answer trace. `make demo-media` re-records them on a throwaway stack (its own Postgres container and ports) through a Playwright spec in `frontend/demo/`; `docs/demo-media.md` says how, and what waiting time is cut from the clips. It never runs in CI.
+- **Contributing guide and security policy** (#281). `CONTRIBUTING.md` (how to get it running, the checks to run before a pull request, branch and commit rules) and `SECURITY.md` (latest release supported; report a vulnerability privately through GitHub's private vulnerability reporting on the Security tab, not a public issue). Bug and feature issue forms, an issue-chooser link that sends security reports to the Security tab, and a pull request template with the local-check list.
+
+### Changed
+- **README rewritten as a one-minute read** (#280). Plain language first (what it does, how to try it, honest limits), the engineering detail after a "For engineers" heading, and the long reference material moved into `docs/`: `docs/configuration.md`, `docs/roadmap.md` and a docs index, `docs/README.md`. A test keeps the README short, its links and images working and its results table equal to the measured numbers.
+- **The example person in test fixtures and docs is fictional** (#281). The golden set's corpus and questions were re-checked after the rename: retrieval metrics did not change and the seven affected answer cases pass (`docs/evaluation.md`).
+
+### Removed
+- **Internal working notes** (#281): the takeover audit, the backlog proposal and the agent planning notes are no longer in the tree; links to them are gone.
+
+### Dependencies
+- Backend: `fastapi` 0.165.0 → 0.165.1, `pydantic-settings` 2.16.3 → 2.16.4, `ollama` 0.6.4 → 0.6.5, `langchain-core` 1.8.5 → 1.9.0 (#278).
+- Frontend: `lucide-react` 1.86.0 → 1.87.0 (#277); the frontend image's `nginxinc/nginx-unprivileged` 1.31.3-alpine → 1.31.7-alpine (#275).
+- CI: `astral-sh/setup-uv` 10.4.1 → 10.4.2 (#276).
+
 ## [1.0.0] - 2026-12-07
 
 The core product is complete. Answers are grounded in your own documents, with one citation per file and a plain refusal when the documents do not hold the answer (answer quality, M8, v0.9.0); the local API refuses cross-origin writes, foreign Host headers and oversized uploads (the M3 security P1s, v0.9.0); other assistants can use the knowledge base through a read-only MCP server, and an agentic "search again" loop is available behind a flag (M9); and a pre-1.0 hardening pass reviewed the whole product and fixed each finding, followed by one full live end-to-end round on the final code (M10). Measured through the HTTP API on that code: 40 of 42 golden-set answers correct with the raw index and 41 of 42 with the wiki, 4.7 to 18.0 s median by mode (`docs/evaluation.md`, "Performance and accuracy"). Gmail reminders and Google Drive stay experimental and off by default; they continue after 1.0. Known limit: the defence against instructions planted in documents is partial. In the live re-check on the final code 1 of 9 such instructions still got through (4 of 9 before #252); see `docs/security.md` T4/T5.
