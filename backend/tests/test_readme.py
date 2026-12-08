@@ -13,10 +13,15 @@ the promises that keep it that way can:
 * the quick path ends with the hero clip's question against the sample
   documents, so a visitor can reproduce what the clip shows;
 * every demo clip is on the page, and the "stays current" caption names the
-  edit the clip cannot show.
+  edit the clip cannot show;
+* the plain results table (mode, correct answers, typical wait) carries the
+  same numbers as the raw-only rows of the measured table in
+  ``docs/evaluation.md`` it is taken from (moved here from
+  ``test_docs_consistency.py`` when the README table lost its technical
+  columns).
 
 Consistency checks that span the README and other documents (test counts,
-performance rows, absolute claims) live in ``test_docs_consistency.py``.
+absolute claims) live in ``test_docs_consistency.py``.
 """
 
 from __future__ import annotations
@@ -32,6 +37,7 @@ import pytest
 REPO_ROOT = Path(__file__).resolve().parents[2]
 README = REPO_ROOT / "README.md"
 CLIPS_JSON = REPO_ROOT / "docs" / "media" / "clips.json"
+EVALUATION = REPO_ROOT / "docs" / "evaluation.md"
 
 ENGINEERS_HEADING = "## For engineers"
 HERO_QUESTION = "How much is my car insurance premium?"
@@ -164,6 +170,35 @@ def test_readme_try_it_ends_with_the_hero_question_on_the_samples() -> None:
     assert HERO_QUESTION in try_it
     assert try_it.index("make setup") < try_it.index("make compose-up")
     assert try_it.index("make compose-up") < try_it.index(HERO_QUESTION)
+
+
+def _table_rows(text: str, first_cell: str) -> list[list[str]]:
+    """Cells of every Markdown table row whose first cell matches the regex."""
+    rows = []
+    for line in text.splitlines():
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if line.startswith("|") and re.fullmatch(first_cell, cells[0]):
+            rows.append(cells)
+    return rows
+
+
+def test_readme_results_match_the_measured_rows() -> None:
+    """Each plain row equals its raw-only row in ``docs/evaluation.md``.
+
+    README: ``| Fast | 40 of 42 | 4.7 s |``. Source: ``| raw only | Fast |
+    off | 40/42 | 4.7 s | ... |`` (index, mode, thinking, correct, median
+    total). Correct answers and the typical wait (median total) must be the
+    same numbers, for all three modes.
+    """
+    source = {
+        row[1]: (row[3].replace("/", " of "), row[4])
+        for row in _table_rows(EVALUATION.read_text(), "raw only")
+        if row[2] == "off"
+    }
+    readme = _table_rows(_readme(), "Fast|Medium|High")
+    assert [row[0] for row in readme] == ["Fast", "Medium", "High"]
+    for mode, correct, wait in readme:
+        assert (correct, wait) == source[mode], f"{mode} row drifted"
 
 
 @pytest.mark.parametrize("clip", sorted(json.loads(CLIPS_JSON.read_text())["clips"]))

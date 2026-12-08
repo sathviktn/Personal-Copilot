@@ -67,13 +67,13 @@ The model is told to answer only from the passages it found, and to refuse when 
 
 It was tested on 42 questions with known answers, including 8 that the documents cannot answer. Each was sent to the running app, the way the chat sends it.
 
-| Index | Mode | Thinking | Correct | Median total | p90 | Median first token |
-|---|---|---|---|---|---|---|
-| raw only | Fast | off | 40/42 | 4.7 s | 7.9 s | 2.7 s |
-| raw only | Medium | off | 40/42 | 6.9 s | 10.1 s | 5.9 s |
-| raw only | High | off | 40/42 | 9.4 s | 19.8 s | 7.2 s |
+| Mode | Correct answers | Typical wait |
+|---|---|---|
+| Fast | 40 of 42 | 4.7 s |
+| Medium | 40 of 42 | 6.9 s |
+| High | 40 of 42 | 9.4 s |
 
-Measured on an Apple M5 MacBook with 24 GB of memory, running `qwen3:14b`. Fast, Medium and High trade speed for how many passages it reads; Medium is the default. All 8 unanswerable questions got the refusal. "Median total" is the typical wait for a full answer. The [full evaluation](docs/evaluation.md) has every run, the method and the two questions it missed. The test badges at the top link to the automated test runs.
+Measured on an Apple M5 MacBook with 24 GB of memory, running `qwen3:14b`. Fast, Medium and High trade speed for how many passages it reads; Medium is the default. All 8 unanswerable questions got the refusal. The [full evaluation](docs/evaluation.md) has every run, the method, the two questions it missed, and how long the slowest answers took and how soon the first words appeared. The test badges at the top link to the automated test runs.
 
 ## Try it
 

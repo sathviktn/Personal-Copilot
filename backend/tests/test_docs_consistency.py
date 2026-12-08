@@ -18,8 +18,9 @@ and each one below was found wrong in the pre-1.0 review:
   guarantee (a hostile document can still steer an answer, #252; the MCP
   server and the Google integrations send data out when enabled), so the
   absolute wording must not come back.
-* The README's short performance table is a copy of rows from the full table
-  in ``docs/evaluation.md``; a row edited in one place only fails here.
+* The README's short performance table is taken from rows of the full table
+  in ``docs/evaluation.md``. Since #280 it has plain columns, so the check
+  that each number matches its source row lives in ``test_readme.py``.
 * ``CLAUDE.md`` carried a "Historical Phase 1 checklists" block that the file
   itself called stale; CHANGELOG and git history keep that record.
 """
@@ -102,24 +103,6 @@ def test_docs_make_no_absolute_grounding_or_privacy_claim(doc: Path) -> None:
         "100% local",
     ):
         assert claim not in readme, f"{doc.name} still claims {claim!r}"
-
-
-def _performance_rows(text: str) -> list[str]:
-    """Table rows of the live performance table (they start with the index)."""
-    return [
-        line.strip()
-        for line in text.splitlines()
-        if line.startswith(("| raw only |", "| wiki compiled |"))
-    ]
-
-
-def test_readme_performance_rows_are_copied_from_evaluation_md() -> None:
-    """Each README row appears verbatim in the full table."""
-    readme_rows = _performance_rows(README.read_text())
-    full_rows = set(_performance_rows(EVALUATION.read_text()))
-    assert readme_rows, "README has no performance table"
-    missing = [row for row in readme_rows if row not in full_rows]
-    assert not missing, f"README rows not in docs/evaluation.md: {missing}"
 
 
 def test_claude_md_has_no_historical_checklists() -> None:
