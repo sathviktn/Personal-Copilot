@@ -22,7 +22,7 @@ Liveness + dependency probe. Always returns `200`; the body's bool fields say wh
 ```json
 {
   "status": "ok",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "ollama": true,
   "ollama_version": "0.23.2",
   "db": true,

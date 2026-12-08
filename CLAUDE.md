@@ -472,10 +472,11 @@ ADR-009 extends Phase 3 with a second, proactive track (one new external source:
 Cut deliberately (ADR-007): Terraform, Qdrant/BGE-M3 swap, ElevenLabs TTS
 (cloud TTS contradicts local-first; any future voice must be local-only).
 Kubernetes is not a phase — at most a small optional portfolio demo later.
-In progress: **M11 · Public launch** on `phase-8`: sample documents and recorded demo clips (#279), the README
-rewrite with detail moved into `docs/` (#280), and the files a public repository is expected to have, with the
-internal working notes removed (#281). It ships as v1.0.1; making the repository public stays the owner's call.
-Released: **v1.0.0 (2026-12-07): the core product is complete.** M9 (the MCP server #172 and agentic
+Current: **v1.0.1 (2026-12-08): M11 · Public launch** on `phase-8`: sample documents and recorded demo clips
+(#279), the README rewrite with detail moved into `docs/` (#280), and the files a public repository is expected
+to have, with the internal working notes removed and the example person in fixtures made fictional (#281). No
+behaviour change in the app. Making the repository public stays the owner's call.
+Before that: **v1.0.0 (2026-12-07): the core product is complete.** M9 (the MCP server #172 and agentic
 retrieval #171, off by default: +1 of 42 answers, median answer time 8.5 s → 17.9 s in Medium in-process;
 `docs/evaluation.md`) and M10, the pre-1.0 hardening pass (#251-#260, #264), shipped together in v1.0.0.
 M8 answer quality and the M3 security P1s shipped in v0.9.0. M8 built the instruments first (answer traces #184, a 42-case golden set #168), then contextual
@@ -553,9 +554,9 @@ issue branch ──PR──▶ phase-N ──PR──▶ develop ──PR──�
  (one issue)        (current phase)   (integration)   (released)
 ```
 
-- **Branches:** `main` = released code only (tags `vX.Y.Z`, latest `v1.0.0`). `develop` = integration
+- **Branches:** `main` = released code only (tags `vX.Y.Z`, latest `v1.0.1`). `develop` = integration
   of finished phases. `phase-N` = the current phase. `phase-1` is a frozen snapshot.
-- **Current phase branch: `phase-8`** (M11: public launch; cut from `develop` after v1.0.0, to ship as v1.0.1).
+- **Current phase branch: `phase-8`** (M11: public launch; cut from `develop` after v1.0.0, shipped as v1.0.1).
   `phase-7` (M9: agentic retrieval and MCP, plus M10: pre-1.0 hardening; shipped as v1.0.0),
   `phase-6` (M8: answer quality + M3 security P1s, shipped as v0.9.0),
   `phase-5` (M6: onboarding, shipped as v0.8.0), `phase-4` (M5.5: core polish, shipped as v0.7.0),
@@ -590,12 +591,14 @@ issue branch ──PR──▶ phase-N ──PR──▶ develop ──PR──�
 
 ## Current Status
 
-**M11 — Public launch: in progress on `phase-8` (to ship as v1.0.1).** Done: sample documents in
+**M11 — Public launch: shipped as v1.0.1 (2026-12-08).** Sample documents in
 `examples/sample-documents/` and front-page clips recorded against the real app by `make demo-media` (#279);
 the README rewritten as a one-minute read, with detail moved into `docs/` (`docs/README.md` is the index; #280);
 `CONTRIBUTING.md`, `SECURITY.md`, issue forms and a pull request template, and the internal working notes
-(takeover audit, backlog proposal, agent plans) removed from the tree (#281). The repository stays private
-until the owner decides to make it public.
+(takeover audit, backlog proposal, agent plans) removed from the tree, and the example person in fixtures and docs
+made fictional (#281). No behaviour change in the app; dependency updates from `develop` ride along (#275-#278).
+Final local gate on the release branch: 1,692 backend tests (96.33% coverage, 0 skipped with Ollama running),
+571 Vitest tests, 20 Playwright tests. The repository stays private until the owner decides to make it public.
 
 **Phase 1 — Foundation: shipped.** Full RAG path works end-to-end (Ollama + pgvector + FastAPI + React); Docker Compose single-command start; CI green. Historical detail lives in CHANGELOG.md and git history — do not duplicate it here.
 

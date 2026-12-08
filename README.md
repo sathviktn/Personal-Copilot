@@ -4,7 +4,7 @@
 
 **Ask your own documents a question. Get an answer with its source, or an honest "that's not in your documents". It runs on your own computer.**
 
-[![Version](https://img.shields.io/badge/version-1.0.0-blue)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-1.0.1-blue)](CHANGELOG.md)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 [![Backend tests](https://github.com/sathviktn/personal-copilot/actions/workflows/ci-backend.yml/badge.svg?branch=develop&event=pull_request)](https://github.com/sathviktn/personal-copilot/actions/workflows/ci-backend.yml)
 [![Frontend tests](https://github.com/sathviktn/personal-copilot/actions/workflows/ci-frontend.yml/badge.svg?branch=develop&event=pull_request)](https://github.com/sathviktn/personal-copilot/actions/workflows/ci-frontend.yml)
