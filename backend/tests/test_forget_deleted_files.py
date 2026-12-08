@@ -32,7 +32,7 @@ from tests.eval.test_golden_set_fast import HashEmbeddings
 ANSWERER_TARGET = "app.services.rag_service.OllamaAnswerer"
 
 GYM_PLAN = "Current squat working weight is 92.5 kg for five sets of five."
-BIO = "Sat builds Personal Copilot, a local-first assistant."
+BIO = "Robin builds Personal Copilot, a local-first assistant."
 
 
 @pytest.fixture

@@ -20,3 +20,5 @@ Every document behind the [front-page README](../README.md), one line each.
 | [Roadmap](roadmap.md) | Phases, milestones and what is planned next |
 | [Demo media](demo-media.md) | How the README clips are recorded, and what is trimmed |
 | [ADRs](adr/) | The nine decision records behind the current stack |
+| [Contributing](../CONTRIBUTING.md) | How to run the checks, branch and commit rules, where questions go |
+| [Security policy](../SECURITY.md) | Supported version and how to report a vulnerability privately |

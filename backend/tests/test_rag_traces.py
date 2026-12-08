@@ -135,7 +135,7 @@ async def _ask(service: RagService, streamed: bool, question: str = "Where?"):
 @pytest.mark.parametrize("streamed", [False, True])
 async def test_wiki_answer_is_traced(streamed: bool) -> None:
     clock, sink = FakeClock(), ListSink()
-    service = _service(clock, WIKI_AND_RAW, {"wiki": "You live in Melbourne."}, sink)
+    service = _service(clock, WIKI_AND_RAW, {"wiki": "You live in Wellington."}, sink)
 
     payload = await _ask(service, streamed)
 
@@ -153,7 +153,7 @@ async def test_wiki_answer_is_traced(streamed: bool) -> None:
 @pytest.mark.parametrize("streamed", [False, True])
 async def test_raw_fallback_is_traced(streamed: bool) -> None:
     clock, sink = FakeClock(), ListSink()
-    answers = {"wiki": REFUSAL, "raw": "Melbourne, per your notes."}
+    answers = {"wiki": REFUSAL, "raw": "Wellington, per your notes."}
     service = _service(clock, WIKI_AND_RAW, answers, sink)
 
     await _ask(service, streamed)
@@ -222,7 +222,7 @@ async def test_greeting_is_traced_without_retrieval(streamed: bool) -> None:
 async def test_stage_timings_add_up_to_the_total(streamed: bool) -> None:
     """Raw fallback: two retrievals (10 embed + 5 search) and two answers."""
     clock, sink = FakeClock(), ListSink()
-    answers = {"wiki": REFUSAL, "raw": "Melbourne."}
+    answers = {"wiki": REFUSAL, "raw": "Wellington."}
     service = _service(clock, WIKI_AND_RAW, answers, sink)
 
     await _ask(service, streamed)
@@ -242,7 +242,7 @@ async def test_stage_timings_add_up_to_the_total(streamed: bool) -> None:
 async def test_stream_records_time_to_first_visible_token() -> None:
     """The wiki refusal shows nothing; the first raw token is at 160 ms."""
     clock, sink = FakeClock(), ListSink()
-    answers = {"wiki": REFUSAL, "raw": "Melbourne, per your notes."}
+    answers = {"wiki": REFUSAL, "raw": "Wellington, per your notes."}
     service = _service(clock, WIKI_AND_RAW, answers, sink)
 
     await _ask(service, streamed=True)
@@ -262,7 +262,7 @@ async def test_json_path_has_no_first_token_time() -> None:
 
 async def test_query_and_stream_record_the_same_trace() -> None:
     """One shared path: only ``streamed``, ids, times and first token differ."""
-    answers = {"wiki": REFUSAL, "raw": "Melbourne, per your notes."}
+    answers = {"wiki": REFUSAL, "raw": "Wellington, per your notes."}
     traces = []
     for streamed in (False, True):
         clock, sink = FakeClock(), ListSink()
@@ -325,7 +325,7 @@ async def test_a_model_failure_is_traced_and_still_raised(streamed: bool) -> Non
 
 async def test_closing_a_stream_early_is_traced_as_stopped() -> None:
     clock, sink = FakeClock(), ListSink()
-    service = _service(clock, WIKI_AND_RAW, {"wiki": "You live in Melbourne."}, sink)
+    service = _service(clock, WIKI_AND_RAW, {"wiki": "You live in Wellington."}, sink)
 
     events = service.stream("Where?", top_k=5, mode="fast")
     async for event in events:

@@ -45,7 +45,7 @@ async def test_wiki_compiler_generates_namespaced_pages() -> None:
     compiler = WikiCompiler(llm=fake_llm)
     raw_docs = [
         Document(
-            page_content="Sat builds Personal Copilot with FastAPI and React.",
+            page_content="Robin builds Personal Copilot with FastAPI and React.",
             metadata={"file_path": "about-me/bio.md", "source": "about-me/bio.md"},
         )
     ]
@@ -135,7 +135,7 @@ async def test_wiki_pages_start_with_okf_frontmatter() -> None:
     pages = await WikiCompiler(llm=FakeWikiLLM()).generate_pages(
         [
             Document(
-                page_content="Sat builds Personal Copilot.",
+                page_content="Robin builds Personal Copilot.",
                 metadata={"file_path": "about-me/bio.md"},
             )
         ]
