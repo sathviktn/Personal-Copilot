@@ -38,7 +38,7 @@ class _FakeRetrieval:
             return []
         return [
             Document(
-                page_content="Sat lives in Melbourne.",
+                page_content="Robin lives in Wellington.",
                 metadata={
                     "file_path": "notes/sat.md",
                     "namespace": "raw",
@@ -95,9 +95,9 @@ def test_stream_returns_unbuffered_event_stream(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Media type plus the headers that stop proxies buffering the answer."""
-    _patch(monkeypatch, ["Sat lives ", "in Melbourne."])
+    _patch(monkeypatch, ["Robin lives ", "in Wellington."])
 
-    resp = client.post("/query/stream", json={"question": "Where does Sat live?"})
+    resp = client.post("/query/stream", json={"question": "Where does Robin live?"})
 
     assert resp.status_code == 200
     assert resp.headers["content-type"].startswith("text/event-stream")
@@ -108,10 +108,10 @@ def test_stream_returns_unbuffered_event_stream(
 def test_stream_sends_status_tokens_then_done(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _patch(monkeypatch, ["Sat lives ", "in Melbourne."])
+    _patch(monkeypatch, ["Robin lives ", "in Wellington."])
 
     events = _events(
-        client.post("/query/stream", json={"question": "Where does Sat live?"}).text
+        client.post("/query/stream", json={"question": "Where does Robin live?"}).text
     )
 
     assert [name for name, _ in events] == [
@@ -121,7 +121,7 @@ def test_stream_sends_status_tokens_then_done(
         "token",
         "done",
     ]
-    assert events[-1][1]["answer"] == "Sat lives in Melbourne."
+    assert events[-1][1]["answer"] == "Robin lives in Wellington."
     assert events[-1][1]["sources"][0]["file_path"] == "notes/sat.md"
 
 
@@ -140,7 +140,7 @@ def test_model_failure_mid_stream_ends_with_an_error_event(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Partial tokens stay; the stream closes with a readable ``error``."""
-    _patch(monkeypatch, ["Sat lives ", ConnectionError("connection refused")])
+    _patch(monkeypatch, ["Robin lives ", ConnectionError("connection refused")])
 
     events = _events(client.post("/query/stream", json={"question": "Where?"}).text)
 

@@ -62,7 +62,7 @@ async def hybrid_corpus(require_db, monkeypatch: pytest.MonkeyPatch):
             namespace="raw",
             file_hash="a" * 64,
             indexed_at=now,
-            content="Sat is building a local personal assistant application.",
+            content="Robin is building a local personal assistant application.",
             embedding=QUERY_VEC,
         ),
         # Weak vector match (orthogonal), but contains the rare exact

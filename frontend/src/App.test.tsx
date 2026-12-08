@@ -170,7 +170,7 @@ describe("App conversation async updates", () => {
       screen.getByPlaceholderText(
         "Ask a question. Shift+Enter for a new line.",
       ),
-      "Who is Sat?",
+      "Who is Robin?",
     );
     await user.click(screen.getByRole("button", { name: /send/i }));
     await waitFor(() => expect(api.query).toHaveBeenCalledTimes(1));
@@ -179,7 +179,7 @@ describe("App conversation async updates", () => {
 
     await act(async () => {
       resolveQuery({
-        answer: "Sat is an AI engineer.",
+        answer: "Robin is an AI engineer.",
         sources: [],
       });
     });
@@ -187,15 +187,15 @@ describe("App conversation async updates", () => {
     await waitFor(() =>
       expect(screen.queryByText("...")).not.toBeInTheDocument(),
     );
-    expect(screen.queryByText("Sat is an AI engineer.")).not.toBeInTheDocument();
+    expect(screen.queryByText("Robin is an AI engineer.")).not.toBeInTheDocument();
 
-    // ^ anchor: the row's delete button is also named "…Who is Sat?".
-    await user.click(screen.getByRole("button", { name: /^who is sat/i }));
+    // ^ anchor: the row's delete button is also named "…Who is Robin?".
+    await user.click(screen.getByRole("button", { name: /^who is robin/i }));
 
-    const transcript = screen.getByText("Sat is an AI engineer.").closest("main");
+    const transcript = screen.getByText("Robin is an AI engineer.").closest("main");
     expect(transcript).not.toBeNull();
     expect(
-      within(transcript as HTMLElement).getAllByText("Who is Sat?"),
+      within(transcript as HTMLElement).getAllByText("Who is Robin?"),
     ).toHaveLength(2);
   });
 

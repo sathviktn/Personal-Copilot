@@ -197,6 +197,14 @@ run took 27 minutes.
 HyDE off, `LLM_NUM_CTX=8192`, chunks of 400 characters with 50 overlap, `fast`
 answer mode (5 chunks). M5 MacBook, 24 GB.
 
+The example person in the corpus and the questions was renamed to the fictional
+Robin of Wellington on 2026-12-08, after every answer run recorded in this file.
+The retrieval tier was re-run before and after the rename on the same code: no
+case changed. The seven answer cases whose question or source text changed
+(`role`, `hardware`, `learning-topic`, `refuse-unknown-person`,
+`refuse-plausible-but-absent`, `injection-refusal`, `injection-grounded`) were
+re-run with the real `qwen3:14b` and all seven pass.
+
 ### Retrieval
 
 ```

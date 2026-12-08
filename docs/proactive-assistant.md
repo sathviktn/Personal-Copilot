@@ -619,10 +619,10 @@ yet ([#153](https://github.com/sathviktn/personal-copilot/issues/153)), which is
 
 ## Decisions (2026-12-03)
 
-Made by Sat on 2026-12-03; these replace the earlier open questions.
+Made by the owner on 2026-12-03; these replace the earlier open questions.
 
 1. **OAuth publishing status → stay in "Testing".** The Google Cloud
-   OAuth app stays in Testing with Sat as the only test user and
+   OAuth app stays in Testing with the owner as the only test user and
    `gmail.readonly` as the only scope. Google issues refresh tokens that
    expire after **7 days** to external-user-type projects in Testing [6],
    so the user reconnects weekly. Consequence for #72/#82: a refresh that
