@@ -195,9 +195,10 @@ def test_readme_privacy_sentence_keeps_its_qualifier() -> None:
 
 
 def test_readme_ends_with_built_by() -> None:
-    """The author line is last and links the GitHub profile."""
+    """The author line is last and links the GitHub and LinkedIn profiles."""
     text = _readme()
     built_by = _section(text, "## Built by")
     assert "https://github.com/sathviktn" in built_by
+    assert "https://www.linkedin.com/in/sathviktn/" in built_by
     assert "test-first" in built_by
     assert text.rstrip().endswith(built_by.rstrip())

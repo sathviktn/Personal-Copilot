@@ -142,5 +142,4 @@ A cloud assistant connected this way receives the passages it asks for. Setup an
 
 ## Built by
 
-Designed and directed by Sat ([GitHub](https://github.com/sathviktn)). Built with AI coding agents under a test-first workflow: every change passes the test suite and a measured accuracy check before it merges.
-<!-- LinkedIn: the owner adds the profile link here, next to GitHub. -->
+Designed and directed by Sat ([GitHub](https://github.com/sathviktn) · [LinkedIn](https://www.linkedin.com/in/sathviktn/)). Built with AI coding agents under a test-first workflow: every change passes the test suite and a measured accuracy check before it merges.
