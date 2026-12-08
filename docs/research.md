@@ -5,6 +5,21 @@ of the system they inform. Each entry notes the paper's own limitations
 and future-work directions, and how they shaped this project's roadmap.
 All arXiv IDs verified against arxiv.org (2026-07-17).
 
+## At a glance
+
+The cornerstones, as the README listed them before the front-page rewrite
+(#280); each has a full entry below.
+
+| Paper | What it contributes here |
+|---|---|
+| Lewis et al., *Retrieval-Augmented Generation* (NeurIPS 2020) — [arXiv:2005.11401](https://arxiv.org/abs/2005.11401) | The foundational retrieve-then-generate pattern; its index-freshness framing motivates the watcher |
+| Gao et al., *RAG for LLMs: A Survey* (2024) — [arXiv:2312.10997](https://arxiv.org/abs/2312.10997) | The Naive→Advanced→Modular taxonomy this project's phases map onto; names *negative rejection*, which the refusal contract implements |
+| Sarthi et al., *RAPTOR* (ICLR 2024) — [arXiv:2401.18059](https://arxiv.org/abs/2401.18059) | Peer-reviewed validation of storing LLM-written abstractions beside raw chunks — the wiki layer's design |
+| Edge et al., *GraphRAG* (Microsoft, 2024) — [arXiv:2404.16130](https://arxiv.org/abs/2404.16130) | Pre-synthesized summaries answering corpus-level questions raw RAG can't |
+| Cormack et al., *Reciprocal Rank Fusion* (SIGIR 2009) — [DOI:10.1145/1571941.1572114](https://dl.acm.org/doi/10.1145/1571941.1572114) | The Phase 3 fusion algorithm for hybrid keyword + vector search |
+| Es et al., *RAGAS* (EACL 2024) — [arXiv:2309.15217](https://arxiv.org/abs/2309.15217) | Reference-free faithfulness metrics behind the golden-set eval |
+| Packer et al., *MemGPT* (2023) — [arXiv:2310.08560](https://arxiv.org/abs/2310.08560) | A deliberate *anti*-influence: why conversation memory here is plain CRUD, not LLM-managed |
+
 ## Foundations & surveys
 
 ### Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks

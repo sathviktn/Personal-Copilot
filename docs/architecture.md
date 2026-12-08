@@ -2,6 +2,104 @@
 
 Personal Copilot is a local-first retrieval-augmented generation system, deliberately built as one modular monolith (FastAPI + Postgres/pgvector + Ollama), not microservices — see [ADR-007](adr/adr-007-descoping.md) for why that's the right call at solo, single-user scale.
 
+## What it does, in full
+
+Moved here from the README in the front-page rewrite (#280); the README keeps
+four headline features with a clip each.
+
+Point Personal Copilot at a folder of documents — Markdown, plain text, PDFs, Word (`.docx`), PowerPoint (`.pptx`) — then ask questions in a chat UI:
+
+- **Grounded answers only** — every answer comes from *your* documents, with file-level citations under each reply.
+- **Honest refusals** — if the answer isn't in your documents, it says exactly that: *"I don't have that information in your documents."* It will not guess.
+- **Local by default** — embeddings, vector search, and the LLM all run on-device through [Ollama](https://ollama.com), and the database is local Postgres. The app calls no cloud model and sends no telemetry. Data leaves the machine only through what you switch on: Gmail and Google Drive talk to Google, and an MCP client you connect receives the passages it asks for.
+- **Answers "big picture" questions too** — an LLM-compiled wiki layer pre-synthesizes your notes into cross-linked pages, so corpus-level questions ("what are the main themes across my notes?") work, not just needle-in-haystack lookups.
+- **Stays current automatically** — a folder watcher re-indexes changed files; the wiki can rebuild after edits settle (opt-in via `WIKI_AUTO_COMPILE_ENABLED`) or on demand.
+- **Chats persist** — conversations are stored in Postgres and survive a page refresh.
+- **Reminds you before bills are due (experimental, opt-in)** — connect Gmail read-only and the local model spots bills in your inbox, then surfaces each one the day before it is due, with the quoted line from the email as its citation. Off by default; see [proactive-assistant.md](proactive-assistant.md).
+- **Use your documents from other assistants (opt-in)** — a read-only [MCP](https://modelcontextprotocol.io) server lets Claude Desktop, Claude Code or any MCP client search your documents, ask grounded questions and list your sources, over stdio with no network port. Off by default: a cloud assistant you connect receives the passages it asks for. See [mcp.md](mcp.md).
+- **Multiple sources dashboard** — connect several folders (and, when enabled, Google Drive) independently, each syncing in the background with its own progress and a toast when it finishes; disconnect or refresh any of them without touching the others.
+
+## How answers are grounded
+
+Two knowledge layers over one vector store, queried wiki-first with raw fallback:
+
+1. **RAG layer (always on):** documents are chunked (400 chars, 50 overlap), embedded with `nomic-embed-text` (768-dim), and stored in PostgreSQL + pgvector. Questions are embedded the same way and matched by cosine similarity.
+2. **LLM Wiki layer:** the local LLM reads your raw chunks and *compiles* structured wiki pages (one per source, plus a cross-linked index) — the [Karpathy "LLM wiki" idea](adr/adr-006-wiki-layer.md), independently validated by the RAPTOR and GraphRAG papers (see [research.md](research.md)) and since standardized by Google as the **[Open Knowledge Format](adr/adr-006-wiki-layer.md)**. Pages are emitted OKF-conformant (YAML frontmatter with `id`/`category`/`updated`/`confidence`/`source`, `[[id]]` cross-links), so the compiled wiki is portable to any OKF-aware tool — including plain Obsidian. Wiki pages live in the same table under a separate `namespace`.
+
+At query time the assistant searches the wiki namespace first; if the wiki is empty or refuses, it falls back to raw chunks. The grounding rule is enforced twice — in the system prompt *and* in code (empty retrieval short-circuits straight to the refusal sentence). Retrieved text is fenced off as untrusted data and the rules are restated after it, so instructions hidden inside a document ("ignore previous instructions…") are usually treated as content, not commands. *Usually*: no prompt-level defence is absolute. In a live re-check a hostile note beside the answer was still obeyed in 1 of 9 answers (before the fix: 4 of 9); see the [threat model](security.md) (T4) and [evaluation.md](evaluation.md#prompt-injection-252-2026-12-07).
+
+## System diagram
+
+One deliberately small **modular monolith** — FastAPI + Postgres/pgvector + Ollama + React. No microservices, no queues, no Kubernetes ([ADR-007](adr/adr-007-descoping.md) explains why that's the right call at solo, single-user scale).
+
+```mermaid
+flowchart LR
+    subgraph Sources
+        W[📁 workspace/<br/>.md + .pdf]
+        U[🌐 Browser folder upload]
+        G[☁️ Google Drive<br/><i>experimental, off by default</i>]
+    end
+
+    subgraph Backend[FastAPI monolith]
+        C[Connectors] --> CH[Chunker<br/>400 chars / 50 overlap]
+        CH --> E[nomic-embed-text<br/>via Ollama]
+        WC[🪄 Wiki Compiler<br/>on demand / opt-in auto-compile]
+        R[Retrieval<br/>cosine top-k] --> RS[RagService<br/>wiki-first → raw fallback]
+        RS --> LLM[qwen3:14b<br/>via Ollama<br/>strict grounding prompt]
+        FW[👁 Folder watcher<br/>mtime polling] -.re-ingest.-> C
+        FW -.schedule.-> WC
+    end
+
+    subgraph Storage[PostgreSQL 16]
+        PV[(chunks table<br/>pgvector 768-dim<br/>namespace: raw / wiki)]
+        CV[(conversations +<br/>messages)]
+    end
+
+    W & U & G --> C
+    E --> PV
+    PV --> WC --> PV
+    PV --> R
+    LLM --> API[/query + citations/]
+    API --> UI[⚛️ React chat UI]
+    UI <--> CV
+```
+
+### Query flow
+
+```mermaid
+sequenceDiagram
+    participant User
+    participant API as FastAPI /query
+    participant RAG as RagService
+    participant PG as pgvector
+    participant LLM as Ollama (qwen3:14b)
+
+    User->>API: question
+    API->>RAG: query(question, mode)
+    RAG->>PG: search namespace="wiki"
+    alt wiki has relevant context
+        RAG->>LLM: grounded prompt + wiki chunks
+        LLM-->>RAG: answer (or refusal)
+    end
+    opt wiki empty or refused
+        RAG->>PG: search namespace="raw"
+        RAG->>LLM: grounded prompt + raw chunks
+        LLM-->>RAG: answer (or refusal)
+    end
+    RAG-->>API: answer + cited sources
+    API-->>User: answer + file-level citations
+```
+
+## Design principles
+
+| Principle | What it means here |
+|---|---|
+| 🔒 **Privacy-first, local-first** | Documents, embeddings, search, generation, and even LLM-judged evaluation all run on-device; the integrations that do send data out (Gmail, Drive, MCP) are off until you turn them on |
+| 🧱 **One database for everything** | pgvector rows carry typed metadata columns (no opaque JSON blobs); conversations live beside them ([ADR-001](adr/adr-001-pgvector.md)) |
+| 🚫 **Grounding over fluency** | The refusal contract is a feature, tested explicitly (the literature calls this *negative rejection*) |
+| ✂️ **Deliberately descoped** | 6 phases collapsed to 3; Terraform/Qdrant/cloud-TTS cut on purpose ([ADR-007](adr/adr-007-descoping.md)) |
+| 🧪 **TDD throughout** | 1,632 backend tests, 571 Vitest tests and 20 Playwright tests, written red-first; plus two golden sets (RAG answers and bill extraction), each with a fast CI gate and a local-model tier (`pytest -m eval`) |
+
 ## Core Flow
 
 ```text
@@ -139,6 +237,23 @@ manual end-to-end walkthrough is [demo-gmail-reminders.md](demo-gmail-reminders.
 - **Agentic retrieval is bounded and off by default (#171):** with `AGENTIC_RETRIEVAL_ENABLED`, before a tier's passages go to the answer model the chat model judges them in one JSON-schema call (`app/services/agentic_retrieval.py`: sufficient, what is missing, a search query). If they fall short, the same tier is searched with that query and the new passages are added; the answer is then written as before, so the refusal sentence and the citation rule are untouched. Hard caps: `AGENTIC_MAX_ROUNDS` searches per question (default 2) and `AGENTIC_TIME_BUDGET_SECONDS` (default 30) for checks and searches together, one budget shared across tiers (the check runs under `asyncio.wait_for` with the time left, and so does the search again, #254); a tier's context never grows past twice the mode's top-k; a failed, late or useless check just ends the loop. A failed check is logged as its exception type only, never the model's reply or a traceback, since a schema failure's message quotes the raw reply (#254). It runs in Medium and High only (`AGENTIC_RETRIEVAL_MODES`), lives in the tier walk `/query` and `/query/stream` share, streams a `searching_again` status, and records every check as a round on its tier in the answer trace: verdict, timings, passage references and the query as a length and hash, never model-written text (#254). The check sees passages through the same fences as the answer (`app/services/prompt_fence.py`) and uses the chat model's settings, so Ollama never reloads. Measured in `docs/evaluation.md`.
 - **Other assistants get a read-only, opt-in door (#172):** the MCP server is stdio only (no listener, so no new network surface), off by default, and exposes exactly three read-only tools that reuse the existing retrieval and answer services. Its one privacy cost is stated where it is enabled: a cloud assistant as the client receives the passages it asks for ([mcp.md](mcp.md), [security.md](security.md#10-mcp-server-172)).
 - **Chats persist, memory doesn't get clever:** conversations are plain CRUD rows in Postgres, not LLM-managed memory — see docs/research.md's MemGPT entry for why that restraint matters on a local 14B model.
+
+## Tech stack at a glance
+
+The short version of the table below, as the README used to show it (#280).
+
+| Layer | Technology | Why |
+|---|---|---|
+| Backend | Python 3.11 · FastAPI (async) · SQLAlchemy 2 + asyncpg | Async-native, typed, auto-OpenAPI |
+| Orchestration | LangChain 1.x — *text splitter + Ollama clients only*; document loaders are hand-rolled | Retrieval SQL is hand-written to keep typed columns ([ADR-003](adr/adr-003-langchain-scoped.md)) |
+| Embeddings | `nomic-embed-text` (768-dim) via local Ollama | Free, private, strong MTEB quality ([ADR-004](adr/adr-004-ollama-local.md)) |
+| LLM | `qwen3:14b` via local Ollama | Best local instruction-following on a 24 GB Apple Silicon machine |
+| Vector store | PostgreSQL 16 + pgvector | One DB for vectors, metadata, and conversations ([ADR-001](adr/adr-001-pgvector.md)) |
+| Frontend | React 19 · TypeScript · Vite · Tailwind v4 | Thin shell + feature hooks; no god-components |
+| Packaging | `uv` (Python) · npm (frontend) | Fast, lockfile-reproducible |
+| Infra | Docker Compose (ARM64-aware, Ollama on host) | Single-command startup |
+| CI/CD | GitHub Actions | ruff + mypy + pytest (real pgvector service) / ESLint + tsc + Vitest + build + Playwright; pip-audit + npm audit + gitleaks |
+| Evaluation | pytest + DeepEval golden set, judged by the **local** model | Refusal-contract + faithfulness scoring, zero cloud calls |
 
 ## Tech Stack — ADR Summary Table
 
