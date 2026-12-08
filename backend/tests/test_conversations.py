@@ -49,13 +49,13 @@ def test_append_and_fetch_messages_in_order(client: TestClient) -> None:
 
     first = client.post(
         f"/conversations/{conversation_id}/messages",
-        json={"role": "user", "content": "What is Sat building?"},
+        json={"role": "user", "content": "What is Robin building?"},
     )
     second = client.post(
         f"/conversations/{conversation_id}/messages",
         json={
             "role": "assistant",
-            "content": "Sat is building Personal Copilot.",
+            "content": "Robin is building Personal Copilot.",
             "sources": [
                 {"file_path": "about-me/bio.md", "namespace": "raw", "score": 0.9}
             ],
@@ -69,7 +69,7 @@ def test_append_and_fetch_messages_in_order(client: TestClient) -> None:
     assert detail.status_code == 200
     messages = detail.json()["messages"]
     assert [m["role"] for m in messages] == ["user", "assistant"]
-    assert messages[0]["content"] == "What is Sat building?"
+    assert messages[0]["content"] == "What is Robin building?"
     assert messages[1]["sources"][0]["file_path"] == "about-me/bio.md"
 
 
@@ -79,11 +79,11 @@ def test_first_user_message_sets_conversation_title(client: TestClient) -> None:
 
     client.post(
         f"/conversations/{conversation_id}/messages",
-        json={"role": "user", "content": "What is Sat's current project?"},
+        json={"role": "user", "content": "What is Robin's current project?"},
     )
 
     detail = client.get(f"/conversations/{conversation_id}")
-    assert detail.json()["title"] == "What is Sat's current project?"
+    assert detail.json()["title"] == "What is Robin's current project?"
 
 
 def test_long_first_message_title_is_truncated(client: TestClient) -> None:

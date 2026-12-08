@@ -38,7 +38,7 @@ function event(name: string, data: unknown): string {
   return `event: ${name}\ndata: ${JSON.stringify(data)}\n\n`;
 }
 
-const DONE = { answer: "Sat builds things.", sources: [{ file_path: "a.md" }] };
+const DONE = { answer: "Robin builds things.", sources: [{ file_path: "a.md" }] };
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -75,7 +75,7 @@ describe("streamQuery", () => {
     const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(
       sseResponse([
         event("status", { stage: "searching" }),
-        event("status", { stage: "answering" }) + event("token", { text: "Sat " }),
+        event("status", { stage: "answering" }) + event("token", { text: "Robin " }),
         event("token", { text: "builds things." }),
         event("done", DONE),
       ]),
@@ -91,7 +91,7 @@ describe("streamQuery", () => {
 
     expect(result).toEqual(DONE);
     expect(onStatus.mock.calls).toEqual([["searching"], ["answering"]]);
-    expect(onToken.mock.calls).toEqual([["Sat "], ["builds things."]]);
+    expect(onToken.mock.calls).toEqual([["Robin "], ["builds things."]]);
     const [url, init] = fetchMock.mock.calls[0]!;
     expect(url).toBe("/api/query/stream");
     expect(init?.method).toBe("POST");

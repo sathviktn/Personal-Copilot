@@ -334,14 +334,14 @@ class _FakeRetrieval:
             return []
         return [
             Document(
-                page_content="Sat lives in Melbourne.",
+                page_content="Robin lives in Wellington.",
                 metadata={"file_path": "notes/sat.md", "namespace": "raw"},
             )
         ]
 
 
 class _Reply:
-    content = "Sat lives in Melbourne."
+    content = "Robin lives in Wellington."
 
 
 class _FakeModel:
@@ -379,7 +379,7 @@ def _done_payload(body: str) -> dict[str, Any]:
 
 @pytest.mark.parametrize("streamed", [False, True])
 async def test_each_question_stores_one_trace(tracing_on: None, streamed: bool) -> None:
-    body = {"question": "Where does Sat live?", "mode": "fast"}
+    body = {"question": "Where does Robin live?", "mode": "fast"}
     with _app_client() as client:
         if streamed:
             payload = _done_payload(client.post("/query/stream", json=body).text)
@@ -389,7 +389,7 @@ async def test_each_question_stores_one_trace(tracing_on: None, streamed: bool) 
     (row,) = await _rows()
     assert str(row.id) == payload["trace_id"]
     assert (row.question, row.mode, row.streamed) == (
-        "Where does Sat live?",
+        "Where does Robin live?",
         "fast",
         streamed,
     )

@@ -201,7 +201,7 @@ describe("useChat conversation persistence", () => {
     await waitFor(() => expect(result.current.conversations).toHaveLength(1));
 
     act(() => {
-      result.current.setInput("What is Sat building?");
+      result.current.setInput("What is Robin building?");
     });
     await act(async () => {
       await result.current.sendMessage();
@@ -210,7 +210,7 @@ describe("useChat conversation persistence", () => {
     expect(api.createConversation).toHaveBeenCalledTimes(1);
     expect(api.appendMessage).toHaveBeenCalledWith("new-backend-id", {
       role: "user",
-      content: "What is Sat building?",
+      content: "What is Robin building?",
     });
     expect(api.appendMessage).toHaveBeenCalledWith("new-backend-id", {
       role: "assistant",
@@ -367,7 +367,7 @@ async function sendQuestion() {
   const hook = renderHook(() => useChat());
   await waitFor(() => expect(hook.result.current.conversations).toHaveLength(1));
   act(() => {
-    hook.result.current.setInput("What does Sat build?");
+    hook.result.current.setInput("What does Robin build?");
   });
   let sent: Promise<void> = Promise.resolve();
   act(() => {
@@ -410,7 +410,7 @@ describe("useChat streamed answers (#167)", () => {
     act(() => stream.handlers.onStatus?.("answering"));
     expect(result.current.streamStatus).toBe("searching_again");
 
-    act(() => stream.handlers.onToken?.("Sat"));
+    act(() => stream.handlers.onToken?.("Robin"));
     expect(result.current.streamStatus).toBeNull();
   });
 
@@ -424,24 +424,24 @@ describe("useChat streamed answers (#167)", () => {
     expect(result.current.streamStatus).toBe("answering");
     expect(lastMessage(result)?.role).toBe("user");
 
-    act(() => stream.handlers.onToken?.("Sat "));
+    act(() => stream.handlers.onToken?.("Robin "));
     expect(result.current.streamStatus).toBeNull();
     expect(lastMessage(result)).toMatchObject({
       role: "assistant",
-      content: "Sat ",
+      content: "Robin ",
       streaming: true,
     });
     const pendingId = lastMessage(result)?.id;
 
     act(() => stream.handlers.onToken?.("builds a copilot."));
-    expect(lastMessage(result)?.content).toBe("Sat builds a copilot.");
+    expect(lastMessage(result)?.content).toBe("Robin builds a copilot.");
     // Same message grows in place: one bubble, stable key.
     expect(lastMessage(result)?.id).toBe(pendingId);
     expect(assistantPersists()).toHaveLength(0);
 
     await act(async () => {
       stream.resolve({
-        answer: "Sat builds a copilot.",
+        answer: "Robin builds a copilot.",
         sources: [{ file_path: "notes/sat.md" }],
       });
       await sent;
@@ -449,7 +449,7 @@ describe("useChat streamed answers (#167)", () => {
 
     expect(lastMessage(result)).toMatchObject({
       id: pendingId,
-      content: "Sat builds a copilot.",
+      content: "Robin builds a copilot.",
       sources: [{ file_path: "notes/sat.md" }],
       streaming: false,
     });
@@ -459,7 +459,7 @@ describe("useChat streamed answers (#167)", () => {
         "chat-1",
         {
           role: "assistant",
-          content: "Sat builds a copilot.",
+          content: "Robin builds a copilot.",
           sources: [{ file_path: "notes/sat.md" }],
         },
       ],
@@ -585,7 +585,7 @@ describe("useChat links each answer trace to its saved message (#227)", () => {
     const { sent } = await sendQuestion();
 
     await act(async () => {
-      stream.resolve({ answer: "Sat builds.", sources: [], trace_id: "trace-1" });
+      stream.resolve({ answer: "Robin builds.", sources: [], trace_id: "trace-1" });
       await sent;
     });
 
@@ -594,7 +594,7 @@ describe("useChat links each answer trace to its saved message (#227)", () => {
         "chat-1",
         {
           role: "assistant",
-          content: "Sat builds.",
+          content: "Robin builds.",
           sources: [],
           trace_id: "trace-1",
         },
@@ -632,12 +632,12 @@ describe("useChat links each answer trace to its saved message (#227)", () => {
     const { sent } = await sendQuestion();
 
     await act(async () => {
-      stream.resolve({ answer: "Sat builds.", sources: [], ...extra });
+      stream.resolve({ answer: "Robin builds.", sources: [], ...extra });
       await sent;
     });
 
     const [[, body]] = assistantPersists();
-    expect(body).toEqual({ role: "assistant", content: "Sat builds.", sources: [] });
+    expect(body).toEqual({ role: "assistant", content: "Robin builds.", sources: [] });
     expect("trace_id" in body).toBe(false);
   });
 

@@ -22,7 +22,7 @@ Liveness + dependency probe. Always returns `200`; the body's bool fields say wh
 ```json
 {
   "status": "ok",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "ollama": true,
   "ollama_version": "0.23.2",
   "db": true,
@@ -513,14 +513,14 @@ Retrieved chunks are treated as **untrusted data** (#27): each is wrapped in a `
 
 ```json
 {
-  "question": "What are Sat's skills?",
+  "question": "What are Robin's skills?",
   "mode": "medium"
 }
 ```
 
 ```json
 {
-  "answer": "Sat's skills include Python, TypeScript, React, FastAPI, ...",
+  "answer": "Robin's skills include Python, TypeScript, React, FastAPI, ...",
   "sources": [
     {
       "file_path": "about-me/bio.md",

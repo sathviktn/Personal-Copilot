@@ -79,7 +79,7 @@ async def test_sync_ingests_files_and_marks_source_done(
     _patch_embeddings(monkeypatch)
     vault = tmp_path / "notes"
     vault.mkdir()
-    (vault / "bio.md").write_text("Sat builds Personal Copilot.", encoding="utf-8")
+    (vault / "bio.md").write_text("Robin builds Personal Copilot.", encoding="utf-8")
 
     created = client.post(
         "/sources",
@@ -112,7 +112,7 @@ async def test_chunks_from_a_source_are_tagged_with_its_id(
     _patch_embeddings(monkeypatch)
     vault = tmp_path / "notes"
     vault.mkdir()
-    (vault / "bio.md").write_text("Sat builds Personal Copilot.", encoding="utf-8")
+    (vault / "bio.md").write_text("Robin builds Personal Copilot.", encoding="utf-8")
 
     created = client.post(
         "/sources",
@@ -148,7 +148,7 @@ async def test_partially_failed_sync_reports_error_not_done(
     monkeypatch.setattr(ingestion_module, "get_embeddings", lambda: FlakyEmbeddings())
     vault = tmp_path / "notes"
     vault.mkdir()
-    (vault / "bio.md").write_text("Sat builds Personal Copilot.", encoding="utf-8")
+    (vault / "bio.md").write_text("Robin builds Personal Copilot.", encoding="utf-8")
 
     created = client.post(
         "/sources",
@@ -204,7 +204,7 @@ async def test_delete_source_cascades_its_chunks(
     _patch_embeddings(monkeypatch)
     vault = tmp_path / "notes"
     vault.mkdir()
-    (vault / "bio.md").write_text("Sat builds Personal Copilot.", encoding="utf-8")
+    (vault / "bio.md").write_text("Robin builds Personal Copilot.", encoding="utf-8")
 
     created = client.post(
         "/sources",

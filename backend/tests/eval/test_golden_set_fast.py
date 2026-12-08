@@ -176,7 +176,7 @@ def test_grounded_question_retrieves_expected_source(fast_client, case: dict):
     """Retrieval ranks a file the golden case was written against first.
 
     "Somewhere in the citations" is too weak: a second file often rides
-    along (e.g. anything mentioning "Sat" pulls in the profile), and for a
+    along (e.g. anything mentioning "Robin" pulls in the profile), and for a
     near-duplicate case the twin file must not win. Top rank is the
     property hybrid RRF must deliver. A multi-document case passes when
     either of its two files ranks first.

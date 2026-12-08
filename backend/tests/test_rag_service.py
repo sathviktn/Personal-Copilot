@@ -56,12 +56,12 @@ async def test_rag_service_uses_wiki_context_first() -> None:
     )
     service = RagService(
         retriever=FakeRetriever({"wiki": [wiki_doc]}),
-        answerer=FakeAnswerer(["Sat builds Personal Copilot."]),
+        answerer=FakeAnswerer(["Robin builds Personal Copilot."]),
     )
 
-    response = await service.query("What does Sat build?", top_k=5)
+    response = await service.query("What does Robin build?", top_k=5)
 
-    assert response.answer == "Sat builds Personal Copilot."
+    assert response.answer == "Robin builds Personal Copilot."
     assert response.sources[0].namespace == "wiki"
     assert service.retriever.calls == ["wiki"]
 
@@ -107,10 +107,10 @@ async def test_hyde_disabled_by_default_uses_raw_question() -> None:
         hyde=hyde,
     )
 
-    await service.query("What does Sat build?", top_k=5)
+    await service.query("What does Robin build?", top_k=5)
 
     assert hyde.calls == []
-    assert retriever.queries == ["What does Sat build?"]
+    assert retriever.queries == ["What does Robin build?"]
 
 
 async def test_hyde_enabled_embeds_hypothetical_passage(
@@ -125,17 +125,17 @@ async def test_hyde_enabled_embeds_hypothetical_passage(
         page_content="ctx", metadata={"file_path": "a.md", "namespace": "wiki"}
     )
     retriever = RecordingRetriever({"wiki": [doc]})
-    hyde = FakeHyde(passage="Sat builds Personal Copilot, a local RAG app.")
+    hyde = FakeHyde(passage="Robin builds Personal Copilot, a local RAG app.")
     service = RagService(
         retriever=retriever,
         answerer=FakeAnswerer(["answer"]),
         hyde=hyde,
     )
 
-    await service.query("What does Sat build?", top_k=5)
+    await service.query("What does Robin build?", top_k=5)
 
-    assert hyde.calls == ["What does Sat build?"]
-    assert retriever.queries == ["Sat builds Personal Copilot, a local RAG app."]
+    assert hyde.calls == ["What does Robin build?"]
+    assert retriever.queries == ["Robin builds Personal Copilot, a local RAG app."]
 
 
 async def test_hyde_failure_falls_back_to_raw_question(monkeypatch) -> None:
@@ -154,9 +154,9 @@ async def test_hyde_failure_falls_back_to_raw_question(monkeypatch) -> None:
         hyde=FakeHyde(passage=ConnectionError("ollama busy")),
     )
 
-    await service.query("What does Sat build?", top_k=5)
+    await service.query("What does Robin build?", top_k=5)
 
-    assert retriever.queries == ["What does Sat build?"]
+    assert retriever.queries == ["What does Robin build?"]
 
 
 async def test_rag_service_falls_back_to_raw_when_wiki_refuses() -> None:
@@ -168,17 +168,17 @@ async def test_rag_service_falls_back_to_raw_when_wiki_refuses() -> None:
         metadata={"file_path": "wiki/index.md", "namespace": "wiki"},
     )
     raw_doc = Document(
-        page_content="Raw source says Sat builds local AI.",
+        page_content="Raw source says Robin builds local AI.",
         metadata={"file_path": "about-me/bio.md", "namespace": "raw"},
     )
     service = RagService(
         retriever=FakeRetriever({"wiki": [wiki_doc], "raw": [raw_doc]}),
-        answerer=FakeAnswerer([REFUSAL, "Sat builds local AI."]),
+        answerer=FakeAnswerer([REFUSAL, "Robin builds local AI."]),
     )
 
-    response = await service.query("What does Sat build?", top_k=5)
+    response = await service.query("What does Robin build?", top_k=5)
 
-    assert response.answer == "Sat builds local AI."
+    assert response.answer == "Robin builds local AI."
     assert response.sources[0].namespace == "raw"
     assert service.retriever.calls == ["wiki", "raw"]
 
@@ -268,16 +268,16 @@ async def test_answer_mentioning_documents_is_not_a_refusal() -> None:
     from app.services.rag_service import RagService
 
     raw_doc = Document(
-        page_content="Sat has the information in your documents folder.",
+        page_content="Robin has the information in your documents folder.",
         metadata={"file_path": "notes/where.md", "namespace": "raw"},
     )
-    answer = "Sat keeps that information in your documents folder."
+    answer = "Robin keeps that information in your documents folder."
     service = RagService(
         retriever=FakeRetriever({"raw": [raw_doc]}),
         answerer=FakeAnswerer([answer]),
     )
 
-    response = await service.query("Where does Sat keep notes?", top_k=5)
+    response = await service.query("Where does Robin keep notes?", top_k=5)
 
     assert response.answer == answer
     assert len(response.sources) == 1
