@@ -138,7 +138,7 @@ A cloud assistant connected this way receives the passages it asks for. Setup an
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE) · Issues and small pull requests welcome: [contributing](CONTRIBUTING.md) · [security policy](SECURITY.md)
 
 ## Built by
 

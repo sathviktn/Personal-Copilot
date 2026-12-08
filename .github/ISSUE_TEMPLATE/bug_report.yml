@@ -1,0 +1,57 @@
+name: Bug report
+description: Something does not work as the docs say it should.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. Please leave out personal documents, tokens and
+        anything from your env file. For a security problem, use the Security
+        tab instead of an issue.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what you saw instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Start the stack with `make compose-up`
+        2. Add the sample documents
+        3. Ask "..."
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version or commit
+      placeholder: v1.0.0, or a commit SHA
+    validations:
+      required: true
+  - type: dropdown
+    id: run-mode
+    attributes:
+      label: How you run it
+      options:
+        - Docker Compose (make compose-up)
+        - Dev servers (make dev-be / make dev-fe)
+        - MCP server
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Machine and model
+      description: OS, chip and memory, and the LLM_MODEL you use.
+      placeholder: macOS 26, M4 24 GB, qwen3:14b
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Backend or browser console output, if any. Check it for personal data first.
+      render: text

@@ -274,7 +274,6 @@ The MCP server lets an assistant the user chooses (Claude Desktop, Claude Code, 
 Residual risk: once a passage reaches a cloud client it is outside this app's reach (no retention control, no delete). Any program that can start processes as the user can start the server too, but such a program can already read `workspace/` directly (A3). Turning the server off is removing it from the client's configuration and setting `MCP_SERVER_ENABLED=false`.
 
 ## Related
-- [AUDIT.md](AUDIT.md) — takeover audit that seeded M3
 - [api.md](api.md) — endpoint reference
 - [mcp.md](mcp.md) — MCP server setup and privacy trade-off
 - [architecture.md](architecture.md)

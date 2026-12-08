@@ -5,13 +5,9 @@ Read this entire file before writing any code. Follow every instruction here str
 
 ***
 
-## Who I Am (Developer Context)
+## Reference hardware
 
-- **Name:** Sat
-- **Location:** Melbourne, Australia
 - **Hardware:** M5 MacBook (Apple Silicon — use MLX-optimised models via Ollama)
-- **Role target:** AI Engineer / Senior Software Engineer / DevOps Engineer
-- **Current setup:** VS Code with Claude extension (not Claude.ai web)
 
 ***
 
@@ -19,7 +15,8 @@ Read this entire file before writing any code. Follow every instruction here str
 
 **Personal Copilot** is a local-first, Jarvis-style AI assistant that knows everything about the user.
 It answers questions grounded strictly in the user's own documents (notes, PDFs, work files, learning resources).
-No hallucinations. No data leaves the machine. Built to showcase AI Engineer + DevOps skills publicly on GitHub.
+Answers cite their sources and refuse when the documents do not hold the answer. Nothing leaves the machine
+unless an integration that sends data (MCP with a cloud client, Google Drive, Gmail) is switched on.
 
 Inspired by two approaches combined:
 1. **RAG (Retrieval-Augmented Generation)** — chunk, embed, retrieve at query time
@@ -74,9 +71,13 @@ personal-copilot/
 ├── AGENTS.md                        ← 5-line pointer to CLAUDE.md for Codex (ADR-007) — don't duplicate content there
 ├── README.md
 ├── CHANGELOG.md                     ← Keep a Changelog; version source of truth is backend/pyproject.toml (see docs/releasing.md)
-├── Makefile                         ← setup, setup-check, lint, test, eval-retrieval(-compare), reset-db, mcp-server, dev-be, dev-fe, dev-postgres, compose-up
+├── CONTRIBUTING.md                  ← how to run the checks, branch and commit rules; points at make setup + docs/development-guide.md (#281)
+├── SECURITY.md                      ← supported version, private reporting via the Security tab, link to docs/security.md (#281)
+├── Makefile                         ← setup, setup-check, lint, test, eval-retrieval(-compare), reset-db, mcp-server, dev-be, dev-fe, dev-postgres, compose-up, demo-media
 ├── .env                             ← Never commit (gitignored)
 ├── .env.example                     ← Commit this (no real values)
+├── .github/ISSUE_TEMPLATE/           ← bug + feature issue forms; config.yml keeps blank issues and sends security reports to the Security tab (#281)
+├── .github/pull_request_template.md ← what and why, Closes #, local-check list (#281)
 ├── .github/workflows/
 │   ├── ci-backend.yml               ← ruff + mypy + pytest (pgvector service; Ollama tests skip)
 │   ├── ci-frontend.yml              ← lint + typecheck + vitest + build + Playwright e2e
@@ -86,7 +87,9 @@ personal-copilot/
 │   ├── dev-backend.sh               ← checks Ollama, starts Postgres, uv sync, ruff, pytest, then uvicorn
 │   ├── dev-frontend.sh              ← npm install, lint, typecheck, build, then vite
 │   ├── setup_local.py               ← `make setup` / `make setup-check`: prerequisite checks, env file (never overwritten), uv sync, npm ci, model pulls; stdlib, python3.9+ (#205)
-│   └── model_tiers.json             ← hardware tiers (memory → LLM_MODEL + LLM_NUM_CTX); read by setup_local.py and the docs test (#206)
+│   ├── model_tiers.json             ← hardware tiers (memory → LLM_MODEL + LLM_NUM_CTX); read by setup_local.py and the docs test (#206)
+│   └── demo_media.py                ← `make demo-media`: throwaway stack + real model + sample documents → docs/media/ GIFs and PNGs (#279)
+├── examples/sample-documents/       ← 10 made-up personal notes (finance, health, home, travel, work) for the quick path and the clips (#279)
 ├── backend/
 │   ├── pyproject.toml               ← uv managed; ruff/mypy/pytest config lives here
 │   ├── alembic.ini                  ← Alembic CLI config (runtime builds its own; ADR-008)
@@ -156,7 +159,7 @@ personal-copilot/
 │   │       ├── answer_trace.py      ← one answer trace per question; passages as references; cascades with its conversation (#184)
 │   │       ├── ownership.py         ← UserOwnedMixin: user_confirmed_at / user_edited_at stamps on email_facts + reminders (#145)
 │   │       └── schemas.py           ← Pydantic request/response models
-│   └── tests/                       ← 1,632 backend tests (+ 97 `-m eval`); require_db / require_ollama skip-gates;
+│   └── tests/                       ← 1,692 backend tests (+ 97 `-m eval`); require_db / require_ollama skip-gates;
 │                                       tests/eval/ = two golden sets + one injection set. RAG: 42 cases over a 24-file
 │                                       synthetic corpus (golden_set.py, golden_corpus.py, answer_keywords.py) in three
 │                                       tiers: fast gate (default, no Ollama), retrieval metrics (`-m eval`, embeddings
@@ -205,10 +208,16 @@ personal-copilot/
 │       ├── *.test.ts(x)             ← 571 Vitest tests (Testing Library), colocated with source
 │       └── api/client.ts            ← typed fetch wrapper; api/queryStream.ts reads the SSE answer stream (#167); api/admin.ts is the only module that may name an /admin route (#185)
 │   └── e2e/                         ← 20 Playwright tests in 7 specs against a fake backend (fakeBackend.ts, page.route); frontend/README.md lists them
+│   └── demo/                        ← clips.demo.ts + clip.ts: the Playwright spec `make demo-media` runs against the real app (playwright.demo.config.ts; never in CI; #279)
 ├── infra/docker/                    ← docker-compose.yml (+ docker-compose.dev.yml: Postgres on 127.0.0.1 for host dev); Dockerfiles live in backend/ and frontend/
 ├── docs/
+│   ├── README.md                    ← docs index: one line per document (#280)
 │   ├── architecture.md, api.md, connectors.md, development-guide.md,
 │   ├── ingestion-pipeline.md, wiki-compiler.md, research.md, releasing.md,
+│   ├── configuration.md             ← the settings most likely to change, and how the backend reads them (#280)
+│   ├── roadmap.md                   ← phases, milestones, what is planned next (#280)
+│   ├── demo-media.md                ← how the README clips are recorded and what is trimmed (#279)
+│   ├── media/                       ← README GIFs and stills + clips.json, written by `make demo-media` (#279)
 │   ├── evaluation.md                ← RAG golden set: tiers, metrics, flag on/off comparison, recorded baseline (#168)
 │   ├── mcp.md                       ← MCP server: tools, privacy trade-off, Claude Desktop / Claude Code setup, turning it off (#172)
 │   ├── proactive-assistant.md       ← M5 design, failure modes, extraction eval results
@@ -463,7 +472,10 @@ ADR-009 extends Phase 3 with a second, proactive track (one new external source:
 Cut deliberately (ADR-007): Terraform, Qdrant/BGE-M3 swap, ElevenLabs TTS
 (cloud TTS contradicts local-first; any future voice must be local-only).
 Kubernetes is not a phase — at most a small optional portfolio demo later.
-Current: **v1.0.0 (2026-12-07): the core product is complete.** M9 (the MCP server #172 and agentic
+In progress: **M11 · Public launch** on `phase-8`: sample documents and recorded demo clips (#279), the README
+rewrite with detail moved into `docs/` (#280), and the files a public repository is expected to have, with the
+internal working notes removed (#281). It ships as v1.0.1; making the repository public stays the owner's call.
+Released: **v1.0.0 (2026-12-07): the core product is complete.** M9 (the MCP server #172 and agentic
 retrieval #171, off by default: +1 of 42 answers, median answer time 8.5 s → 17.9 s in Medium in-process;
 `docs/evaluation.md`) and M10, the pre-1.0 hardening pass (#251-#260, #264), shipped together in v1.0.0.
 M8 answer quality and the M3 security P1s shipped in v0.9.0. M8 built the instruments first (answer traces #184, a 42-case golden set #168), then contextual
@@ -543,8 +555,8 @@ issue branch ──PR──▶ phase-N ──PR──▶ develop ──PR──�
 
 - **Branches:** `main` = released code only (tags `vX.Y.Z`, latest `v1.0.0`). `develop` = integration
   of finished phases. `phase-N` = the current phase. `phase-1` is a frozen snapshot.
-- **Last phase branch: `phase-7`** (M9: agentic retrieval and MCP, plus M10: pre-1.0 hardening; cut from
-  `develop` after v0.9.0, shipped as v1.0.0). The next milestone gets a new `phase-8` cut from `develop`.
+- **Current phase branch: `phase-8`** (M11: public launch; cut from `develop` after v1.0.0, to ship as v1.0.1).
+  `phase-7` (M9: agentic retrieval and MCP, plus M10: pre-1.0 hardening; shipped as v1.0.0),
   `phase-6` (M8: answer quality + M3 security P1s, shipped as v0.9.0),
   `phase-5` (M6: onboarding, shipped as v0.8.0), `phase-4` (M5.5: core polish, shipped as v0.7.0),
   `phase-3` (M5: proactive assistant) and `phase-2` (M2–M4) are finished and merged into `develop`.
@@ -577,6 +589,13 @@ issue branch ──PR──▶ phase-N ──PR──▶ develop ──PR──�
 ***
 
 ## Current Status
+
+**M11 — Public launch: in progress on `phase-8` (to ship as v1.0.1).** Done: sample documents in
+`examples/sample-documents/` and front-page clips recorded against the real app by `make demo-media` (#279);
+the README rewritten as a one-minute read, with detail moved into `docs/` (`docs/README.md` is the index; #280);
+`CONTRIBUTING.md`, `SECURITY.md`, issue forms and a pull request template, and the internal working notes
+(takeover audit, backlog proposal, agent plans) removed from the tree (#281). The repository stays private
+until the owner decides to make it public.
 
 **Phase 1 — Foundation: shipped.** Full RAG path works end-to-end (Ollama + pgvector + FastAPI + React); Docker Compose single-command start; CI green. Historical detail lives in CHANGELOG.md and git history — do not duplicate it here.
 
@@ -647,7 +666,7 @@ Shipped:
 - Conversation persistence in PostgreSQL (`conversations`/`messages` tables, full CRUD) — chats survive refresh
 - Golden-set RAG evaluation under `tests/eval/`: a fast deterministic gate (expected source ranks first; refusal routing uncited) runs on every `pytest`/CI without Ollama (#35), and the slow DeepEval faithfulness judge runs via `pytest -m eval`
 - ADR-006 (wiki layer), ADR-007 (descoping), docs/research.md; empty `infra/k8s/`/`infra/terraform/` removed; AGENTS.md reduced to a pointer at this file
-- 868 backend tests green, 94.9% coverage; 207 frontend Vitest tests (ruff + mypy clean) — re-verified 2026-12-03 on `phase-3` after the audit fixes; see `docs/AUDIT.md` for the full takeover audit and known runtime issues
+- 868 backend tests green, 94.9% coverage; 207 frontend Vitest tests (ruff + mypy clean) — re-verified 2026-12-03 on `phase-3` after the takeover audit's fixes
 
 Also shipped since:
 - Frontend consolidation (`App.tsx` 1,159 → ~155 lines; feature hooks under `src/hooks/`), frontend wiring for conversation persistence (load/hydrate/create-lazily/mirror turns), and a delete-conversation UI
