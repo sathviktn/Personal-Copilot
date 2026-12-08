@@ -1,0 +1,29 @@
+{
+  "about": "Written by scripts/demo_media.py. Seconds per clip: recorded, kept in the GIF, cut while waiting for the local model or for indexing (trimmed_wait_s), and cut as set-up such as the page loading (trimmed_other_s). Kept frames play at the speed they were recorded.",
+  "clips": {
+    "hero": {
+      "recorded_s": 7.37,
+      "duration_s": 6.85,
+      "trimmed_wait_s": 0.0,
+      "trimmed_other_s": 0.52
+    },
+    "refusal": {
+      "recorded_s": 5.65,
+      "duration_s": 4.65,
+      "trimmed_wait_s": 0.4,
+      "trimmed_other_s": 0.6
+    },
+    "add-and-inspect": {
+      "recorded_s": 9.3,
+      "duration_s": 7.32,
+      "trimmed_wait_s": 1.4,
+      "trimmed_other_s": 0.58
+    },
+    "stays-current": {
+      "recorded_s": 11.93,
+      "duration_s": 9.9,
+      "trimmed_wait_s": 1.4,
+      "trimmed_other_s": 0.62
+    }
+  }
+}

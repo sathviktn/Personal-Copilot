@@ -69,8 +69,8 @@ async def seeded_db(
 
     vault = tmp_path_factory.mktemp("api-corpus")
     (vault / "sat-profile.md").write_text(
-        "# Sat Profile\n\n"
-        "Sat's skills include AI engineering, senior software engineering, "
+        "# Robin Profile\n\n"
+        "Robin's skills include AI engineering, senior software engineering, "
         "DevOps, FastAPI, React, PostgreSQL, pgvector, and local RAG systems.\n\n"
         "The Personal Copilot project deadline is phase-based across multiple weeks.",
         encoding="utf-8",
@@ -1501,7 +1501,7 @@ def test_query_endpoint_returns_answer(
     require_ollama, seeded_db, client: TestClient
 ) -> None:
     """POST /query returns an answer string and source citations."""
-    resp = client.post("/query", json={"question": "What are Sat's skills?"})
+    resp = client.post("/query", json={"question": "What are Robin's skills?"})
 
     assert resp.status_code == 200
     body = resp.json()
@@ -1524,11 +1524,11 @@ def test_query_retrieval_text_uses_question_only_without_hints() -> None:
     from app.models.schemas import QueryRequest
     from app.services.rag_service import _build_retrieval_query
 
-    req = QueryRequest(question="What is Sat building?")
+    req = QueryRequest(question="What is Robin building?")
 
     retrieval_query = _build_retrieval_query(req.question)
 
-    assert retrieval_query == "What is Sat building?"
+    assert retrieval_query == "What is Robin building?"
 
 
 def test_query_retrieval_text_uses_question_only_with_hints() -> None:
@@ -1573,7 +1573,7 @@ def test_query_returns_503_when_ollama_generation_fails(
         ) -> list[Document]:
             return [
                 Document(
-                    page_content="Sat works on Personal Copilot.",
+                    page_content="Robin works on Personal Copilot.",
                     metadata={
                         "file_path": "notes.md",
                         "page_number": 1,
@@ -1865,13 +1865,13 @@ def test_query_grounded_answer(require_ollama, seeded_db, client: TestClient) ->
     """A question the seeded vault answers gets a real answer plus citations.
 
     Asks about skills (stated verbatim in ``sat-profile.md``). An earlier
-    version asked for Sat's "current project", which the seed never states;
+    version asked for Robin's "current project", which the seed never states;
     the model correctly refused, and the test only passed because refusals
     used to carry citations (#13). Asserting a non-refusal keeps it honest.
     """
     from app.services.rag_service import REFUSAL
 
-    resp = client.post("/query", json={"question": "What are Sat's skills?"})
+    resp = client.post("/query", json={"question": "What are Robin's skills?"})
 
     assert resp.status_code == 200
     body = resp.json()

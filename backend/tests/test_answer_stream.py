@@ -131,7 +131,7 @@ async def test_answer_streams_tokens_then_one_done_with_sources() -> None:
     """Status first, tokens as they come, then done with the citations."""
     service = _service(
         {"raw": [_doc("notes/sat.md")]},
-        [["Sat ", "builds ", "Personal Copilot."]],
+        [["Robin ", "builds ", "Personal Copilot."]],
     )
 
     events = await _collect(service)
@@ -141,9 +141,9 @@ async def test_answer_streams_tokens_then_one_done_with_sources() -> None:
     assert [e.data["stage"] for e in events[:2]] == ["searching", "answering"]
     assert kinds[-1] == "done"
     assert kinds.count("done") == 1
-    assert "".join(_tokens(events)) == "Sat builds Personal Copilot."
+    assert "".join(_tokens(events)) == "Robin builds Personal Copilot."
     done = _done(events)
-    assert done["answer"] == "Sat builds Personal Copilot."
+    assert done["answer"] == "Robin builds Personal Copilot."
     assert [s["file_path"] for s in done["sources"]] == ["notes/sat.md"]
 
 
@@ -209,14 +209,14 @@ async def test_answer_that_starts_like_the_refusal_is_released_whole() -> None:
     """Held text flushes in one piece the moment it stops matching."""
     service = _service(
         {"raw": [_doc("a.md")]},
-        [["I don", "'t ", "know his age", ", but Sat lives in Melbourne."]],
+        [["I don", "'t ", "know his age", ", but Robin lives in Wellington."]],
     )
 
     events = await _collect(service)
 
     tokens = _tokens(events)
     assert tokens[0] == "I don't know his age"
-    assert "".join(tokens) == "I don't know his age, but Sat lives in Melbourne."
+    assert "".join(tokens) == "I don't know his age, but Robin lives in Wellington."
     assert _done(events)["answer"] == "".join(tokens)
     assert _done(events)["sources"]
 

@@ -16,7 +16,7 @@ def chunks() -> list[Document]:
     from app.services.ingestion import chunk_documents
 
     text = (
-        "# Bio\n\nI am a software engineer in Melbourne. " * 10
+        "# Bio\n\nI am a software engineer in Wellington. " * 10
         + "I build local-first AI assistants. " * 10
     )
     raw = Document(

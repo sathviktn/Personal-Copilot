@@ -26,7 +26,7 @@ class FakeRetrievalResult:
 
     def all(self) -> list:
         chunk = SimpleNamespace(
-            content="Sat builds local RAG",
+            content="Robin builds local RAG",
             file_path="notes.md",
             chunk_index=0,
             page_number=1,
@@ -75,8 +75,8 @@ async def seeded_retrieval(require_db, require_ollama, tmp_path: Path):
     vault = tmp_path / "retrieval-corpus"
     vault.mkdir()
     (vault / "sat-profile.md").write_text(
-        "# Sat Profile\n\n"
-        "Sat is a software engineer in Melbourne with skills in AI engineering, "
+        "# Robin Profile\n\n"
+        "Robin is a software engineer in Wellington with skills in AI engineering, "
         "DevOps, FastAPI, React, PostgreSQL, pgvector, and local RAG systems.\n\n"
         "The Personal Copilot project deadline is tracked by phase and week.",
         encoding="utf-8",
@@ -90,7 +90,7 @@ async def test_retrieval_returns_chunks(
     require_ollama, require_db, seeded_retrieval
 ) -> None:
     """A meaningful query returns at least one chunk."""
-    results = await seeded_retrieval.retrieve("What are Sat's skills?", top_k=5)
+    results = await seeded_retrieval.retrieve("What are Robin's skills?", top_k=5)
 
     assert isinstance(results, list)
     assert len(results) >= 1
@@ -98,7 +98,7 @@ async def test_retrieval_returns_chunks(
 
 async def test_retrieval_top_k(require_ollama, require_db, seeded_retrieval) -> None:
     """top_k caps the number of returned chunks."""
-    results = await seeded_retrieval.retrieve("Sat", top_k=3)
+    results = await seeded_retrieval.retrieve("Robin", top_k=3)
 
     assert len(results) <= 3
 
@@ -107,7 +107,9 @@ async def test_retrieval_cosine_similarity(
     require_ollama, require_db, seeded_retrieval
 ) -> None:
     """Top-result similarity for an on-topic query exceeds 0.5."""
-    results = await seeded_retrieval.retrieve("software engineer in Melbourne", top_k=1)
+    results = await seeded_retrieval.retrieve(
+        "software engineer in Wellington", top_k=1
+    )
 
     assert len(results) == 1
     top = results[0]
@@ -163,8 +165,8 @@ async def test_retrieval_service_reuses_embeddings_client_within_event_loop(
         lambda: FakeRetrievalSession(),
     )
 
-    await RetrievalService().retrieve("What does Sat build?", top_k=1)
-    await RetrievalService().retrieve("What does Sat build?", top_k=1)
+    await RetrievalService().retrieve("What does Robin build?", top_k=1)
+    await RetrievalService().retrieve("What does Robin build?", top_k=1)
 
     assert len(created) == 1
 
@@ -192,7 +194,7 @@ def test_retrieval_service_does_not_share_embeddings_across_event_loops(
     )
 
     async def run_query() -> None:
-        await RetrievalService().retrieve("What does Sat build?", top_k=1)
+        await RetrievalService().retrieve("What does Robin build?", top_k=1)
 
     asyncio.run(run_query())
     asyncio.run(run_query())
@@ -240,10 +242,10 @@ async def test_retrieve_embeds_query_and_maps_rows(
         lambda: FakeRetrievalSession(),
     )
 
-    docs = await RetrievalService().retrieve("What does Sat build?", top_k=1)
+    docs = await RetrievalService().retrieve("What does Robin build?", top_k=1)
 
     assert len(docs) == 1
-    assert docs[0].page_content == "Sat builds local RAG"
+    assert docs[0].page_content == "Robin builds local RAG"
     assert docs[0].metadata["score"] == pytest.approx(0.9)
 
 
@@ -262,7 +264,7 @@ async def test_retrieve_clamps_direct_top_k_to_at_least_one(
         lambda: CapturingRetrievalSession(),
     )
 
-    await RetrievalService().retrieve("What does Sat build?", top_k=0)
+    await RetrievalService().retrieve("What does Robin build?", top_k=0)
 
     assert CapturingRetrievalSession.last_stmt._limit_clause.value == 1
 
@@ -283,7 +285,7 @@ async def test_retrieve_applies_similarity_threshold_in_sql(
         lambda: CapturingRetrievalSession(),
     )
 
-    await RetrievalService().retrieve("What does Sat build?", top_k=3)
+    await RetrievalService().retrieve("What does Robin build?", top_k=3)
 
     compiled = str(CapturingRetrievalSession.last_stmt.compile())
     assert "WHERE" in compiled

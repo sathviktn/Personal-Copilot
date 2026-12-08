@@ -11,8 +11,8 @@ then a growing list of hand-written idempotent statements
 `source_id`, the FTS GIN index). That style can only *add* things. A rename,
 a type change, a dropped column, or the eventual embedding-model change
 (`vector(768)` → another width) could only be done by `make reset-db`,
-which wipes the corpus and every saved conversation. The audit
-(`docs/AUDIT.md`) flagged it as the top schema risk, and the planned
+which wipes the corpus and every saved conversation. The takeover
+audit flagged it as the top schema risk, and the planned
 proactive-assistant tables need real migrations before they land.
 
 ## Decision
