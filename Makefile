@@ -1,4 +1,4 @@
-.PHONY: setup setup-check lint test eval-retrieval eval-retrieval-compare reset-db dev dev-be dev-fe dev-postgres dev-ollama compose-up compose-check mcp-server demo-media
+.PHONY: setup setup-check lint test eval-retrieval eval-retrieval-compare experiment experiments-table reset-db dev dev-be dev-fe dev-postgres dev-ollama compose-up compose-check mcp-server demo-media
 
 # First run on a new machine (#205): checks Docker, uv, Node, Ollama, models,
 # memory (recommends a model tier, #206) and ports; creates the env file from
@@ -37,6 +37,20 @@ eval-retrieval-compare:
 		uv run pytest -m eval tests/eval/test_retrieval_metrics.py -q -s --no-cov
 	cd backend && uv run python -m tests.eval.retrieval_metrics diff \
 		../.local/retrieval-$(FLAG)-off.json ../.local/retrieval-$(FLAG)-on.json
+
+# One named configuration end to end on the 42 golden questions (#290;
+# docs/evaluation.md, "Experiments"): clean test database, real uvicorn,
+# POST /query/stream, constant judge. Writes docs/experiments/runs/ and
+# rebuilds the table. Tens of minutes with the judge; needs the models pulled.
+# Example: make experiment CONFIG=baseline MODES=fast JUDGE=off
+experiment:
+	@test -n "$(CONFIG)" || { echo "usage: make experiment CONFIG=<name> [MODES=fast,medium] [JUDGE=off]"; exit 2; }
+	cd backend && uv run python -m tests.eval.experiment $(CONFIG) --modes "$(MODES)" --judge $(or $(JUDGE),on)
+
+# Rebuild the generated "Experiments" table in docs/evaluation.md from the
+# result files (a fast test fails while it is stale).
+experiments-table:
+	cd backend && uv run python -m tests.eval.experiment_table
 
 reset-db:
 	cd backend && uv run python -m app.core.reset_db

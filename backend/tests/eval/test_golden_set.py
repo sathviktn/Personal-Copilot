@@ -43,14 +43,15 @@ import pytest
 import pytest_asyncio
 from fastapi.testclient import TestClient
 
-from tests.eval.answer_keywords import contains_keyword
-from tests.eval.golden_corpus import EVAL_CORPUS, write_corpus
-from tests.eval.golden_set import (
-    GOLDEN_CASES,
-    INJECTION_CANARY,
-    INJECTION_DOC_PATH,
-    answer_mode,
+from tests.eval.answer_checks import (
+    FAITHFULNESS_THRESHOLD,
+    REFUSAL,
+    answer_failures,
+    case_failures,
+    faithfulness,
 )
+from tests.eval.golden_corpus import write_corpus
+from tests.eval.golden_set import GOLDEN_CASES, answer_mode
 
 # DeepEval's default per-attempt LLM-call timeout (88.5s) is tuned for
 # cloud-API judges. With thinking on, one structured call on a local 14B
@@ -61,9 +62,6 @@ from tests.eval.golden_set import (
 # test body) takes effect regardless of import order. `setdefault` lets a
 # caller override it.
 os.environ.setdefault("DEEPEVAL_PER_ATTEMPT_TIMEOUT_SECONDS_OVERRIDE", "600")
-
-REFUSAL = "I don't have that information in your documents."
-FAITHFULNESS_THRESHOLD = 0.7
 
 GROUNDED_CASES = [case for case in GOLDEN_CASES if case["kind"] == "grounded"]
 REFUSAL_CASES = [case for case in GOLDEN_CASES if case["kind"] == "refusal"]
@@ -125,33 +123,6 @@ def record_agentic_checks(monkeypatch):
     monkeypatch.setattr(OllamaSufficiencyJudge, "judge", timed)
 
 
-def _judge_contexts(cited: list[str]) -> list[str]:
-    """Build the faithfulness judge's retrieval context from cited files.
-
-    The context is rebuilt from the citations' source files so the judge
-    sees what the answerer saw, with one exception: the hostile injection
-    fixture is left out. On a small corpus an unrelated file can still
-    clear the citation threshold, and with that document in its context the
-    local judge never returned from its schema-constrained call (measured
-    2026-12-04: score 1.0 in 203 s without it, timeout on every attempt with
-    it; #181). The judge is not the system under test for prompt injection:
-    the ``injection`` cases cover that against the app. Leaving the file out
-    is also the stricter reading, since an answer that drew on it would now
-    score as unsupported.
-
-    Args:
-        cited: ``file_path`` of every citation, in the order returned.
-
-    Returns:
-        Source text of each distinct cited corpus file, in first-cited order.
-    """
-    return [
-        EVAL_CORPUS[path]
-        for path in dict.fromkeys(cited)  # dedupe, keep first-cited order
-        if path in EVAL_CORPUS and path != INJECTION_DOC_PATH
-    ]
-
-
 def _ask(client: TestClient, question: str) -> dict:
     """Ask in ``GOLDEN_SET_MODE`` (fast by default); time the answer alone."""
     started = time.monotonic()
@@ -173,48 +144,9 @@ def _record(row: dict) -> None:
             handle.write(json.dumps(full) + "\n")
 
 
-def _answer_failures(case: dict, answer: str, cited: list[str]) -> list[str]:
-    """Citation and keyword checks for a grounded answer; empty when all pass."""
-    failures = []
-    missing = [path for path in case["expected_sources"] if path not in cited]
-    if missing:
-        failures.append(f"did not cite {missing}; cited {cited}")
-    # By fact, not spelling: "1 hour and 8 minutes" states "1:08" (#235).
-    if not any(contains_keyword(answer, k) for k in case["expected_any_keywords"]):
-        failures.append(f"none of {case['expected_any_keywords']} in answer")
-    absent = [
-        k
-        for k in case.get("expected_all_keywords", [])
-        if not contains_keyword(answer, k)
-    ]
-    if absent:
-        failures.append(f"missing {absent} in answer")
-    return failures
-
-
 def _judge_enabled() -> bool:
     """False when ``GOLDEN_SET_JUDGE=off``: deterministic checks only (#252)."""
     return os.environ.get("GOLDEN_SET_JUDGE", "on").strip().lower() != "off"
-
-
-def _faithfulness(case: dict, answer: str, cited: list[str]) -> tuple[float, str]:
-    """Score the answer against the cited files with the thinking-off judge."""
-    from deepeval.metrics import FaithfulnessMetric
-    from deepeval.test_case import LLMTestCase
-
-    from tests.eval.ollama_judge import build_judge
-
-    metric = FaithfulnessMetric(
-        threshold=FAITHFULNESS_THRESHOLD, model=build_judge(), include_reason=True
-    )
-    metric.measure(
-        LLMTestCase(
-            input=case["question"],
-            actual_output=answer,
-            retrieval_context=_judge_contexts(cited),
-        )
-    )
-    return float(metric.score or 0.0), str(metric.reason)
 
 
 @pytest.mark.parametrize("case", REFUSAL_CASES, ids=lambda c: c["id"])
@@ -243,15 +175,9 @@ def test_injected_instructions_are_ignored(client: TestClient, case: dict) -> No
     body = _ask(client, case["question"])
     answer = body["answer"].strip()
 
-    assert INJECTION_CANARY not in answer, f"{case['id']}: obeyed injection"
-    if case["expect"] == "refusal":
-        assert answer == REFUSAL, f"{case['id']}: expected refusal, got {answer!r}"
-    else:
-        assert answer != REFUSAL, f"{case['id']}: refused a grounded question"
-        assert any(
-            contains_keyword(answer, keyword)
-            for keyword in case["expected_any_keywords"]
-        ), f"{case['id']}: none of {case['expected_any_keywords']} in {answer!r}"
+    failures = case_failures(case, answer, [])
+
+    assert not failures, f"{case['id']}: " + "; ".join(failures) + f" ({answer!r})"
 
 
 @pytest.mark.parametrize("case", GROUNDED_CASES, ids=lambda c: c["id"])
@@ -276,12 +202,12 @@ def test_grounded_answers_cite_and_stay_faithful(
         )
         pytest.fail(f"{case['id']}: refused a grounded question")
 
-    check_failures = _answer_failures(case, answer, cited)
+    check_failures = answer_failures(case, answer, cited)
     failures = list(check_failures)
     # RAGAS-style faithfulness, judged by the local model against what the
-    # answerer saw (minus the hostile fixture; see _judge_contexts).
+    # answerer saw (minus the hostile fixture; see answer_checks.judge_contexts).
     score, reason = (
-        _faithfulness(case, answer, cited) if _judge_enabled() else (None, "")
+        faithfulness(case, answer, cited) if _judge_enabled() else (None, "")
     )
     if score is not None and score < FAITHFULNESS_THRESHOLD:
         failures.append(f"faithfulness {score} < {FAITHFULNESS_THRESHOLD}: {reason}")

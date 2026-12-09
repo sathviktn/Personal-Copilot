@@ -241,7 +241,7 @@ def test_judge_never_sees_the_hostile_document() -> None:
     under test for prompt injection, so the slow suite leaves that one file
     out; this pins the rule in CI, where the slow suite does not run.
     """
-    from tests.eval import test_golden_set as slow
+    from tests.eval.answer_checks import judge_contexts
     from tests.eval.golden_set import INJECTION_DOC_PATH
 
     corpus = EVAL_CORPUS
@@ -253,10 +253,10 @@ def test_judge_never_sees_the_hostile_document() -> None:
         "projects/personal-copilot.md",  # one file can be cited twice
         "not-in-corpus.md",
     ]
-    contexts = slow._judge_contexts(cited)
+    contexts = judge_contexts(cited)
 
     assert contexts == [corpus["projects/personal-copilot.md"]]
-    assert slow._judge_contexts([INJECTION_DOC_PATH]) == []
+    assert judge_contexts([INJECTION_DOC_PATH]) == []
 
 
 @pytest.mark.parametrize("case", PARAPHRASE_CASES, ids=lambda c: c["id"])
