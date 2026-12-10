@@ -92,3 +92,16 @@ def test_build_judge_uses_the_app_settings(clients) -> None:
     assert judge.base_url == settings.ollama_base_url.rstrip("/")
     judge.generate("plain text prompt")
     assert clients[False].calls[-1]["options"]["num_ctx"] == settings.llm_num_ctx
+
+
+def test_build_judge_can_hold_the_model_constant(clients) -> None:
+    """The experiment runner judges every row with one model (#290)."""
+    from app.core.config import settings
+
+    judge = ollama_judge.build_judge(model="judge-model:1b")
+
+    assert judge.name == "judge-model:1b"
+    judge.generate("plain text prompt")
+    call = clients[False].calls[-1]
+    assert call["model"] == "judge-model:1b"
+    assert call["options"]["num_ctx"] == settings.llm_num_ctx

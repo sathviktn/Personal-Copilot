@@ -1,0 +1,13 @@
+{
+  "configurations": [
+    {
+      "name": "baseline",
+      "chat_model": "qwen3:14b",
+      "embedding_model": "nomic-embed-text",
+      "chunk_size": 400,
+      "chunk_overlap": 50,
+      "modes": ["fast", "medium", "high"],
+      "note": "The shipped defaults (#290): the row every M12 comparison is read against."
+    }
+  ]
+}

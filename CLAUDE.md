@@ -73,7 +73,7 @@ personal-copilot/
 ├── CHANGELOG.md                     ← Keep a Changelog; version source of truth is backend/pyproject.toml (see docs/releasing.md)
 ├── CONTRIBUTING.md                  ← how to run the checks, branch and commit rules; points at make setup + docs/development-guide.md (#281)
 ├── SECURITY.md                      ← supported version, private reporting via the Security tab, link to docs/security.md (#281)
-├── Makefile                         ← setup, setup-check, lint, test, eval-retrieval(-compare), reset-db, mcp-server, dev-be, dev-fe, dev-postgres, compose-up, demo-media
+├── Makefile                         ← setup, setup-check, lint, test, eval-retrieval(-compare), experiment, experiments-table, reset-db, mcp-server, dev-be, dev-fe, dev-postgres, compose-up, demo-media
 ├── .env                             ← Never commit (gitignored)
 ├── .env.example                     ← Commit this (no real values)
 ├── .github/ISSUE_TEMPLATE/           ← bug + feature issue forms; config.yml keeps blank issues and sends security reports to the Security tab (#281)
@@ -159,7 +159,7 @@ personal-copilot/
 │   │       ├── answer_trace.py      ← one answer trace per question; passages as references; cascades with its conversation (#184)
 │   │       ├── ownership.py         ← UserOwnedMixin: user_confirmed_at / user_edited_at stamps on email_facts + reminders (#145)
 │   │       └── schemas.py           ← Pydantic request/response models
-│   └── tests/                       ← 1,692 backend tests (+ 97 `-m eval`); require_db / require_ollama skip-gates;
+│   └── tests/                       ← 1,765 backend tests (+ 98 `-m eval`); require_db / require_ollama skip-gates;
 │                                       tests/eval/ = two golden sets + one injection set. RAG: 42 cases over a 24-file
 │                                       synthetic corpus (golden_set.py, golden_corpus.py, answer_keywords.py) in three
 │                                       tiers: fast gate (default, no Ollama), retrieval metrics (`-m eval`, embeddings
@@ -168,7 +168,13 @@ personal-copilot/
 │                                       documents beside the asked-for fact (injection_set.py; fast fencing check +
 │                                       `-m eval` obeyed rate per mode, #252). Bill extraction: 30 synthetic emails in
 │                                       fixtures/emails/ (extraction_golden_set.py, extraction_harness.py)
-│                                       (docs/evaluation.md; live API numbers in its "Performance and accuracy")
+│                                       (docs/evaluation.md; live API numbers in its "Performance and accuracy").
+│                                       Experiments (#290): answer_checks.py = the deterministic checks shared by the
+│                                       slow tier and the runner; experiment.py (`make experiment`) runs one named
+│                                       configuration via test_experiment_run.py (`-m eval`, skips without
+│                                       EXPERIMENT_CONFIG: clean test DB, real uvicorn, /query/stream, judge held at
+│                                       qwen3:14b); experiment_config.py / experiment_results.py / experiment_table.py
+│                                       are pure (config → env, run → result JSON, results → generated table)
 ├── frontend/
 │   ├── Dockerfile                   ← node build → nginx (ARM64); served on :3000 by compose
 │   ├── nginx/default.conf.template  ← SPA fallback + security headers (strict CSP, nosniff, no-referrer, frame-ancestors 'none')
@@ -218,7 +224,9 @@ personal-copilot/
 │   ├── roadmap.md                   ← phases, milestones, what is planned next (#280)
 │   ├── demo-media.md                ← how the README clips are recorded and what is trimmed (#279)
 │   ├── media/                       ← README GIFs and stills + clips.json, written by `make demo-media` (#279)
-│   ├── evaluation.md                ← RAG golden set: tiers, metrics, flag on/off comparison, recorded baseline (#168)
+│   ├── evaluation.md                ← RAG golden set: tiers, metrics, flag on/off comparison, recorded baseline (#168);
+│   │                                   generated "Experiments" table between markers, never hand-edited (#290)
+│   ├── experiments/                 ← configurations.json (named runs) + runs/<config>-<mode>.json results (#290)
 │   ├── mcp.md                       ← MCP server: tools, privacy trade-off, Claude Desktop / Claude Code setup, turning it off (#172)
 │   ├── proactive-assistant.md       ← M5 design, failure modes, extraction eval results
 │   ├── demo-gmail-reminders.md      ← manual end-to-end walkthrough against a test inbox
@@ -472,7 +480,10 @@ ADR-009 extends Phase 3 with a second, proactive track (one new external source:
 Cut deliberately (ADR-007): Terraform, Qdrant/BGE-M3 swap, ElevenLabs TTS
 (cloud TTS contradicts local-first; any future voice must be local-only).
 Kubernetes is not a phase — at most a small optional portfolio demo later.
-Current: **v1.0.1 (2026-12-08): M11 · Public launch** on `phase-8`: sample documents and recorded demo clips
+In progress: **M12 · Measured model choices** on `phase-9`: a committed experiment runner and one generated
+results table (#290), then chat models (#291), embedding models (#292) and chunk sizes (#293) compared on the
+42-question golden set, one configuration at a time.
+Released: **v1.0.1 (2026-12-08): M11 · Public launch** on `phase-8`: sample documents and recorded demo clips
 (#279), the README rewrite with detail moved into `docs/` (#280), and the files a public repository is expected
 to have, with the internal working notes removed and the example person in fixtures made fictional (#281). No
 behaviour change in the app. Making the repository public stays the owner's call.
@@ -529,6 +540,8 @@ cd backend && uv run pytest tests/ -v        # ~2 min; eval excluded by default;
 cd backend && uv run pytest tests/test_parser.py -v   # single file
 cd backend && uv run pytest -m eval -v       # all eval tiers — RAG answers ~20–45 min, needs Ollama + Postgres (docs/evaluation.md)
 make eval-retrieval-compare FLAG=HYBRID_SEARCH_ENABLED   # retrieval metrics off vs on, seconds, embeddings only
+make experiment CONFIG=baseline   # one named configuration end to end, ~40 min with the judge (MODES=fast JUDGE=off: ~4 min)
+make experiments-table            # rebuild the generated table in docs/evaluation.md from docs/experiments/runs/
 
 # Frontend checks (same as CI). The last one is the Playwright browser suite: ~15 s, fake backend,
 # its own port 5185; download Chromium once with `npm run test:e2e:install` (#246)
@@ -556,7 +569,8 @@ issue branch ──PR──▶ phase-N ──PR──▶ develop ──PR──�
 
 - **Branches:** `main` = released code only (tags `vX.Y.Z`, latest `v1.0.1`). `develop` = integration
   of finished phases. `phase-N` = the current phase. `phase-1` is a frozen snapshot.
-- **Current phase branch: `phase-8`** (M11: public launch; cut from `develop` after v1.0.0, shipped as v1.0.1).
+- **Current phase branch: `phase-9`** (M12: measured model choices; cut from `develop` at `bb4b32c`, after v1.0.1).
+  `phase-8` (M11: public launch; shipped as v1.0.1),
   `phase-7` (M9: agentic retrieval and MCP, plus M10: pre-1.0 hardening; shipped as v1.0.0),
   `phase-6` (M8: answer quality + M3 security P1s, shipped as v0.9.0),
   `phase-5` (M6: onboarding, shipped as v0.8.0), `phase-4` (M5.5: core polish, shipped as v0.7.0),
@@ -590,6 +604,12 @@ issue branch ──PR──▶ phase-N ──PR──▶ develop ──PR──�
 ***
 
 ## Current Status
+
+**M12 — Measured model choices: in progress on `phase-9`.** #290 adds the experiment runner
+(`make experiment CONFIG=<name>`), one JSON result file per configuration and mode in `docs/experiments/runs/`,
+and the generated "Experiments" table in `docs/evaluation.md` (a fast test fails while it is stale), with the
+baseline rows (`qwen3:14b`, `nomic-embed-text`, 400 / 50; Fast, Medium, High). #291-#293 add configurations
+and rows; they run one at a time on the owner's machine.
 
 **M11 — Public launch: shipped as v1.0.1 (2026-12-08).** Sample documents in
 `examples/sample-documents/` and front-page clips recorded against the real app by `make demo-media` (#279);

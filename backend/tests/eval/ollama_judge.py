@@ -72,12 +72,19 @@ class ThinkingOffOllamaJudge(OllamaModel):
         return _ThinkingOffClient(super().load_model(async_mode=async_mode))
 
 
-def build_judge() -> ThinkingOffOllamaJudge:
-    """The judge the slow tier uses: same model, server and context as the app."""
+def build_judge(model: str | None = None) -> ThinkingOffOllamaJudge:
+    """The judge the slow tier uses: same model, server and context as the app.
+
+    Args:
+        model: Ollama tag to judge with. ``None`` (the slow tier) means the
+            app's ``LLM_MODEL``. The experiment runner (#290) passes a fixed
+            tag so that every row of its table is judged by the same model,
+            whichever chat model is under test.
+    """
     from app.core.config import settings
 
     return ThinkingOffOllamaJudge(
-        model=settings.llm_model,
+        model=model or settings.llm_model,
         base_url=settings.ollama_base_url,
         num_ctx=settings.llm_num_ctx,
     )
