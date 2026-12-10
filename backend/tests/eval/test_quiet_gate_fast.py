@@ -89,7 +89,7 @@ def test_outcome_serialises_for_the_result_file() -> None:
         "max_wait_seconds": 900.0,
         "met": True,
         "waited_seconds": 0.0,
-        "load": 3.1,
+        "load": 3.14,
     }
 
 

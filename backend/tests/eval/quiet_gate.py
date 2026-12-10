@@ -66,7 +66,7 @@ class GateOutcome:
             "max_wait_seconds": self.max_wait_seconds,
             "met": self.met,
             "waited_seconds": round(self.waited_seconds, 1),
-            "load": round(self.load, 1),
+            "load": round(self.load, 2),  # 2 places: 3.97 passes a gate of 4
         }
 
 
