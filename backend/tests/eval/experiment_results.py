@@ -274,7 +274,8 @@ def build_result(
         retrieval: :func:`retrieval_summary` of the configuration's index.
         ingest_seconds: Wall clock to index the golden corpus.
         runtime: ``date``, ``code_version``, ``ollama_version``, machine
-            facts, and the byte counts ``chat_model_bytes``,
+            facts, ``load_average`` of the answer phase, the ``quiet_gate``
+            report (#291), and the byte counts ``chat_model_bytes``,
             ``embedding_model_bytes`` and ``peak_loaded_bytes``.
     """
     cost_keys = ("chat_model_bytes", "embedding_model_bytes", "peak_loaded_bytes")

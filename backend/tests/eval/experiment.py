@@ -13,6 +13,10 @@ Usage, from ``backend/``::
 
     uv run python -m tests.eval.experiment baseline
     uv run python -m tests.eval.experiment baseline --modes fast --judge off
+    uv run python -m tests.eval.experiment baseline --quiet-load 6 --quiet-wait 300
+
+``--quiet-load`` / ``--quiet-wait`` override the quiet-machine gate that
+runs before each timed answer phase (``quiet_gate.py``, #291).
 """
 
 import argparse
@@ -29,6 +33,7 @@ from tests.eval.experiment_config import (
 )
 from tests.eval.experiment_table import update_doc
 from tests.eval.golden_set import ANSWER_MODES
+from tests.eval.quiet_gate import ENV_MAX_LOAD, ENV_MAX_WAIT
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 
@@ -56,19 +61,28 @@ def run_env(
     *,
     judge: bool,
     base_env: Mapping[str, str],
+    quiet_load: float | None = None,
+    quiet_wait: float | None = None,
 ) -> dict[str, str]:
     """The child's environment: the caller's, then the configuration on top.
 
     ``EXPERIMENT_*`` tell the live run which configuration and modes to run
     and whether to judge; the configuration's settings override anything the
-    caller had set for the same names.
+    caller had set for the same names. The quiet-gate overrides are set only
+    when given, so a caller's own ``EXPERIMENT_QUIET_*`` still applies.
     """
+    gate = {
+        name: str(value)
+        for name, value in ((ENV_MAX_LOAD, quiet_load), (ENV_MAX_WAIT, quiet_wait))
+        if value is not None
+    }
     return {
         **base_env,
         **settings_env(config),
         "EXPERIMENT_CONFIG": config.name,
         "EXPERIMENT_MODES": ",".join(modes),
         "EXPERIMENT_JUDGE": "on" if judge else "off",
+        **gate,
     }
 
 
@@ -92,6 +106,12 @@ def _parse_args(argv: Sequence[str]) -> argparse.Namespace:
     parser.add_argument("config", help="name in docs/experiments/configurations.json")
     parser.add_argument("--modes", default="", help="comma-separated subset")
     parser.add_argument("--judge", choices=("on", "off"), default="on")
+    parser.add_argument(
+        "--quiet-load", type=float, help="load average to wait for (default 4)"
+    )
+    parser.add_argument(
+        "--quiet-wait", type=float, help="longest wait for it, seconds (default 900)"
+    )
     return parser.parse_args(argv)
 
 
@@ -104,7 +124,14 @@ def main(argv: Sequence[str]) -> int:
     except (KeyError, ValueError) as exc:
         print(f"experiment: {exc}", file=sys.stderr)
         return 2
-    env = run_env(config, modes, judge=args.judge == "on", base_env=os.environ)
+    env = run_env(
+        config,
+        modes,
+        judge=args.judge == "on",
+        base_env=os.environ,
+        quiet_load=args.quiet_load,
+        quiet_wait=args.quiet_wait,
+    )
     completed = subprocess.run(pytest_command(), env=env, cwd=BACKEND_DIR, check=False)
     if completed.returncode != 0:
         return completed.returncode
