@@ -89,7 +89,7 @@ from app.services.answer_stream import (
     token_event,
 )
 from app.services.answer_trace import TraceRecorder
-from app.services.chat_model import local_chat_model
+from app.services.chat_model import answer_thinking_enabled, local_chat_model
 from app.services.citations import citation_path, citations_from_documents
 from app.services.prompt_fence import (
     context_block,
@@ -179,12 +179,19 @@ UNTRUSTED_REMINDER = (
 )
 
 
-def _system_prompt_for_mode(mode: str) -> str:
+# The soft "do not think" marker at the top of SYSTEM_PROMPT (kept for older
+# Ollama builds). Dropped when the answer may think (#291): some Qwen chat
+# templates still honour it and would quietly skip the thinking.
+NO_THINK_MARKER = "/no_think\n"
+
+
+def _system_prompt_for_mode(mode: str, *, thinking: bool = False) -> str:
     """Return the grounded system prompt with the mode style appended."""
+    prompt = SYSTEM_PROMPT.removeprefix(NO_THINK_MARKER) if thinking else SYSTEM_PROMPT
     style = MODE_CONFIGS.get(mode, MODE_CONFIGS["medium"])["style"]
     if style:
-        return f"{SYSTEM_PROMPT}\n{style}"
-    return SYSTEM_PROMPT
+        return f"{prompt}\n{style}"
+    return prompt
 
 
 def _is_small_talk(question: str) -> bool:
@@ -359,13 +366,20 @@ class OllamaAnswerer:
             + f"Question: {question}"
         )
         return [
-            SystemMessage(content=_system_prompt_for_mode(mode)),
+            SystemMessage(
+                content=_system_prompt_for_mode(
+                    mode, thinking=answer_thinking_enabled()
+                )
+            ),
             HumanMessage(content=user_prompt),
         ]
 
     def _llm(self) -> Any:
         """Build the chat model with the settings every answer shares."""
-        return local_chat_model(chat_model=self.chat_model)
+        # Thinking only here, and only when asked (#291).
+        return local_chat_model(
+            chat_model=self.chat_model, thinking=answer_thinking_enabled()
+        )
 
     async def answer(
         self,

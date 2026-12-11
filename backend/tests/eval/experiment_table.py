@@ -83,6 +83,8 @@ def _of(answers: Row, key: str) -> str:
 COLUMNS: dict[str, Callable[[Row], str]] = {
     "Config": lambda r: r["config"]["name"],
     "Chat model": lambda r: r["config"]["chat_model"],
+    # Rows recorded before the field existed (#290) ran with thinking off.
+    "Thinking": lambda r: "on" if r["config"].get("thinking") else "off",
     "Embedding": lambda r: r["config"]["embedding_model"],
     "Chunk": lambda r: f"{r['config']['chunk_size']} / {r['config']['chunk_overlap']}",
     "Mode": lambda r: r["mode"].capitalize(),
@@ -109,7 +111,15 @@ COLUMNS: dict[str, Callable[[Row], str]] = {
     "Ollama": lambda r: r["run"]["ollama_version"],
 }
 
-SHORT_COLUMNS = ("Chat model", "Embedding", "Chunk", "Mode", "Correct", "Median")
+SHORT_COLUMNS = (
+    "Chat model",
+    "Thinking",
+    "Embedding",
+    "Chunk",
+    "Mode",
+    "Correct",
+    "Median",
+)
 
 
 def _markdown(results: Sequence[Row], columns: dict[str, Callable[[Row], str]]) -> str:

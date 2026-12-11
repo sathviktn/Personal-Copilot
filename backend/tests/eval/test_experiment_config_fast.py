@@ -104,6 +104,15 @@ def test_settings_env_maps_every_field_to_a_documented_setting() -> None:
     assert env["HYDE_ENABLED"] == "true"
     assert env["CONTEXTUAL_RETRIEVAL_ENABLED"] == "false"
     assert env["AGENTIC_RETRIEVAL_ENABLED"] == "false"
+    assert env["LLM_THINKING"] == "false"
+
+
+def test_thinking_is_off_unless_the_configuration_says_so() -> None:
+    assert ec.ExperimentConfig(**BASE).thinking is False
+
+    env = ec.settings_env(ec.ExperimentConfig(**(BASE | {"thinking": True})))
+
+    assert env["LLM_THINKING"] == "true"
 
 
 def test_settings_env_switches_off_what_would_skew_a_run() -> None:
@@ -139,6 +148,7 @@ def _settings(**overrides) -> SimpleNamespace:
         "hyde_enabled": False,
         "contextual_retrieval_enabled": False,
         "agentic_retrieval_enabled": False,
+        "llm_thinking": False,
     }
     return SimpleNamespace(**(values | overrides))
 

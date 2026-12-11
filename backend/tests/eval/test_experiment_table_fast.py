@@ -92,6 +92,7 @@ def test_full_table_has_every_issue_column() -> None:
     for column in (
         "Config",
         "Chat model",
+        "Thinking",
         "Embedding",
         "Chunk",
         "Mode",
@@ -124,7 +125,7 @@ def test_full_table_row_formats_each_value() -> None:
     row = et.render_table([_result()]).splitlines()[2]
 
     assert row == (
-        "| baseline | qwen3:14b | nomic-embed-text | 400 / 50 | Fast "
+        "| baseline | qwen3:14b | off | nomic-embed-text | 400 / 50 | Fast "
         "| 40/42 | 8/8 | 2/2 | fig-schedule, vehicle-cover-rollover "
         "| 94% | 100% | 0.96 | 82% | 100% "
         "| 0.93 (30/32) | 0 "
@@ -152,6 +153,12 @@ def test_missing_cost_reads_as_unknown() -> None:
     row = et.render_table([result]).splitlines()[2]
 
     assert "| ? | ? |" in row
+
+
+def test_thinking_column_reads_on_for_a_thinking_configuration() -> None:
+    result = _result(config={"thinking": True})
+
+    assert "| qwen3:14b | on |" in et.render_table([result]).splitlines()[2]
 
 
 def test_load_marks_a_row_whose_gate_timed_out() -> None:
@@ -204,17 +211,19 @@ def test_rows_sort_baseline_first_then_name_then_mode_order() -> None:
         "baseline",
         "small-chunks",
     ]
-    assert [r.split(" | ")[4] for r in rows] == ["Fast", "Medium", "High", "Fast"]
+    assert [r.split(" | ")[5] for r in rows] == ["Fast", "Medium", "High", "Fast"]
 
 
 def test_short_table_is_the_readme_summary() -> None:
     lines = et.render_short_table([_result()]).splitlines()
 
     assert lines[0] == (
-        "| Chat model | Embedding | Chunk | Mode | Correct | Median | Memory |"
+        "| Chat model | Thinking | Embedding | Chunk | Mode | Correct | Median "
+        "| Memory |"
     )
     assert lines[2] == (
-        "| qwen3:14b | nomic-embed-text | 400 / 50 | Fast | 40/42 | 4.7 s | 11.0 GB |"
+        "| qwen3:14b | off | nomic-embed-text | 400 / 50 | Fast | 40/42 | 4.7 s "
+        "| 11.0 GB |"
     )
 
 
