@@ -878,3 +878,47 @@ describe("useChat hydrates whichever chat becomes active (#188)", () => {
     expect(result.current.activeConversation?.loadFailed).toBe(true);
   });
 });
+
+describe("useChat thinking toggle (#291)", () => {
+  beforeEach(() => {
+    vi.spyOn(api, "listConversations").mockResolvedValue({ conversations: [] });
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("starts with thinking off and sends that with the question", async () => {
+    controllableStream();
+    const { result } = await sendQuestion();
+
+    expect(result.current.thinking).toBe(false);
+    expect(vi.mocked(api.queryStream).mock.calls[0][0]).toMatchObject({
+      mode: "medium",
+      thinking: false,
+    });
+  });
+
+  it("sends thinking on once the user turns it on", async () => {
+    controllableStream();
+    vi.spyOn(api, "createConversation").mockResolvedValue(
+      summary({ id: "chat-1", title: "New chat" }),
+    );
+    vi.spyOn(api, "appendMessage").mockResolvedValue(messageOut());
+    const { result } = renderHook(() => useChat());
+    await waitFor(() => expect(result.current.conversations).toHaveLength(1));
+
+    act(() => {
+      result.current.setThinking(true);
+      result.current.setInput("What does Robin build?");
+    });
+    act(() => {
+      void result.current.sendMessage();
+    });
+
+    await waitFor(() => expect(api.queryStream).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(api.queryStream).mock.calls[0][0]).toMatchObject({
+      thinking: true,
+    });
+  });
+});

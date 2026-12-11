@@ -205,6 +205,12 @@ export interface QueryRequest {
    * answer-style instruction on the backend. Defaults to "medium".
    */
   mode?: QueryMode;
+  /**
+   * Let the model think before it answers (#291). Overrides the server's
+   * `LLM_THINKING` for this question; omitted means the server decides.
+   * Much slower to the first word.
+   */
+  thinking?: boolean;
   /** Recent chat text used to improve retrieval for vague follow-ups. */
   conversation_context?: string;
   /** Files ingested from this chat, used as retrieval hints. */

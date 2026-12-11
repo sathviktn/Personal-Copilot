@@ -316,6 +316,7 @@ function App() {
               waitingStatus={chat.streamStatus}
               input={chat.input}
               mode={chat.mode}
+              thinking={chat.thinking}
               scrollRef={chat.scrollRef}
               ingestMenuOpen={ingestMenuOpen}
               emptyUploadMenuOpen={emptyUploadMenuOpen}
@@ -323,6 +324,7 @@ function App() {
               ingestPanelRef={ingestPanelRef}
               onInputChange={chat.setInput}
               onModeChange={chat.setMode}
+              onThinkingChange={chat.setThinking}
               onSend={chat.sendMessage}
               onStop={chat.stopGeneration}
               onToggleIngestMenu={() => setIngestMenuOpen((open) => !open)}
