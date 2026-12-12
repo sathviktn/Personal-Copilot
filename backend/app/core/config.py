@@ -250,7 +250,7 @@ class Settings(BaseSettings):
 
     # Off by default: an automatic wiki recompile after every ingest/watcher
     # change queues chat prompts behind a local LLM job (wiki compilation
-    # fans out one generation call per source file against qwen3:14b).
+    # fans out one generation call per source file against the chat model).
     # Raw-document RAG ingestion is unaffected either way; flip this on to
     # get the old auto-refresh behaviour, or compile explicitly via
     # ``POST /wiki/compile``.
@@ -276,11 +276,13 @@ class Settings(BaseSettings):
         validation_alias=AliasChoices("EMBED_MODEL", "EMBEDDING_MODEL", "embed_model"),
     )
 
-    # Generation model used by ``POST /query``. The strict-grounding prompt
-    # in ``main.py`` was tuned against qwen3:14b's behaviour; other models
-    # may need prompt tweaks.
+    # Generation model for answers, the wiki compiler, agentic checks and bill
+    # extraction. qwen3.5:9b since #304: on the 42-question golden set it
+    # matched or beat qwen3:14b in every mode at about 2.5x the speed
+    # (docs/evaluation.md, "Chat models (#291)"). The prompts were written
+    # against qwen3:14b; other models may need prompt tweaks.
     llm_model: str = Field(
-        default="qwen3:14b",
+        default="qwen3.5:9b",
         validation_alias=AliasChoices("LLM_MODEL", "llm_model"),
     )
 

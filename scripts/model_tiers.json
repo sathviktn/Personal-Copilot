@@ -6,11 +6,11 @@
     {
       "name": "24 GB or more",
       "min_memory_gb": 24,
-      "llm_model": "qwen3:14b",
+      "llm_model": "qwen3.5:9b",
       "llm_num_ctx": 8192,
-      "download_gb": 9.3,
+      "download_gb": 7.6,
       "status": "measured",
-      "evidence": "Reference machine: M5 MacBook, 24 GB, v0.7.0 (2026-12). Warm one-sentence answer 1.5-5 s (#155); golden sets run on this model."
+      "evidence": "Reference machine: M5 MacBook, 24 GB (2026-12). 42-question golden set: 41 / 41 / 42 correct in Fast / Medium / High, median 2.5 s in Medium; qwen3:14b scored 40 in every mode at 6.6 s (#291, #304)."
     },
     {
       "name": "16 GB",

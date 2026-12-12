@@ -24,7 +24,7 @@ Start it in another terminal:
 
 First-run model pulls:
   ollama pull nomic-embed-text
-  ollama pull qwen3:14b
+  ollama pull qwen3.5:9b
 MESSAGE
     exit 1
   fi

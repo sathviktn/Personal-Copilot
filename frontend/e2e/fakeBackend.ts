@@ -233,7 +233,7 @@ export async function installFakeBackend(
             db: true,
             models: [
               { role: "embedding", name: "nomic-embed-text", present: true },
-              { role: "chat", name: "qwen3:14b", present: true },
+              { role: "chat", name: "qwen3.5:9b", present: true },
             ],
             // Default config (#256): Gmail and Drive off, so the UI must not
             // call /gmail/* or /reminders at all.

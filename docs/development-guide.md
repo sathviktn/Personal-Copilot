@@ -153,7 +153,7 @@ values the backend loaded (`llm_model`, `llm_num_ctx`).
 
 | Memory | `LLM_MODEL` | `LLM_NUM_CTX` | Download | Status |
 |---|---|---|---|---|
-| 24 GB or more | `qwen3:14b` | `8192` | ~9.3 GB | measured |
+| 24 GB or more | `qwen3.5:9b` | `8192` | ~7.6 GB | measured |
 | 16 GB | `qwen3:8b` | `8192` | ~5.2 GB | recommended, not yet measured |
 | 8 GB | `qwen3:4b` | `4096` | ~2.5 GB | recommended, not yet measured |
 
