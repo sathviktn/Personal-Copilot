@@ -45,9 +45,11 @@ class FakeClock:
         self.now += ms / 1000
 
 
-def _doc(path: str, chunk: int = 0, namespace: str = "raw") -> Document:
+def _doc(
+    path: str, chunk: int = 0, namespace: str = "raw", text: str | None = None
+) -> Document:
     return Document(
-        page_content=f"Facts from {path} chunk {chunk}.",
+        page_content=text or f"Facts from {path} chunk {chunk}.",
         metadata={
             "file_path": path,
             "namespace": namespace,
@@ -219,7 +221,13 @@ async def test_insufficient_context_searches_again_and_answers_from_both() -> No
     """The rewritten query searches the same tier; new passages are added."""
     service, retriever, judge, answerer, sink = _setup(
         [_insufficient("Japan trip departure date")],
-        by_query={("raw", "Japan trip departure date"): [_doc("travel/japan.md")]},
+        # The new passage holds the departure date the answer states, so it
+        # is cited (#284 cites a further file only for a fact it holds).
+        by_query={
+            ("raw", "Japan trip departure date"): [
+                _doc("travel/japan.md", text="Leave for Japan on 3 April.")
+            ]
+        },
     )
 
     response = await service.query(QUESTION, mode="medium")

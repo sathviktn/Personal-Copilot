@@ -1764,11 +1764,12 @@ def test_query_prioritizes_current_artifacts_then_keeps_global_fallback(
         },
         {"question": "who is that person?", "top_k": 15, "file_paths": None},
     ]
+    # The global fallback still reaches the model (the second retrieval
+    # above), but the stored chunks hold nothing the answer states, so they
+    # are not cited (#284); the current-chat report is.
     sources = resp.json()["sources"]
     assert [source["file_path"] for source in sources] == [
         "Kian Shivanna's OT FCA report.pdf",
-        "older/profile.md",
-        "older/notes.md",
     ]
 
 
