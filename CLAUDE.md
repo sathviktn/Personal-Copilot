@@ -231,7 +231,7 @@ personal-copilot/
 │   ├── proactive-assistant.md       ← M5 design, failure modes, extraction eval results
 │   ├── demo-gmail-reminders.md      ← manual end-to-end walkthrough against a test inbox
 │   ├── security.md                  ← threat model (local single-user assumptions, controls, open findings; §7 = Gmail)
-│   └── adr/adr-001-pgvector.md … adr-009-proactive-assistant.md
+│   └── adr/adr-001-pgvector.md … adr-010-answer-ratings.md (ADR-010 proposed, #296)
 └── workspace/                       ← GITIGNORED — personal docs go here
 ```
 
