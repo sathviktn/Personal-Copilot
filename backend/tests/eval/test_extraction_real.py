@@ -1,8 +1,8 @@
 """Real-extractor tier of the bill-extraction golden set (``pytest -m eval``).
 
 Runs the same fixtures and harness as ``test_extraction_fast.py`` against
-the local ``qwen3:14b`` extractor that #76 delivers, and applies the pass
-bar from docs/proactive-assistant.md §Evaluation plan:
+the local extractor that #76 delivers (the configured ``LLM_MODEL``), and
+applies the pass bar from docs/proactive-assistant.md §Evaluation plan:
 
 * field accuracy (amount / currency / due_date) ≥ 90 % on positives;
 * **zero** high-confidence reminders on negatives (hard gate);
@@ -27,7 +27,7 @@ logger = logging.getLogger(__name__)
 
 
 def _real_extractor() -> Extractor:
-    """The real ``FactExtractor`` (``qwen3:14b`` via Ollama) behind the harness.
+    """The real ``FactExtractor`` (``LLM_MODEL`` via Ollama) behind the harness.
 
     :class:`~tests.eval.extraction_adapter.HarnessAdapter` maps each
     ``EmailFixture`` to the extractor's ``ExtractionInput`` (the same model

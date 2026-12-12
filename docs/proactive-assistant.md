@@ -16,7 +16,7 @@ The rest of the app is *reactive*: it answers when you ask. The proactive layer 
 flowchart LR
     G[📧 Gmail<br/>read-only] --> S[Sync<br/>every 15 min]
     S --> P[Pre-filter<br/>regex, no LLM]
-    P --> X[qwen3:14b<br/>structured extraction]
+    P --> X[qwen3.5:9b<br/>structured extraction]
     X --> V[Validators<br/>evidence must be in the email]
     V --> R[(Reminders)]
     R --> U[🔔 Upcoming panel<br/>Due · Upcoming · Needs your check · Later]
@@ -65,7 +65,7 @@ GmailConnector ───────────────► gmail_sync_state
 BillPreFilter (deterministic: keywords + amount/date regex + sender hints)
   │  non-candidates dropped (nothing is stored for them; the cursor prevents re-reads)
   ▼
-FactExtractor (qwen3:14b via Ollama, JSON-schema output, temperature 0)
+FactExtractor (the chat model, qwen3.5:9b by default, via Ollama; JSON-schema output, temperature 0)
   │  Pydantic validation + deterministic validators → computed confidence
   ▼
 email_facts  (one row per message × fact kind, evidence quote, confidence)
@@ -225,7 +225,7 @@ positives is asserted; the rejection rate on negatives is printed).
 
 ### 4. Fact extraction (`services/fact_extractor.py`)
 
-- `ChatOllama(qwen3:14b, temperature=0, format=<JSON schema>)` — Ollama
+- `ChatOllama(<LLM_MODEL>, temperature=0, format=<JSON schema>)` — Ollama
   supports schema-constrained output, so the model can only emit the
   record shape. Prompt follows the #27 hardening pattern: email body in
   a delimited, labelled *untrusted data* block; instructions inside it
@@ -543,7 +543,7 @@ Separate from the RAG golden set, same harness style (`tests/eval/`):
 - **Two tiers** (mirrors #35): a fast deterministic tier in CI (pre-filter,
   validators, planner, scheduler, with a stubbed extractor returning the
   fixture's expected JSON or crafted bad JSON) and the real
-  `qwen3:14b` tier under `pytest -m eval`, run manually before closing
+  real-model tier (the configured `LLM_MODEL`) under `pytest -m eval`, run manually before closing
   the extraction issue and before the M5 demo. Initial pass bar for the
   real tier: field accuracy ≥ 90 % on positives and the zero-false-high
   gate; tune the prompt, not the bar.

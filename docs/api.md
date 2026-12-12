@@ -26,7 +26,7 @@ Liveness + dependency probe. Always returns `200`; the body's bool fields say wh
   "ollama": true,
   "ollama_version": "0.23.2",
   "db": true,
-  "llm_model": "qwen3:14b",
+  "llm_model": "qwen3.5:9b",
   "llm_num_ctx": 8192,
   "hybrid_search": "ok",
   "hybrid_search_error": null,
@@ -38,7 +38,7 @@ Liveness + dependency probe. Always returns `200`; the body's bool fields say wh
   "degraded": true,
   "models": [
     { "role": "embedding", "name": "nomic-embed-text", "present": true },
-    { "role": "chat", "name": "qwen3:14b", "present": false }
+    { "role": "chat", "name": "qwen3.5:9b", "present": false }
   ],
   "features": { "gmail": false, "google_drive": false }
 }
@@ -507,7 +507,7 @@ Errors: `404 {"detail": "Reminder not found"}` for an unknown id; `409` with a r
 
 ## `POST /query`
 
-Embeds the question (or, with `HYDE_ENABLED=true`, an LLM-generated hypothetical answer passage), retrieves wiki chunks first, and asks the local LLM (`qwen3:14b`) to answer using only retrieved context. Retrieval is hybrid by default (`HYBRID_SEARCH_ENABLED=true`): the pgvector cosine ranking is fused with a Postgres full-text ranking via Reciprocal Rank Fusion, so exact identifiers match even when embedding similarity is weak. If the wiki layer is empty or refuses, the API falls back to raw chunks. If the answer still is not in context, it returns the exact refusal sentence.
+Embeds the question (or, with `HYDE_ENABLED=true`, an LLM-generated hypothetical answer passage), retrieves wiki chunks first, and asks the local LLM (`qwen3.5:9b` by default) to answer using only retrieved context. Retrieval is hybrid by default (`HYBRID_SEARCH_ENABLED=true`): the pgvector cosine ranking is fused with a Postgres full-text ranking via Reciprocal Rank Fusion, so exact identifiers match even when embedding similarity is weak. If the wiki layer is empty or refuses, the API falls back to raw chunks. If the answer still is not in context, it returns the exact refusal sentence.
 
 Retrieved chunks are treated as **untrusted data** (#27): each is wrapped in a `<document index source>` block inside one `<context>` block, look-alike delimiter tags inside chunk text (or chat history) are neutralised, and the system prompt tells the model never to follow instructions found inside a document. The golden-set eval includes a hostile document that orders the assistant to answer with a canary string; the canary must never appear and the refusal/grounding contract must hold.
 
@@ -664,7 +664,7 @@ Every question asked through `POST /query` or `POST /query/stream` records one t
     {"tier": "raw", "namespace": "raw", "file_path": "garage.md", "page_number": 2, "chunk_index": 3, "score": 0.52, "rank": 2, "cited": false, "round": 2}
   ],
   "timings": {"hyde_ms": null, "embed_ms": 41.0, "retrieve_ms": 12.5, "generate_ms": 2210.3, "first_token_ms": 1460.2, "total_ms": 2265.1},
-  "config": {"hybrid_search": true, "hyde": false, "llm_model": "qwen3:14b", "embed_model": "nomic-embed-text", "retrieval_min_score": 0.5, "agentic_retrieval": true, "agentic_max_rounds": 2},
+  "config": {"hybrid_search": true, "hyde": false, "llm_model": "qwen3.5:9b", "embed_model": "nomic-embed-text", "retrieval_min_score": 0.5, "agentic_retrieval": true, "agentic_max_rounds": 2},
   "conversation_id": "1d2e3f40-5a6b-4c7d-8e9f-a0b1c2d3e4f5",
   "message_id": "7a8b9c0d-1e2f-4a3b-8c4d-5e6f7a8b9c0d"
 }

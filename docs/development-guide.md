@@ -209,7 +209,7 @@ cd backend && uv run pytest -m eval tests/eval/test_golden_set.py -v --no-cov
 
 # Bill-extraction golden set (proactive layer, 30 synthetic emails).
 # Fast gates run by default with the rest of tests/eval (~4 s, no Ollama);
-# the real qwen3:14b tier is one LLM call per email, ~5 minutes, no Postgres needed.
+# the real-model tier is one LLM call per email (~2.5 minutes on qwen3.5:9b), no Postgres needed.
 # Latest recorded numbers: docs/proactive-assistant.md, "Evaluation results".
 cd backend && uv run pytest tests/eval -q
 cd backend && uv run pytest tests/eval/test_extraction_real.py -m eval -q

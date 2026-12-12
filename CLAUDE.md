@@ -39,7 +39,7 @@ Design: `docs/proactive-assistant.md`.
 | Embeddings | `nomic-embed-text` (v1.5, 768-dim) via Ollama | Free, local, private; `vector(768)` column is tied to this model |
 | Vector DB | PostgreSQL 16 + pgvector (`pgvector/pgvector:0.8.7-pg16`) | One DB for chunks, conversations, sources; full-text + vector in one place |
 | Migrations | Alembic (`app/migrations`, `upgrade head` on startup) | Versioned, reversible schema changes without wiping data (ADR-008) |
-| LLM | qwen3:14b via Ollama (local, free) | Instruction-following + reasoning at 24GB; $0 cost |
+| LLM | qwen3.5:9b via Ollama (local, free; default since #304, was qwen3:14b) | Matched or beat qwen3:14b on the 42-question golden set at ~2.5x the speed (#291); $0 cost |
 | MCP | Official MCP Python SDK (`mcp` 2.3, `MCPServer`), stdio transport only | Read-only tools for Claude Desktop / Claude Code over the existing services; no network listener (#172, `docs/mcp.md`) |
 | Testing | Pytest (+ pytest-asyncio, 90% coverage gate) + a small DeepEval golden set; Vitest + Testing Library on the frontend | TDD + lightweight LLM-as-judge eval |
 | Frontend | React 19 + TypeScript + Vite + Tailwind 4 | Production-grade; industry standard in AU |
@@ -249,7 +249,7 @@ All loaded from `.env` via Pydantic Settings in `backend/app/core/config.py`.
 
 ```env
 # LLM (all local — there is no OpenAI key anywhere in this project)
-LLM_MODEL=qwen3:14b
+LLM_MODEL=qwen3.5:9b        # default since #304; qwen3:14b stays the eval judge (tests/eval/experiment_results.JUDGE_MODEL)
 LLM_NUM_CTX=8192            # one context size for every qwen3 call; a per-call size reloads the model (#158)
 LLM_THINKING=false          # hidden reasoning for chat answers only; the chat's Thinking switch overrides it per
                             # question (#291). ~7x slower on qwen3:14b; qwen3.5:9b does not finish with it on
@@ -404,7 +404,7 @@ workspace/ docs
     → embed (nomic-embed-text, local Ollama)
     → store in pgvector with metadata (file_path, page_number, chunk_index, namespace, file_hash, timestamp)
     → query: embed question → cosine similarity → top-5 chunks (default; mode-dependent)
-    → grounded prompt → qwen3:14b via Ollama → answer + citations
+    → grounded prompt → qwen3.5:9b via Ollama → answer + citations
 ```
 
 ### Layer 2 — LLM Wiki (Phase 2, compile mode)
@@ -443,7 +443,7 @@ check ends the loop. Medium and High only. Each check is a round on its tier in 
 Gmail (gmail.readonly)
     → GmailSyncService (full sync 60 d, then history.list every 15 min; cursor in gmail_sync_state)
     → bill_prefilter (pure regex gate; recall-first)
-    → FactExtractor (qwen3:14b, JSON-schema output, email fenced as untrusted data)
+    → FactExtractor (chat model, qwen3.5:9b by default; JSON-schema output, email fenced as untrusted data)
     → fact_validators (evidence must be verbatim; compute stored high/low confidence)
     → email_facts → ReminderPlanner (dedupe key; remind_at 09:00 Melbourne the day before, stored UTC)
     → reminders → ReminderScheduler (60 s tick: scheduled/snoozed → due)
@@ -516,7 +516,7 @@ The repository is still private; going public is a separate owner decision.
 ## How to Run (Quick Reference)
 
 Prerequisites: Docker, `uv`, Node 26 LTS (`frontend/.nvmrc`: CI reads it; a test keeps the Dockerfile's `node:` major in sync), Ollama on the host with `nomic-embed-text` and
-`qwen3:14b` pulled (or the smaller tier `make setup` recommends; `scripts/model_tiers.json`). Ollama always runs on the host, never in Compose.
+`qwen3.5:9b` pulled (or the smaller tier `make setup` recommends; `scripts/model_tiers.json`); the eval judge also needs `qwen3:14b`. Ollama always runs on the host, never in Compose.
 
 ```bash
 # First run on a new machine: checks prerequisites, recommends a model tier,

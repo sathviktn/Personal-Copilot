@@ -17,7 +17,7 @@ It takes about 30 minutes the first time (20 of them in Google Cloud) and about 
 
 - **Use a test Gmail account**, not your real inbox. The first sync reads every message from the lookback window, so a dedicated account seeded only with the synthetic bills below keeps real mail out of the demo entirely. Any free Gmail account works.
 - **Sign in to that account in a browser profile where it is the only Google account.** The *Open in Gmail* link targets the first signed-in account (`/mail/u/0/`); with several accounts signed in it can open the wrong mailbox.
-- Ollama is running on the host with `qwen3:14b` pulled (`ollama list`), and Docker is running.
+- Ollama is running on the host with `qwen3.5:9b` pulled (`ollama list`), and Docker is running.
 - Use the **host dev servers** (`make dev-be`, `make dev-fe`), not the Compose build. The OAuth flow relies on a cookie that the Vite dev proxy makes same-origin; the Compose build has not been verified for it.
 - Open the app as `http://localhost:5175`, **not** `http://127.0.0.1:5175`. The OAuth cookie is tied to the host name and Google redirects to `localhost`.
 - The dates in the sample emails assume you run this **on or before 15 December 2026**. If you run it later, see [Shifting the dates](#shifting-the-dates).

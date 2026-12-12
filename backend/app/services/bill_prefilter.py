@@ -1,6 +1,6 @@
 """Deterministic bill pre-filter for the proactive layer (#75, ADR-009).
 
-Running qwen3:14b over every synced email is slow (seconds per message) and
+Running the chat model over every synced email is slow (seconds per message) and
 noisy. This module is the cheap gate in front of the extractor (#76): a
 pure function that decides whether an email is *worth* an LLM call.
 
