@@ -351,7 +351,7 @@ backend/
     models/       ORM (chunks, conversations, sources, email facts, reminders,
                   Gmail sync state) + Pydantic schemas
     migrations/   Alembic revisions, applied on startup
-  tests/          1,765 backend tests, plus tests/eval/ golden and injection
+  tests/          1,801 backend tests, plus tests/eval/ golden and injection
                   sets (pytest -m eval)
 frontend/
   src/            thin App shell + hooks/ (useChat, useHealth, …) + components/

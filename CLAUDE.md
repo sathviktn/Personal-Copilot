@@ -122,7 +122,8 @@ personal-copilot/
 │   │   │   ├── retrieval.py         ← namespace-aware pgvector cosine search
 │   │   │   ├── citations.py         ← chunks → one citation per file, weak files dropped unless the answer used them, wiki → original path (#157, #234)
 │   │   │   ├── rag_service.py       ← wiki-first routing + refusal contract; query() and stream() share one tier walk (and one trace, #184); production_rag_service() = the one wiring for /query, its stream and MCP (#255)
-│   │   │   ├── chat_model.py        ← local_chat_model(): the only ChatOllama construction; reasoning=False + LLM_NUM_CTX for every call (#155, #158, #255)
+│   │   │   ├── chat_model.py        ← local_chat_model(): the only ChatOllama construction; reasoning=False + LLM_NUM_CTX for every call (#155, #158, #255);
+│   │   │   │                           answer_thinking(): opt-in thinking for chat answers only (LLM_THINKING or the request's `thinking`, #291)
 │   │   │   ├── model_errors.py      ← failure_message(): model failure → what the user should do; shared by /query and MCP (#204, #255)
 │   │   │   ├── agentic_retrieval.py ← #171 loop pieces: structured sufficiency check, round/time budget, query cleaning, context merge; off by default
 │   │   │   ├── prompt_fence.py      ← <context>/<document>/<conversation> fencing shared by the answer and the agentic check (#27, #171); tag_escaper() also used by chunk_context + fact_extractor (#255)
@@ -159,7 +160,7 @@ personal-copilot/
 │   │       ├── answer_trace.py      ← one answer trace per question; passages as references; cascades with its conversation (#184)
 │   │       ├── ownership.py         ← UserOwnedMixin: user_confirmed_at / user_edited_at stamps on email_facts + reminders (#145)
 │   │       └── schemas.py           ← Pydantic request/response models
-│   └── tests/                       ← 1,765 backend tests (+ 98 `-m eval`); require_db / require_ollama skip-gates;
+│   └── tests/                       ← 1,801 backend tests (+ 98 `-m eval`); require_db / require_ollama skip-gates;
 │                                       tests/eval/ = two golden sets + one injection set. RAG: 42 cases over a 24-file
 │                                       synthetic corpus (golden_set.py, golden_corpus.py, answer_keywords.py) in three
 │                                       tiers: fast gate (default, no Ollama), retrieval metrics (`-m eval`, embeddings
@@ -174,7 +175,9 @@ personal-copilot/
 │                                       configuration via test_experiment_run.py (`-m eval`, skips without
 │                                       EXPERIMENT_CONFIG: clean test DB, real uvicorn, /query/stream, judge held at
 │                                       qwen3:14b); experiment_config.py / experiment_results.py / experiment_table.py
-│                                       are pure (config → env, run → result JSON, results → generated table)
+│                                       are pure (config → env, run → result JSON, results → generated table);
+│                                       quiet_gate.py waits (≤15 min) for 1-min load < 4 before each timed mode and
+│                                       records whether it got there; the table's Load column marks "not quiet" (#291)
 ├── frontend/
 │   ├── Dockerfile                   ← node build → nginx (ARM64); served on :3000 by compose
 │   ├── nginx/default.conf.template  ← SPA fallback + security headers (strict CSP, nosniff, no-referrer, frame-ancestors 'none')
@@ -193,7 +196,7 @@ personal-copilot/
 │       │                               useFirstRun (first-run guide visibility from the knowledge summary + chats; dismissal persisted like useSidebarCollapsed; #207)
 │       │                               useAdmin (admin page unlock: probes /admin/stats with the typed token, held in state only; #185), useAdminQuery (one read per admin section)
 │       │                               useIngestDefaults (server chunk defaults for Settings placeholders; #160)
-│       ├── components/              ← ChatView, ChatMessage, Sidebar (collapsible rail + row menus, #186), ActionMenu, SourcesPanel, IngestPanel,
+│       ├── components/              ← ChatView (mode picker + Thinking switch, #291), ChatMessage, Sidebar (collapsible rail + row menus, #186), ActionMenu, SourcesPanel, IngestPanel,
 │       │                               KnowledgeBaseControls (wiki + watcher + Indexed files entry; was Phase2Controls, #159, #183), SettingsPage, GoogleDriveModal, ToastStack,
 │       │                               UpcomingPanel (due / upcoming / needs your check / later; #80, #146),
 │       │                               GmailCard (Settings → Integrations; #82),
@@ -211,7 +214,7 @@ personal-copilot/
 │       ├── firstRunDisplay.ts       ← pure helpers for FirstRunGuide (readiness rows + fix commands from /health, example prompts)
 │       ├── adminDisplay.ts          ← pure helpers for the admin page (probe wording, action copy, raw↔wiki pairing, tier walk)
 │       ├── statusDisplay.ts         ← pure helpers for StatusBar; conversationState.ts ← pure chat-state helpers shared by the shell and tests
-│       ├── *.test.ts(x)             ← 571 Vitest tests (Testing Library), colocated with source
+│       ├── *.test.ts(x)             ← 575 Vitest tests (Testing Library), colocated with source
 │       └── api/client.ts            ← typed fetch wrapper; api/queryStream.ts reads the SSE answer stream (#167); api/admin.ts is the only module that may name an /admin route (#185)
 │   └── e2e/                         ← 20 Playwright tests in 7 specs against a fake backend (fakeBackend.ts, page.route); frontend/README.md lists them
 │   └── demo/                        ← clips.demo.ts + clip.ts: the Playwright spec `make demo-media` runs against the real app (playwright.demo.config.ts; never in CI; #279)
@@ -227,6 +230,7 @@ personal-copilot/
 │   ├── evaluation.md                ← RAG golden set: tiers, metrics, flag on/off comparison, recorded baseline (#168);
 │   │                                   generated "Experiments" table between markers, never hand-edited (#290)
 │   ├── experiments/                 ← configurations.json (named runs) + runs/<config>-<mode>.json results (#290)
+│   ├── choosing-a-model.md          ← the measured chat models side by side for a reader picking one (#291)
 │   ├── mcp.md                       ← MCP server: tools, privacy trade-off, Claude Desktop / Claude Code setup, turning it off (#172)
 │   ├── proactive-assistant.md       ← M5 design, failure modes, extraction eval results
 │   ├── demo-gmail-reminders.md      ← manual end-to-end walkthrough against a test inbox
@@ -247,6 +251,8 @@ All loaded from `.env` via Pydantic Settings in `backend/app/core/config.py`.
 # LLM (all local — there is no OpenAI key anywhere in this project)
 LLM_MODEL=qwen3:14b
 LLM_NUM_CTX=8192            # one context size for every qwen3 call; a per-call size reloads the model (#158)
+LLM_THINKING=false          # hidden reasoning for chat answers only; the chat's Thinking switch overrides it per
+                            # question (#291). ~7x slower on qwen3:14b; qwen3.5:9b does not finish with it on
 
 # Database
 DATABASE_URL=postgresql://copilot:copilot@localhost:5432/copilot
@@ -608,8 +614,11 @@ issue branch ──PR──▶ phase-N ──PR──▶ develop ──PR──�
 **M12 — Measured model choices: in progress on `phase-9`.** #290 adds the experiment runner
 (`make experiment CONFIG=<name>`), one JSON result file per configuration and mode in `docs/experiments/runs/`,
 and the generated "Experiments" table in `docs/evaluation.md` (a fast test fails while it is stale), with the
-baseline rows (`qwen3:14b`, `nomic-embed-text`, 400 / 50; Fast, Medium, High). #291-#293 add configurations
-and rows; they run one at a time on the owner's machine.
+baseline rows (`qwen3:14b`, `nomic-embed-text`, 400 / 50; Fast, Medium, High). #291 adds a quiet-machine
+gate and a Load column, opt-in thinking (`LLM_THINKING`, a Thinking switch in the chat), and the chat-model
+comparison: `qwen3.5:9b` scored 41 / 41 / 42 of 42 against `qwen3:14b`'s 40 in every mode, about 2.5× faster,
+thinking on gained nothing (`docs/evaluation.md` "Chat models (#291)", `docs/choosing-a-model.md`). No default
+changed: that is the owner's call. #292 and #293 run one at a time on the owner's machine.
 
 **M11 — Public launch: shipped as v1.0.1 (2026-12-08).** Sample documents in
 `examples/sample-documents/` and front-page clips recorded against the real app by `make demo-media` (#279);

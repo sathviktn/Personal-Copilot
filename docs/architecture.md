@@ -98,7 +98,7 @@ sequenceDiagram
 | 🧱 **One database for everything** | pgvector rows carry typed metadata columns (no opaque JSON blobs); conversations live beside them ([ADR-001](adr/adr-001-pgvector.md)) |
 | 🚫 **Grounding over fluency** | The refusal contract is a feature, tested explicitly (the literature calls this *negative rejection*) |
 | ✂️ **Deliberately descoped** | 6 phases collapsed to 3; Terraform/Qdrant/cloud-TTS cut on purpose ([ADR-007](adr/adr-007-descoping.md)) |
-| 🧪 **TDD throughout** | 1,765 backend tests, 571 Vitest tests and 20 Playwright tests, written red-first; plus two golden sets (RAG answers and bill extraction), each with a fast CI gate and a local-model tier (`pytest -m eval`) |
+| 🧪 **TDD throughout** | 1,801 backend tests, 575 Vitest tests and 20 Playwright tests, written red-first; plus two golden sets (RAG answers and bill extraction), each with a fast CI gate and a local-model tier (`pytest -m eval`) |
 
 ## Core Flow
 
