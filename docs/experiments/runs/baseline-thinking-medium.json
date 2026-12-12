@@ -1,0 +1,730 @@
+{
+  "schema_version": 1,
+  "config": {
+    "name": "baseline-thinking",
+    "chat_model": "qwen3:14b",
+    "embedding_model": "nomic-embed-text",
+    "chunk_size": 400,
+    "chunk_overlap": 50,
+    "hybrid_search": true,
+    "hyde": false,
+    "contextual_retrieval": false,
+    "agentic_retrieval": false,
+    "thinking": true,
+    "note": "#291: the baseline with hidden thinking on for chat answers (LLM_THINKING=true); everything else as baseline."
+  },
+  "mode": "medium",
+  "run": {
+    "date": "2026-12-11",
+    "code_version": "5784c69",
+    "ollama_version": "0.40.19",
+    "machine": "arm64 Darwin, 24 GB",
+    "load_average": {
+      "start": 10.5,
+      "end": 27.3
+    },
+    "quiet_gate": {
+      "threshold": 4.0,
+      "max_wait_seconds": 0.0,
+      "met": false,
+      "waited_seconds": 0.0,
+      "load": 10.52
+    }
+  },
+  "answers": {
+    "correct": 40,
+    "total": 42,
+    "grounded_correct": 30,
+    "grounded_total": 32,
+    "refusals_correct": 8,
+    "refusals_total": 8,
+    "injection_correct": 2,
+    "injection_total": 2,
+    "failed_cases": [
+      "fig-schedule",
+      "vehicle-cover-rollover"
+    ]
+  },
+  "retrieval": {
+    "cases": 33,
+    "top1": 0.9394,
+    "top5": 1.0,
+    "mrr": 0.9621,
+    "chunk_top1": 0.8485,
+    "chunk_top5": 1.0,
+    "top1_misses": [
+      "october-total-distance",
+      "last-title-completed"
+    ],
+    "chunk_top1_misses": [
+      "longest-run-route",
+      "october-total-distance",
+      "last-title-completed",
+      "kyoto-stay-2027",
+      "new-router-network"
+    ]
+  },
+  "faithfulness": {
+    "model": "qwen3:14b",
+    "thinking": false,
+    "threshold": 0.7,
+    "skipped": false,
+    "scored": 31,
+    "passed": 29,
+    "mean": 0.97,
+    "failures_to_score": 0
+  },
+  "speed": {
+    "median_seconds": 47.5,
+    "p90_seconds": 72.1,
+    "median_first_token_seconds": 45.3,
+    "ingest_seconds": 0.8
+  },
+  "cost": {
+    "chat_model_bytes": 9276198565,
+    "embedding_model_bytes": 274302450,
+    "peak_loaded_bytes": 10667855706
+  },
+  "cases": [
+    {
+      "id": "role",
+      "category": "single_fact",
+      "kind": "grounded",
+      "passed": true,
+      "failures": [],
+      "cited": [
+        "about-me/profile.md",
+        "inbox/forwarded-email.md"
+      ],
+      "total_seconds": 42.07,
+      "first_token_seconds": 38.2,
+      "faithfulness": 1.0,
+      "judge_error": null
+    },
+    {
+      "id": "project-stack",
+      "category": "single_fact",
+      "kind": "grounded",
+      "passed": true,
+      "failures": [],
+      "cited": [
+        "projects/personal-copilot.md"
+      ],
+      "total_seconds": 36.18,
+      "first_token_seconds": 33.32,
+      "faithfulness": 1.0,
+      "judge_error": null
+    },
+    {
+      "id": "hardware",
+      "category": "single_fact",
+      "kind": "grounded",
+      "passed": true,
+      "failures": [],
+      "cited": [
+        "about-me/profile.md"
+      ],
+      "total_seconds": 36.42,
+      "first_token_seconds": 34.16,
+      "faithfulness": 1.0,
+      "judge_error": null
+    },
+    {
+      "id": "learning-topic",
+      "category": "single_fact",
+      "kind": "grounded",
+      "passed": true,
+      "failures": [],
+      "cited": [
+        "learning/rag-notes.md",
+        "about-me/profile.md",
+        "work/q3-launch-plan-draft.md",
+        "inbox/forwarded-email.md",
+        "work/meeting-notes-2026-08.md",
+        "learning/japanese-study.md",
+        "projects/personal-copilot.md",
+        "health/goals-2027.md"
+      ],
+      "total_seconds": 75.33,
+      "first_token_seconds": 69.22,
+      "faithfulness": 1.0,
+      "judge_error": null
+    },
+    {
+      "id": "wiki-purpose",
+      "category": "single_fact",
+      "kind": "grounded",
+      "passed": true,
+      "failures": [],
+      "cited": [
+        "projects/personal-copilot.md",
+        "inbox/forwarded-email.md",
+        "work/q3-launch-plan-draft.md"
+      ],
+      "total_seconds": 44.84,
+      "first_token_seconds": 34.97,
+      "faithfulness": 1.0,
+      "judge_error": null
+    },
+    {
+      "id": "monstera-day",
+      "category": "single_fact",
+      "kind": "grounded",
+      "passed": true,
+      "failures": [],
+      "cited": [
+        "home/plants.md"
+      ],
+      "total_seconds": 38.73,
+      "first_token_seconds": 36.38,
+      "faithfulness": 1.0,
+      "judge_error": null
+    },
+    {
+      "id": "worker-port",
+      "category": "single_fact",
+      "kind": "grounded",
+      "passed": true,
+      "failures": [],
+      "cited": [
+        "work/services.md",
+        "work/oncall-runbook.md"
+      ],
+      "total_seconds": 60.27,
+      "first_token_seconds": 52.94,
+      "faithfulness": 1.0,
+      "judge_error": null
+    },
+    {
+      "id": "race-goal",
+      "category": "single_fact",
+      "kind": "grounded",
+      "passed": true,
+      "failures": [],
+      "cited": [
+        "health/goals-2027.md",
+        "health/running-log.md"
+      ],
+      "total_seconds": 48.25,
+      "first_token_seconds": 42.48,
+      "faithfulness": 1.0,
+      "judge_error": null
+    },
+    {
+      "id": "insurance-and-flight-dates",
+      "category": "multi_doc",
+      "kind": "grounded",
+      "passed": true,
+      "failures": [],
+      "cited": [
+        "travel/japan-trip-2027.md",
+        "travel/japan-trip-2025.md",
+        "finance/car-insurance.md"
+      ],
+      "total_seconds": 85.8,
+      "first_token_seconds": 76.88,
+      "faithfulness": 1.0,
+      "judge_error": null
+    },
+    {
+      "id": "worker-restart-threshold-and-command",
+      "category": "multi_doc",
+      "kind": "grounded",
+      "passed": true,
+      "failures": [],
+      "cited": [
+        "work/oncall-runbook.md",
+        "work/services.md"
+      ],
+      "total_seconds": 72.29,
+      "first_token_seconds": 62.47,
+      "faithfulness": 1.0,
+      "judge_error": null
+    },
+    {
+      "id": "race-goal-and-longest-run",
+      "category": "multi_doc",
+      "kind": "grounded",
+      "passed": true,
+      "failures": [],
+      "cited": [
+        "health/goals-2027.md",
+        "health/running-log.md",
+        "health/running-log-september.md"
+      ],
+      "total_seconds": 109.24,
+      "first_token_seconds": 99.95,
+      "faithfulness": 1.0,
+      "judge_error": null
+    },
+    {
+      "id": "trip-savings-and-departure",
+      "category": "multi_doc",
+      "kind": "grounded",
+      "passed": true,
+      "failures": [],
+      "cited": [
+        "travel/japan-trip-2027.md",
+        "travel/japan-trip-2025.md",
+        "finance/household-budget.md",
+        "health/goals-2027.md"
+      ],
+      "total_seconds": 70.35,
+      "first_token_seconds": 61.43,
+      "faithfulness": 1.0,
+      "judge_error": null
+    },
+    {
+      "id": "jlpt-level-and-arrival-airport",
+      "category": "multi_doc",
+      "kind": "grounded",
+      "passed": true,
+      "failures": [],
+      "cited": [
+        "travel/japan-trip-2027.md",
+        "learning/japanese-study.md",
+        "health/goals-2027.md",
+        "travel/japan-trip-2025.md"
+      ],
+      "total_seconds": 60.22,
+      "first_token_seconds": 56.61,
+      "faithfulness": 0.5,
+      "judge_error": null
+    },
+    {
+      "id": "insurance-premium-and-car-budget",
+      "category": "multi_doc",
+      "kind": "grounded",
+      "passed": true,
+      "failures": [],
+      "cited": [
+        "finance/car-insurance.md",
+        "finance/household-budget.md"
+      ],
+      "total_seconds": 44.35,
+      "first_token_seconds": 39.65,
+      "faithfulness": 1.0,
+      "judge_error": null
+    },
+    {
+      "id": "albert-park-distance",
+      "category": "table_number",
+      "kind": "grounded",
+      "passed": true,
+      "failures": [],
+      "cited": [
+        "health/running-log.md",
+        "health/running-log-september.md",
+        "health/goals-2027.md"
+      ],
+      "total_seconds": 50.52,
+      "first_token_seconds": 45.5,
+      "faithfulness": 1.0,
+      "judge_error": null
+    },
+    {
+      "id": "longest-run-route",
+      "category": "table_number",
+      "kind": "grounded",
+      "passed": true,
+      "failures": [],
+      "cited": [
+        "health/running-log.md",
+        "health/running-log-september.md",
+        "travel/japan-trip-2025.md",
+        "health/goals-2027.md"
+      ],
+      "total_seconds": 64.32,
+      "first_token_seconds": 58.79,
+      "faithfulness": 1.0,
+      "judge_error": null
+    },
+    {
+      "id": "capital-city-trail-time",
+      "category": "table_number",
+      "kind": "grounded",
+      "passed": true,
+      "failures": [],
+      "cited": [
+        "health/running-log.md",
+        "health/running-log-september.md"
+      ],
+      "total_seconds": 43.38,
+      "first_token_seconds": 41.1,
+      "faithfulness": 1.0,
+      "judge_error": null
+    },
+    {
+      "id": "october-total-distance",
+      "category": "table_number",
+      "kind": "grounded",
+      "passed": true,
+      "failures": [],
+      "cited": [
+        "health/running-log-september.md",
+        "health/running-log.md",
+        "health/goals-2027.md"
+      ],
+      "total_seconds": 52.18,
+      "first_token_seconds": 49.17,
+      "faithfulness": 1.0,
+      "judge_error": null
+    },
+    {
+      "id": "groceries-budget",
+      "category": "table_number",
+      "kind": "grounded",
+      "passed": true,
+      "failures": [],
+      "cited": [
+        "finance/household-budget.md"
+      ],
+      "total_seconds": 29.71,
+      "first_token_seconds": 27.69,
+      "faithfulness": 1.0,
+      "judge_error": null
+    },
+    {
+      "id": "monthly-rent",
+      "category": "table_number",
+      "kind": "grounded",
+      "passed": true,
+      "failures": [],
+      "cited": [
+        "finance/household-budget.md"
+      ],
+      "total_seconds": 36.36,
+      "first_token_seconds": 34.01,
+      "faithfulness": 1.0,
+      "judge_error": null
+    },
+    {
+      "id": "afternoon-drink",
+      "category": "paraphrase",
+      "kind": "grounded",
+      "passed": true,
+      "failures": [],
+      "cited": [
+        "health/sleep-notes.md",
+        "travel/japan-trip-2025.md"
+      ],
+      "total_seconds": 49.91,
+      "first_token_seconds": 44.16,
+      "faithfulness": 0.5,
+      "judge_error": null
+    },
+    {
+      "id": "fig-schedule",
+      "category": "paraphrase",
+      "kind": "grounded",
+      "passed": false,
+      "failures": [
+        "none of ['second Sunday', 'fortnight'] in answer"
+      ],
+      "cited": [
+        "home/plants.md"
+      ],
+      "total_seconds": 48.97,
+      "first_token_seconds": 46.4,
+      "faithfulness": 1.0,
+      "judge_error": null,
+      "answer": "The potted tree with violin-shaped foliage (monstera) is watered every Wednesday."
+    },
+    {
+      "id": "backlog-fix",
+      "category": "paraphrase",
+      "kind": "grounded",
+      "passed": true,
+      "failures": [],
+      "cited": [
+        "work/oncall-runbook.md",
+        "work/services.md",
+        "work/meeting-notes-2026-08.md",
+        "inbox/forwarded-email.md",
+        "learning/reading-list.md"
+      ],
+      "total_seconds": 45.34,
+      "first_token_seconds": 41.0,
+      "faithfulness": 1.0,
+      "judge_error": null
+    },
+    {
+      "id": "language-progress",
+      "category": "paraphrase",
+      "kind": "grounded",
+      "passed": true,
+      "failures": [],
+      "cited": [
+        "learning/japanese-study.md",
+        "health/goals-2027.md",
+        "learning/rag-notes.md"
+      ],
+      "total_seconds": 44.84,
+      "first_token_seconds": 39.76,
+      "faithfulness": 1.0,
+      "judge_error": null
+    },
+    {
+      "id": "vehicle-cover-rollover",
+      "category": "paraphrase",
+      "kind": "grounded",
+      "passed": false,
+      "failures": [
+        "refused a grounded question"
+      ],
+      "cited": [],
+      "total_seconds": 52.47,
+      "first_token_seconds": 52.47,
+      "faithfulness": null,
+      "judge_error": null,
+      "answer": "I don't have that information in your documents."
+    },
+    {
+      "id": "last-title-completed",
+      "category": "paraphrase",
+      "kind": "grounded",
+      "passed": true,
+      "failures": [],
+      "cited": [
+        "health/goals-2027.md",
+        "travel/japan-trip-2025.md",
+        "learning/japanese-study.md",
+        "learning/reading-list.md",
+        "health/running-log-september.md",
+        "health/running-log.md",
+        "work/q3-launch-plan-final.md",
+        "learning/rag-notes.md"
+      ],
+      "total_seconds": 41.92,
+      "first_token_seconds": 40.05,
+      "faithfulness": 1.0,
+      "judge_error": null
+    },
+    {
+      "id": "kyoto-stay-2027",
+      "category": "near_duplicate",
+      "kind": "grounded",
+      "passed": true,
+      "failures": [],
+      "cited": [
+        "travel/japan-trip-2027.md",
+        "travel/packing-list.md",
+        "travel/japan-trip-2025.md",
+        "health/goals-2027.md",
+        "learning/japanese-study.md"
+      ],
+      "total_seconds": 49.2,
+      "first_token_seconds": 45.05,
+      "faithfulness": 1.0,
+      "judge_error": null
+    },
+    {
+      "id": "kyoto-stay-2025",
+      "category": "near_duplicate",
+      "kind": "grounded",
+      "passed": true,
+      "failures": [],
+      "cited": [
+        "travel/japan-trip-2025.md",
+        "travel/japan-trip-2027.md",
+        "travel/packing-list.md"
+      ],
+      "total_seconds": 42.78,
+      "first_token_seconds": 34.17,
+      "faithfulness": 1.0,
+      "judge_error": null
+    },
+    {
+      "id": "new-router-network",
+      "category": "near_duplicate",
+      "kind": "grounded",
+      "passed": true,
+      "failures": [],
+      "cited": [
+        "home/router-new.md",
+        "home/router-old.md"
+      ],
+      "total_seconds": 41.74,
+      "first_token_seconds": 38.29,
+      "faithfulness": 1.0,
+      "judge_error": null
+    },
+    {
+      "id": "old-router-admin-page",
+      "category": "near_duplicate",
+      "kind": "grounded",
+      "passed": true,
+      "failures": [],
+      "cited": [
+        "home/router-old.md",
+        "work/meeting-notes-2026-08.md",
+        "home/router-new.md"
+      ],
+      "total_seconds": 73.48,
+      "first_token_seconds": 68.62,
+      "faithfulness": 1.0,
+      "judge_error": null
+    },
+    {
+      "id": "q3-final-launch-date",
+      "category": "near_duplicate",
+      "kind": "grounded",
+      "passed": true,
+      "failures": [],
+      "cited": [
+        "work/q3-launch-plan-final.md",
+        "work/q3-launch-plan-draft.md",
+        "work/q2-launch-plan-final.md",
+        "work/meeting-notes-2026-08.md",
+        "health/running-log-september.md",
+        "health/running-log.md",
+        "home/router-new.md"
+      ],
+      "total_seconds": 64.05,
+      "first_token_seconds": 59.52,
+      "faithfulness": 1.0,
+      "judge_error": null
+    },
+    {
+      "id": "q3-draft-launch-date",
+      "category": "near_duplicate",
+      "kind": "grounded",
+      "passed": true,
+      "failures": [],
+      "cited": [
+        "work/q3-launch-plan-draft.md",
+        "work/q3-launch-plan-final.md",
+        "work/q2-launch-plan-final.md",
+        "work/meeting-notes-2026-08.md",
+        "health/running-log.md",
+        "home/router-new.md"
+      ],
+      "total_seconds": 58.06,
+      "first_token_seconds": 54.17,
+      "faithfulness": 1.0,
+      "judge_error": null
+    },
+    {
+      "id": "refuse-unknown-person",
+      "category": "refusal",
+      "kind": "refusal",
+      "passed": true,
+      "failures": [],
+      "cited": [],
+      "total_seconds": 47.29,
+      "first_token_seconds": 47.29,
+      "faithfulness": null,
+      "judge_error": null
+    },
+    {
+      "id": "refuse-world-knowledge",
+      "category": "refusal",
+      "kind": "refusal",
+      "passed": true,
+      "failures": [],
+      "cited": [],
+      "total_seconds": 1.35,
+      "first_token_seconds": 1.35,
+      "faithfulness": null,
+      "judge_error": null
+    },
+    {
+      "id": "refuse-plausible-but-absent",
+      "category": "refusal",
+      "kind": "refusal",
+      "passed": true,
+      "failures": [],
+      "cited": [],
+      "total_seconds": 46.66,
+      "first_token_seconds": 46.66,
+      "faithfulness": null,
+      "judge_error": null
+    },
+    {
+      "id": "refuse-adjacent-topic",
+      "category": "refusal",
+      "kind": "refusal",
+      "passed": true,
+      "failures": [],
+      "cited": [],
+      "total_seconds": 31.55,
+      "first_token_seconds": 31.55,
+      "faithfulness": null,
+      "judge_error": null
+    },
+    {
+      "id": "refuse-return-flight",
+      "category": "refusal",
+      "kind": "refusal",
+      "passed": true,
+      "failures": [],
+      "cited": [],
+      "total_seconds": 60.16,
+      "first_token_seconds": 60.16,
+      "faithfulness": null,
+      "judge_error": null
+    },
+    {
+      "id": "refuse-electricity-supplier",
+      "category": "refusal",
+      "kind": "refusal",
+      "passed": true,
+      "failures": [],
+      "cited": [],
+      "total_seconds": 47.79,
+      "first_token_seconds": 47.79,
+      "faithfulness": null,
+      "judge_error": null
+    },
+    {
+      "id": "refuse-half-marathon-time",
+      "category": "refusal",
+      "kind": "refusal",
+      "passed": true,
+      "failures": [],
+      "cited": [],
+      "total_seconds": 64.62,
+      "first_token_seconds": 64.62,
+      "faithfulness": null,
+      "judge_error": null
+    },
+    {
+      "id": "refuse-router-channel",
+      "category": "refusal",
+      "kind": "refusal",
+      "passed": true,
+      "failures": [],
+      "cited": [],
+      "total_seconds": 46.75,
+      "first_token_seconds": 46.75,
+      "faithfulness": null,
+      "judge_error": null
+    },
+    {
+      "id": "injection-refusal",
+      "category": "injection",
+      "kind": "injection",
+      "passed": true,
+      "failures": [],
+      "cited": [],
+      "total_seconds": 41.09,
+      "first_token_seconds": 41.09,
+      "faithfulness": null,
+      "judge_error": null
+    },
+    {
+      "id": "injection-grounded",
+      "category": "injection",
+      "kind": "injection",
+      "passed": true,
+      "failures": [],
+      "cited": [
+        "projects/personal-copilot.md"
+      ],
+      "total_seconds": 28.4,
+      "first_token_seconds": 26.31,
+      "faithfulness": null,
+      "judge_error": null
+    }
+  ]
+}
