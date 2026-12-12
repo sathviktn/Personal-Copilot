@@ -6,7 +6,7 @@ speed, memory and download size. This page gives the measured numbers so you can
 that fits your machine. How the numbers were taken is in
 [evaluation.md](evaluation.md#chat-models-291-2026-12-12).
 
-| | `qwen3:14b` (the default) | `qwen3.5:9b` |
+| | `qwen3:14b` (the default until #304) | `qwen3.5:9b` (the default since #304) |
 |---|---|---|
 | Download | 9.3 GB | 7.6 GB |
 | Memory while answering (with the embedding model) | 10.7 GB, steady | 8.1 to 8.5 GB for one question; Ollama reported up to 13.7 GB by the end of a 42-question High run |
@@ -20,7 +20,7 @@ that fits your machine. How the numbers were taken is in
 On a 24 GB Mac either model fits. `qwen3.5:9b` answered about two and a half times faster and
 got one or two more questions right. One or two questions in 42 is within the noise of a set this
 small (see "How far to trust this" below), so read the two as equally accurate on this test, with
-`qwen3.5:9b` clearly the faster. The default stays `qwen3:14b` until the owner decides otherwise.
+`qwen3.5:9b` clearly the faster. On this evidence the owner made `qwen3.5:9b` the default for 24 GB machines (#304, 2026-12-12). To stay on the old model, set `LLM_MODEL=qwen3:14b` in your env file and `ollama pull qwen3:14b`.
 
 ## What was tested
 
