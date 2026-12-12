@@ -15,6 +15,7 @@
  */
 import type { ReactNode, RefObject } from "react";
 import {
+  Brain,
   ChevronDown,
   FileUp,
   FolderOpen,
@@ -124,6 +125,8 @@ export interface ChatViewProps {
   input: string;
   /** Controlled retrieval-depth selection. */
   mode: QueryMode;
+  /** Whether the model thinks before answering (#291). */
+  thinking: boolean;
   /** Transcript container ref — the chat hook auto-scrolls it. */
   scrollRef: RefObject<HTMLDivElement | null>;
   /** Whether the composer's ingest menu is open. */
@@ -136,6 +139,7 @@ export interface ChatViewProps {
   ingestPanelRef: RefObject<IngestPanelHandle | null>;
   onInputChange: (value: string) => void;
   onModeChange: (mode: QueryMode) => void;
+  onThinkingChange: (thinking: boolean) => void;
   onSend: () => void;
   /** Stop the in-flight answer (the Send button becomes Stop meanwhile). */
   onStop: () => void;
@@ -160,6 +164,7 @@ export function ChatView({
   waitingStatus = "searching",
   input,
   mode,
+  thinking,
   scrollRef,
   ingestMenuOpen,
   emptyUploadMenuOpen,
@@ -167,6 +172,7 @@ export function ChatView({
   ingestPanelRef,
   onInputChange,
   onModeChange,
+  onThinkingChange,
   onSend,
   onStop,
   onToggleIngestMenu,
@@ -341,6 +347,29 @@ export function ChatView({
               </select>
               <ChevronDown size={14} aria-hidden="true" className="pointer-events-none absolute top-1/2 right-2 -translate-y-1/2 text-text-muted" />
             </span>
+            {/* Thinking switch (#291): a button with role="switch" so screen
+                readers announce on/off. Locked while an answer streams, like
+                the mode, because it applies to the next question. */}
+            <button
+              type="button"
+              role="switch"
+              aria-checked={thinking}
+              aria-label="Thinking"
+              onClick={() => onThinkingChange(!thinking)}
+              disabled={loading}
+              title={
+                thinking
+                  ? "Thinking on: the model reasons before answering (slower, can catch more)"
+                  : "Thinking off: answers start in seconds"
+              }
+              className={cx(
+                "inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-md px-2.5 text-sm transition-colors duration-150 hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-50",
+                thinking ? "bg-accent-soft text-accent-text" : "text-text-muted hover:text-text",
+              )}
+            >
+              <Brain size={14} aria-hidden="true" />
+              Thinking
+            </button>
             {loading ? (
               // Stop keeps whatever text has arrived (#167).
               <button type="button" onClick={onStop} className={cx(buttonClass("secondary"), "ml-auto")}>

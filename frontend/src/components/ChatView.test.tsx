@@ -57,6 +57,7 @@ function renderChat(overrides: Partial<ChatViewProps> = {}) {
     loading: false,
     input: "",
     mode: "medium",
+    thinking: false,
     scrollRef: createRef<HTMLDivElement>(),
     ingestMenuOpen: false,
     emptyUploadMenuOpen: false,
@@ -64,6 +65,7 @@ function renderChat(overrides: Partial<ChatViewProps> = {}) {
     ingestPanelRef: pickerRef(),
     onInputChange: vi.fn(),
     onModeChange: vi.fn(),
+    onThinkingChange: vi.fn(),
     onSend: vi.fn(),
     onStop: vi.fn(),
     onToggleIngestMenu: vi.fn(),
@@ -221,6 +223,23 @@ describe("ChatView", () => {
 
     await userEvent.click(screen.getByRole("button", { name: /Send/ }));
     expect(props.onSend).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows the thinking switch and flips it (#291)", async () => {
+    const props = renderChat({ thinking: false });
+    const toggle = screen.getByRole("switch", { name: "Thinking" });
+
+    expect(toggle).toHaveAttribute("aria-checked", "false");
+    await userEvent.click(toggle);
+    expect(props.onThinkingChange).toHaveBeenCalledWith(true);
+  });
+
+  it("marks the switch on and locks it while an answer is coming (#291)", () => {
+    renderChat({ thinking: true, loading: true });
+    const toggle = screen.getByRole("switch", { name: "Thinking" });
+
+    expect(toggle).toHaveAttribute("aria-checked", "true");
+    expect(toggle).toBeDisabled();
   });
 
   it("sends on Enter but not on Shift+Enter", () => {

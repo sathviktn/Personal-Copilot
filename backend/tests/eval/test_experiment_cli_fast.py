@@ -13,6 +13,7 @@ import pytest
 
 from tests.eval import experiment as cli
 from tests.eval.experiment_config import ExperimentConfig
+from tests.eval.quiet_gate import ENV_MAX_LOAD, ENV_MAX_WAIT
 
 CONFIG = ExperimentConfig(
     name="baseline",
@@ -52,6 +53,24 @@ def test_run_env_layers_config_over_the_caller_environment() -> None:
     assert env["EXPERIMENT_JUDGE"] == "off"
 
 
+def test_run_env_passes_the_quiet_gate_overrides() -> None:
+    env = cli.run_env(
+        CONFIG, ("fast",), judge=True, base_env={}, quiet_load=6.0, quiet_wait=60.0
+    )
+
+    assert env[ENV_MAX_LOAD] == "6.0"
+    assert env[ENV_MAX_WAIT] == "60.0"
+
+
+def test_run_env_leaves_the_gate_to_the_caller_by_default() -> None:
+    base = {ENV_MAX_LOAD: "5"}
+
+    env = cli.run_env(CONFIG, ("fast",), judge=True, base_env=base)
+
+    assert env[ENV_MAX_LOAD] == "5"
+    assert ENV_MAX_WAIT not in env
+
+
 def test_pytest_command_selects_only_the_live_run() -> None:
     command = cli.pytest_command()
 
@@ -82,9 +101,11 @@ def test_success_regenerates_the_table(monkeypatch, tmp_path: Path) -> None:
     )
     monkeypatch.setattr(cli, "update_doc", lambda: calls.append("table") or True)
 
-    assert cli.main(["baseline", "--modes", "fast", "--judge", "off"]) == 0
+    argv = ["baseline", "--modes", "fast", "--judge", "off", "--quiet-load", "5.5"]
+    assert cli.main(argv) == 0
     command, kwargs = calls[0]
     assert kwargs["env"]["EXPERIMENT_MODES"] == "fast"
+    assert kwargs["env"][ENV_MAX_LOAD] == "5.5"
     assert kwargs["cwd"] == cli.BACKEND_DIR
     assert calls[-1] == "table"
 

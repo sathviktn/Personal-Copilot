@@ -28,6 +28,14 @@ def _result(name="baseline", mode="fast", **overrides) -> dict:
             "date": "2026-12-09",
             "code_version": "abc1234",
             "ollama_version": "0.40.19",
+            "load_average": {"start": 2.1, "end": 3.44},
+            "quiet_gate": {
+                "threshold": 4.0,
+                "max_wait_seconds": 900.0,
+                "met": True,
+                "waited_seconds": 0.0,
+                "load": 2.1,
+            },
         },
         "answers": {
             "correct": 40,
@@ -84,6 +92,7 @@ def test_full_table_has_every_issue_column() -> None:
     for column in (
         "Config",
         "Chat model",
+        "Thinking",
         "Embedding",
         "Chunk",
         "Mode",
@@ -102,6 +111,7 @@ def test_full_table_has_every_issue_column() -> None:
         "p90",
         "First token",
         "Ingest",
+        "Load",
         "Download",
         "Memory",
         "Date",
@@ -115,11 +125,11 @@ def test_full_table_row_formats_each_value() -> None:
     row = et.render_table([_result()]).splitlines()[2]
 
     assert row == (
-        "| baseline | qwen3:14b | nomic-embed-text | 400 / 50 | Fast "
+        "| baseline | qwen3:14b | off | nomic-embed-text | 400 / 50 | Fast "
         "| 40/42 | 8/8 | 2/2 | fig-schedule, vehicle-cover-rollover "
         "| 94% | 100% | 0.96 | 82% | 100% "
         "| 0.93 (30/32) | 0 "
-        "| 4.7 s | 7.9 s | 2.7 s | 41.2 s "
+        "| 4.7 s | 7.9 s | 2.7 s | 41.2 s | 2.1 → 3.4 "
         "| 9.3 GB | 11.0 GB "
         "| 2026-12-09 | abc1234 | 0.40.19 |"
     )
@@ -145,6 +155,46 @@ def test_missing_cost_reads_as_unknown() -> None:
     assert "| ? | ? |" in row
 
 
+def test_thinking_column_reads_on_for_a_thinking_configuration() -> None:
+    result = _result(config={"thinking": True})
+
+    assert "| qwen3:14b | on |" in et.render_table([result]).splitlines()[2]
+
+
+def test_load_marks_a_row_whose_gate_timed_out() -> None:
+    result = _result()
+    result["run"]["quiet_gate"]["met"] = False
+
+    row = et.render_table([result]).splitlines()[2]
+
+    assert "| 2.1 → 3.4 (not quiet) |" in row
+
+
+def test_load_of_a_row_recorded_before_the_gate_says_so() -> None:
+    result = _result()
+    del result["run"]["quiet_gate"]
+
+    row = et.render_table([result]).splitlines()[2]
+
+    assert "| 2.1 → 3.4 (no gate) |" in row
+
+
+def test_load_unknown_when_the_row_has_none() -> None:
+    result = _result()
+    del result["run"]["load_average"]
+
+    row = et.render_table([result]).splitlines()[2]
+
+    assert "| 41.2 s | ? |" in row
+
+
+def test_block_explains_the_load_column() -> None:
+    block = et.render_block([_result()])
+
+    assert "1-minute load average" in block
+    assert "not quiet" in block
+
+
 def test_rows_sort_baseline_first_then_name_then_mode_order() -> None:
     results = [
         _result("small-chunks", "fast"),
@@ -161,17 +211,19 @@ def test_rows_sort_baseline_first_then_name_then_mode_order() -> None:
         "baseline",
         "small-chunks",
     ]
-    assert [r.split(" | ")[4] for r in rows] == ["Fast", "Medium", "High", "Fast"]
+    assert [r.split(" | ")[5] for r in rows] == ["Fast", "Medium", "High", "Fast"]
 
 
 def test_short_table_is_the_readme_summary() -> None:
     lines = et.render_short_table([_result()]).splitlines()
 
     assert lines[0] == (
-        "| Chat model | Embedding | Chunk | Mode | Correct | Median | Memory |"
+        "| Chat model | Thinking | Embedding | Chunk | Mode | Correct | Median "
+        "| Memory |"
     )
     assert lines[2] == (
-        "| qwen3:14b | nomic-embed-text | 400 / 50 | Fast | 40/42 | 4.7 s | 11.0 GB |"
+        "| qwen3:14b | off | nomic-embed-text | 400 / 50 | Fast | 40/42 | 4.7 s "
+        "| 11.0 GB |"
     )
 
 

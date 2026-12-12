@@ -11,8 +11,9 @@ Steps (docs/evaluation.md, "Experiments"):
 1. Check that the app's settings took the configuration.
 2. Drop and re-migrate the test database, index the golden corpus, time it.
 3. Score retrieval on that index (``retrieval_metrics``).
-4. Start a real ``uvicorn`` on a free 127.0.0.1 port and ask the 42 golden
-   questions per mode through ``POST /query/stream``, the chat's own path,
+4. Start a real ``uvicorn`` on a free 127.0.0.1 port; per mode, wait for a
+   quiet machine (``quiet_gate.py``, #291), then ask the 42 golden
+   questions through ``POST /query/stream``, the chat's own path,
    timing the first token and the ``done`` event; read Ollama's ``/api/ps``
    after each answer for the memory column.
 5. Unload the chat model when it is not the judge, then judge every grounded
@@ -56,6 +57,7 @@ from tests.eval.experiment_config import (
 from tests.eval.experiment_table import RUNS_DIR
 from tests.eval.golden_corpus import write_corpus
 from tests.eval.golden_set import GOLDEN_CASES
+from tests.eval.quiet_gate import gate_settings, wait_for_quiet
 from tests.eval.test_retrieval_metrics import CANDIDATE_CHUNKS, MEASURED_CASES
 
 # Same ceiling for one stuck judge call as the slow tier (test_golden_set.py).
@@ -280,29 +282,50 @@ def _machine() -> str:
     return f"{platform.machine()} {platform.system()}, {memory / 2**30:.0f} GB"
 
 
-def _runtime(config: ExperimentConfig, load_start: float, peak: int) -> dict:
-    """Provenance and cost facts for one row."""
+def _runtime(config: ExperimentConfig, answered: dict) -> dict:
+    """Provenance and cost facts for one row.
+
+    The load average is the answer phase's own, start and end, and the
+    quiet gate's report sits beside it (#291).
+    """
     tags = _ollama("/api/tags")
     return {
         "date": date.today().isoformat(),
         "code_version": _code_version(),
         "ollama_version": _ollama("/api/version").get("version"),
         "machine": _machine(),
-        "load_average": {"start": load_start, "end": round(os.getloadavg()[0], 1)},
+        "load_average": answered["load"],
+        "quiet_gate": answered["gate"],
         "chat_model_bytes": er.model_bytes(tags, config.chat_model),
         "embedding_model_bytes": er.model_bytes(tags, config.embedding_model),
-        "peak_loaded_bytes": peak,
+        "peak_loaded_bytes": answered["peak"],
     }
 
 
+def _one_minute_load() -> float:
+    return round(os.getloadavg()[0], 1)
+
+
 async def _answer_modes(modes: tuple[str, ...]) -> dict[str, dict]:
-    """Ask every mode against one server; records, peak memory, start load."""
+    """Ask every mode against one server, each after the quiet gate.
+
+    Returns per mode: records, peak memory, the gate's report and the load
+    average at the start and end of the timed answer phase.
+    """
+    threshold, max_wait = gate_settings(os.environ)
     answered: dict[str, dict] = {}
     with backend_server() as base_url:
         for mode in modes:
-            load_start = round(os.getloadavg()[0], 1)
+            gate = await asyncio.to_thread(wait_for_quiet, threshold, max_wait)
+            print(f"\n{mode}: quiet gate {gate.as_dict()}")
+            load_start = _one_minute_load()
             records, peak = await _ask_all(base_url, mode)
-            answered[mode] = {"records": records, "peak": peak, "load": load_start}
+            answered[mode] = {
+                "records": records,
+                "peak": peak,
+                "gate": gate.as_dict(),
+                "load": {"start": load_start, "end": _one_minute_load()},
+            }
     return answered
 
 
@@ -317,7 +340,7 @@ def _write(index: dict, mode: str, answered: dict, verdicts) -> Path:
         verdicts={v.case_id: v for v in verdicts or []},
         retrieval=index["retrieval"],
         ingest_seconds=index["ingest_seconds"],
-        runtime=_runtime(config, answered["load"], answered["peak"]),
+        runtime=_runtime(config, answered),
     )
     RUNS_DIR.mkdir(parents=True, exist_ok=True)
     path = er.result_file(RUNS_DIR, config.name, mode)

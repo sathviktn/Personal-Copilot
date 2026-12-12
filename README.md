@@ -75,6 +75,8 @@ It was tested on 42 questions with known answers, including 8 that the documents
 
 Measured on an Apple M5 MacBook with 24 GB of memory, running `qwen3:14b`. Fast, Medium and High trade speed for how many passages it reads; Medium is the default. All 8 unanswerable questions got the refusal. The [full evaluation](docs/evaluation.md) has every run, the method, the two questions it missed, and how long the slowest answers took and how soon the first words appeared. The test badges at the top link to the automated test runs.
 
+Two chat models have been measured on the same test: `qwen3:14b` (the default) and `qwen3.5:9b`, which matched its accuracy and answered about two and a half times faster. [Choosing a chat model](docs/choosing-a-model.md) compares them in every mode, with thinking on and off, and says what each needs in memory.
+
 ## Try it
 
 **Works on:** macOS on an Apple Silicon Mac today. Linux and Windows are planned ([#282](https://github.com/sathviktn/personal-copilot/issues/282)).

@@ -27,6 +27,7 @@ from fastapi.responses import StreamingResponse
 
 from app.models.schemas import QueryRequest, QueryResponse
 from app.services.answer_stream import StreamEvent, error_event
+from app.services.chat_model import answer_thinking
 from app.services.model_errors import failure_message
 from app.services.rag_service import MODE_CONFIGS, production_rag_service
 
@@ -53,16 +54,30 @@ async def query(req: QueryRequest) -> QueryResponse:
     early return inside ``RagService``.
     """
     try:
-        return await production_rag_service().query(
-            req.question,
-            top_k=_mode_top_k(req),
-            mode=req.mode,
-            conversation_context=req.conversation_context,
-            artifact_files=req.artifact_files,
-        )
+        with answer_thinking(req.thinking):
+            return await production_rag_service().query(
+                req.question,
+                top_k=_mode_top_k(req),
+                mode=req.mode,
+                conversation_context=req.conversation_context,
+                artifact_files=req.artifact_files,
+            )
     except Exception as exc:
         logger.error("Ollama query pipeline failed: %s", exc)
         raise HTTPException(status_code=503, detail=failure_message(exc)) from exc
+
+
+async def _thinking_scope(
+    events: AsyncIterator[StreamEvent], thinking: bool | None
+) -> AsyncIterator[StreamEvent]:
+    """``events`` with the request's thinking choice in force (#291).
+
+    The choice must be set inside the generator: the route returns before
+    the response is streamed, so a block around the route would have ended.
+    """
+    with answer_thinking(thinking):
+        async for event in events:
+            yield event
 
 
 async def _encode(events: AsyncIterator[StreamEvent]) -> AsyncIterator[str]:
@@ -101,5 +116,7 @@ async def query_stream(req: QueryRequest) -> StreamingResponse:
         artifact_files=req.artifact_files,
     )
     return StreamingResponse(
-        _encode(events), media_type="text/event-stream", headers=SSE_HEADERS
+        _encode(_thinking_scope(events, req.thinking)),
+        media_type="text/event-stream",
+        headers=SSE_HEADERS,
     )

@@ -44,8 +44,8 @@ eval-retrieval-compare:
 # rebuilds the table. Tens of minutes with the judge; needs the models pulled.
 # Example: make experiment CONFIG=baseline MODES=fast JUDGE=off
 experiment:
-	@test -n "$(CONFIG)" || { echo "usage: make experiment CONFIG=<name> [MODES=fast,medium] [JUDGE=off]"; exit 2; }
-	cd backend && uv run python -m tests.eval.experiment $(CONFIG) --modes "$(MODES)" --judge $(or $(JUDGE),on)
+	@test -n "$(CONFIG)" || { echo "usage: make experiment CONFIG=<name> [MODES=fast,medium] [JUDGE=off] [QUIET_LOAD=4] [QUIET_WAIT=900]"; exit 2; }
+	cd backend && uv run python -m tests.eval.experiment $(CONFIG) --modes "$(MODES)" --judge $(or $(JUDGE),on) $(if $(QUIET_LOAD),--quiet-load $(QUIET_LOAD)) $(if $(QUIET_WAIT),--quiet-wait $(QUIET_WAIT))
 
 # Rebuild the generated "Experiments" table in docs/evaluation.md from the
 # result files (a fast test fails while it is stale).

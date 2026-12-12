@@ -157,6 +157,9 @@ export interface UseChatResult {
   /** Retrieval depth for `/query`. */
   mode: QueryMode;
   setMode: (mode: QueryMode) => void;
+  /** Whether the model thinks before answering (#291); off by default. */
+  thinking: boolean;
+  setThinking: (thinking: boolean) => void;
   /** Whether a `/query` request is in flight. */
   loading: boolean;
   /**
@@ -205,6 +208,9 @@ export function useChat(): UseChatResult {
   const [activeId, setActiveId] = useState(() => conversations[0]?.id ?? "");
   const [input, setInput] = useState("");
   const [mode, setMode] = useState<QueryMode>("medium");
+  // Off by default like the server (#155: about ten times slower). Not kept
+  // across reloads, like the mode.
+  const [thinking, setThinking] = useState(false);
   const [loading, setLoading] = useState(false);
   const [streamStatus, setStreamStatus] = useState<StreamStage | null>(null);
   // Controller of the in-flight answer; Stop aborts it.
@@ -441,6 +447,7 @@ export function useChat(): UseChatResult {
     await streamAnswer(chatId, backendId, {
       question,
       mode,
+      thinking,
       ...queryHints({ ...activeConversation, messages: history }),
     });
   }
@@ -556,6 +563,8 @@ export function useChat(): UseChatResult {
     setInput,
     mode,
     setMode,
+    thinking,
+    setThinking,
     loading,
     streamStatus,
     stopGeneration,

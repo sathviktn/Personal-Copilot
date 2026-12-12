@@ -14,6 +14,7 @@ Every document behind the [front-page README](../README.md), one line each.
 | [Development guide](development-guide.md) | Quick start in detail, troubleshooting, `make setup`, model tiers, run commands, project layout |
 | [MCP server](mcp.md) | Read-only tools for Claude Desktop / Claude Code: setup, privacy trade-off, how to turn it off |
 | [Security & threat model](security.md) | Local single-user assumptions, attack surface, controls, open findings |
+| [Choosing a chat model](choosing-a-model.md) | The two measured chat models side by side: accuracy, speed, memory, thinking on and off, which to pick |
 | [Evaluation](evaluation.md) | RAG golden set: tiers, retrieval metrics, comparing a flag on vs off, recorded baseline |
 | [Research & citations](research.md) | Annotated bibliography behind the design |
 | [Configuration](configuration.md) | The settings you are most likely to change, and how the backend reads them |

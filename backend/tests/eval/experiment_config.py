@@ -64,6 +64,7 @@ _FIELDS: dict[str, tuple[str, str]] = {
         "contextual_retrieval_enabled",
     ),
     "agentic_retrieval": ("AGENTIC_RETRIEVAL_ENABLED", "agentic_retrieval_enabled"),
+    "thinking": ("LLM_THINKING", "llm_thinking"),
 }
 
 
@@ -84,6 +85,8 @@ class ExperimentConfig(BaseModel):
     hyde: bool = False
     contextual_retrieval: bool = False
     agentic_retrieval: bool = False
+    # Hidden model thinking for chat answers (#291); off as the app ships.
+    thinking: bool = False
     # Why this configuration exists; shown nowhere but the file itself.
     note: str = ""
 

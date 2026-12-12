@@ -81,6 +81,11 @@ class QueryRequest(BaseModel):
     # which maps it to top-k/context-window behavior internally.
     mode: Literal["fast", "medium", "high"] = "medium"
 
+    # Let the model think before this answer (#291): ``True``/``False``
+    # override ``LLM_THINKING`` for this one question; ``None`` follows it.
+    # Thinking makes the first word arrive much later.
+    thinking: bool | None = None
+
     # Recent chat/artifact hints from the frontend. These are used only
     # to improve retrieval for vague follow-ups like "who is that person?";
     # final answers must still come from retrieved document chunks.

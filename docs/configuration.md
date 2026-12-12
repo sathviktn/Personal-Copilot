@@ -16,7 +16,8 @@ and the development guide in the front-page rewrite (#280).
 | `DATABASE_URL` | `postgresql://copilot:copilot@localhost:5432/copilot` | Async driver coerced at runtime |
 | `OLLAMA_BASE_URL` | `http://127.0.0.1:11434` | Where Ollama serves |
 | `EMBEDDING_MODEL` | `nomic-embed-text` | 768-dim; must match across ingest + query |
-| `LLM_MODEL` | `qwen3:14b` | Chat model; `make setup` recommends one for your memory ([model tiers](development-guide.md#model-tiers)) |
+| `LLM_MODEL` | `qwen3:14b` | Chat model; `make setup` recommends one for your memory ([model tiers](development-guide.md#model-tiers)); measured alternatives in [choosing-a-model.md](choosing-a-model.md) |
+| `LLM_THINKING` | `false` | Hidden reasoning before each chat answer; the chat's Thinking switch overrides it per question. About 7 times slower with `qwen3:14b`; do not use with `qwen3.5:9b` ([choosing-a-model.md](choosing-a-model.md#thinking)) |
 | `LLM_NUM_CTX` | `8192` | One context size for every chat-model call; lower on small machines |
 | `CHUNK_SIZE` / `CHUNK_OVERLAP` | `400` / `50` | **Characters** (RecursiveCharacterTextSplitter, `len` measure) |
 | `RETRIEVAL_MIN_SCORE` | `0.5` | Cosine-similarity floor for retrieved chunks |

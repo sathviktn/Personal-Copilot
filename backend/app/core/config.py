@@ -284,6 +284,16 @@ class Settings(BaseSettings):
         validation_alias=AliasChoices("LLM_MODEL", "llm_model"),
     )
 
+    # Hidden model "thinking" for chat answers (#291). Off by default: it
+    # made each answer about ten times slower on the reference machine
+    # (#155). On, the answer model reasons before it writes; one question
+    # can still override this from the chat (``thinking`` on /query). The
+    # JSON calls, HyDE, contextual retrieval and wiki compile never think.
+    llm_thinking: bool = Field(
+        default=False,
+        validation_alias=AliasChoices("LLM_THINKING", "llm_thinking"),
+    )
+
     # One context window (tokens) for EVERY call to ``llm_model``: chat in
     # all three modes, HyDE, wiki compile and bill extraction (#158).
     # Ollama keeps one loaded instance per ``num_ctx``, so any call with a

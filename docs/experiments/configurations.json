@@ -6,8 +6,53 @@
       "embedding_model": "nomic-embed-text",
       "chunk_size": 400,
       "chunk_overlap": 50,
-      "modes": ["fast", "medium", "high"],
+      "modes": [
+        "fast",
+        "medium",
+        "high"
+      ],
       "note": "The shipped defaults (#290): the row every M12 comparison is read against."
+    },
+    {
+      "name": "qwen35-9b",
+      "chat_model": "qwen3.5:9b",
+      "embedding_model": "nomic-embed-text",
+      "chunk_size": 400,
+      "chunk_overlap": 50,
+      "modes": [
+        "fast",
+        "medium",
+        "high"
+      ],
+      "note": "#291: newest Qwen that fits the 24 GB tier comfortably; only the chat model differs from baseline. Thinking off verified (no thinking field, no think tag); JSON-schema output parses."
+    },
+    {
+      "name": "baseline-thinking",
+      "chat_model": "qwen3:14b",
+      "embedding_model": "nomic-embed-text",
+      "chunk_size": 400,
+      "chunk_overlap": 50,
+      "modes": [
+        "fast",
+        "medium",
+        "high"
+      ],
+      "thinking": true,
+      "note": "#291: the baseline with hidden thinking on for chat answers (LLM_THINKING=true); everything else as baseline."
+    },
+    {
+      "name": "qwen35-9b-thinking",
+      "chat_model": "qwen3.5:9b",
+      "embedding_model": "nomic-embed-text",
+      "chunk_size": 400,
+      "chunk_overlap": 50,
+      "modes": [
+        "fast",
+        "medium",
+        "high"
+      ],
+      "thinking": true,
+      "note": "#291: qwen3.5:9b with hidden thinking on for chat answers; everything else as qwen35-9b."
     }
   ]
 }
