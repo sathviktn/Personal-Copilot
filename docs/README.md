@@ -20,6 +20,6 @@ Every document behind the [front-page README](../README.md), one line each.
 | [Configuration](configuration.md) | The settings you are most likely to change, and how the backend reads them |
 | [Roadmap](roadmap.md) | Phases, milestones and what is planned next |
 | [Demo media](demo-media.md) | How the README clips are recorded, and what is trimmed |
-| [ADRs](adr/) | The nine decision records behind the current stack |
+| [ADRs](adr/) | The decision records behind the current stack (ADR-010, answer ratings, is proposed) |
 | [Contributing](../CONTRIBUTING.md) | How to run the checks, branch and commit rules, where questions go |
 | [Security policy](../SECURITY.md) | Supported version and how to report a vulnerability privately |
