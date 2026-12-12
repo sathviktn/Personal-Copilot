@@ -120,7 +120,7 @@ personal-copilot/
 │   │   │   ├── reconcile.py         ← forget files gone from a source folder + orphan wiki pages; strict listing (#175)
 │   │   │   ├── wiki_paths.py        ← wiki/<raw path> page paths ↔ originals (shared, cycle-free)
 │   │   │   ├── retrieval.py         ← namespace-aware pgvector cosine search
-│   │   │   ├── citations.py         ← chunks → one citation per file, weak files dropped unless the answer used them, wiki → original path (#157, #234)
+│   │   │   ├── citations.py         ← chunks → one citation per file, further files cited only when they hold a fact the answer states (bare years excluded), score margin when the answer states none, wiki → original path (#157, #234, #284)
 │   │   │   ├── rag_service.py       ← wiki-first routing + refusal contract; query() and stream() share one tier walk (and one trace, #184); production_rag_service() = the one wiring for /query, its stream and MCP (#255)
 │   │   │   ├── chat_model.py        ← local_chat_model(): the only ChatOllama construction; reasoning=False + LLM_NUM_CTX for every call (#155, #158, #255);
 │   │   │   │                           answer_thinking(): opt-in thinking for chat answers only (LLM_THINKING or the request's `thinking`, #291)
@@ -272,8 +272,9 @@ WIKI_AUTO_COMPILE_ENABLED=false  # off by default: auto-recompile would queue ch
 
 # Retrieval
 RETRIEVAL_MIN_SCORE=0.5
-CITATION_SCORE_MARGIN=0.15   # citations only (#157): drop files scoring > margin under the best cited file,
-                             # unless a passage holds a fact the answer states (#234)
+CITATION_SCORE_MARGIN=0.15   # citations only (#157): drop files scoring > margin under the best cited file;
+                             # applies only when the answer states no specific fact. Otherwise a further file
+                             # is cited exactly when a passage holds one (#234, #284)
 HYBRID_SEARCH_ENABLED=true   # pgvector + Postgres full-text, RRF-fused
 RRF_K=60
 HYDE_ENABLED=false           # hypothetical-answer embedding; costs one LLM call

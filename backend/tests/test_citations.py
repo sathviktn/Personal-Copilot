@@ -11,6 +11,8 @@ gave a percentage it is used verbatim; the two ``atlas-retro.md`` scores
 were not recorded, so plausible values are used.
 """
 
+from pathlib import Path
+
 import pytest
 from langchain_core.documents import Document
 
@@ -346,3 +348,110 @@ def test_answer_anchors(answer: str, passage: str, bearing: bool) -> None:
     sources = citations_from_documents(docs, answer=answer, question="What?")
 
     assert ("b.md" in _paths(sources)) is bearing
+
+
+# --- #284: extra source cards for unrelated files -------------------------
+#
+# Five questions from the 2026-12-08 demo pass over the ten sample documents
+# (Medium mode, fresh index, wiki not compiled). Every answer was right and
+# came from one file, yet one or two unrelated files were cited as well. The
+# scores are the ones the issue recorded; each passage is the whole sample
+# file, as small files are one or two chunks. Two leaks:
+#
+# * a bare year ("2027", "2026") counted as a fact the answer states, so any
+#   file mentioning the year was exempt from the score rule;
+# * a near neighbour inside CITATION_SCORE_MARGIN was kept on score alone,
+#   although no fact of the answer appears in it.
+
+SAMPLES = Path(__file__).resolve().parents[2] / "examples" / "sample-documents"
+
+
+def _sample(path: str, score: float) -> Document:
+    """One sample document as a single retrieved passage."""
+    return _doc(path, score, text=(SAMPLES / path).read_text(encoding="utf-8"))
+
+
+ISSUE_284_CASES = [
+    (
+        "When does my car insurance renew?",
+        "Your car insurance renews on 14 March 2027.",
+        [("finance/car-insurance.md", 0.70), ("travel/japan-trip-2027.md", 0.49)],
+    ),
+    (
+        "Where am I staying in Kyoto?",
+        "In Kyoto you are staying at the Kamogawa Riverside Inn.",
+        [
+            ("travel/japan-trip-2027.md", 0.67),
+            ("travel/packing-list.md", 0.60),
+            ("health/goals-2027.md", 0.54),
+        ],
+    ),
+    (
+        "When is my flight to Tokyo?",
+        "Your flight to Tokyo Narita leaves on 3 April 2027 at 10:40.",
+        [
+            ("travel/japan-trip-2027.md", 0.74),
+            ("travel/packing-list.md", 0.61),
+            ("health/goals-2027.md", 0.57),
+        ],
+    ),
+    (
+        "When is the Q3 launch?",
+        "The Q3 launch is on 26 August 2026.",
+        [("work/q3-launch-plan-final.md", 0.78), ("home/router-new.md", 0.51)],
+    ),
+    (
+        "What time is lights out on weeknights?",
+        "Lights out is by 10:30 on weeknights.",
+        [("health/sleep-notes.md", 0.64), ("home/router-new.md", 0.57)],
+    ),
+]
+
+
+@pytest.mark.parametrize(("question", "answer", "retrieved"), ISSUE_284_CASES)
+def test_single_file_answers_cite_only_that_file(
+    question: str, answer: str, retrieved: list[tuple[str, float]]
+) -> None:
+    """#284: the answering file alone, no unrelated cards."""
+    from app.services.citations import citations_from_documents
+
+    docs = [_sample(path, score) for path, score in retrieved]
+    sources = citations_from_documents(docs, answer=answer, question=question)
+
+    assert _paths(sources) == [retrieved[0][0]]
+
+
+def test_a_bare_year_is_not_a_fact_of_the_answer() -> None:
+    """ "2027" heads too many notes; inside a date it still counts."""
+    from app.services.citations import answer_anchors
+
+    texts = [a.text for a in answer_anchors("It renews on 14 March 2027.")]
+
+    assert "2027" not in texts
+    assert "14 March" in texts
+
+
+def test_a_near_neighbour_without_an_answer_fact_is_dropped() -> None:
+    """Inside the margin is not enough once the answer names its facts."""
+    from app.services.citations import citations_from_documents
+
+    docs = [
+        _doc("a.md", 0.70, text="Lights out by 10:30."),
+        _doc("b.md", 0.65, text="The router sits in the study."),
+    ]
+    sources = citations_from_documents(docs, answer="Lights out is by 10:30.")
+
+    assert _paths(sources) == ["a.md"]
+
+
+def test_without_answer_facts_the_score_rule_still_decides() -> None:
+    """An answer with nothing specific in it keeps the #157 margin rule."""
+    from app.services.citations import citations_from_documents
+
+    docs = [
+        _doc("a.md", 0.70, text="Water the fig every second week."),
+        _doc("b.md", 0.65, text="Repot the fig in spring."),
+    ]
+    sources = citations_from_documents(docs, answer="water it every other week")
+
+    assert _paths(sources) == ["a.md", "b.md"]

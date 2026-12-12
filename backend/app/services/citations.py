@@ -21,24 +21,29 @@ The rule, in order:
    current-chat uploads are prioritised), so it is not re-sorted by score.
 4. **Origin over generated.** Pages with no origin are dropped whenever at
    least one original document is cited.
-5. **Drop weak files.** The first file is always kept, so an answer always
-   has a citation (a keyword-only hit can legitimately carry a low cosine
-   score). Every other file is dropped when its best score is below
-   ``RETRIEVAL_MIN_SCORE`` *or* more than ``CITATION_SCORE_MARGIN`` under
-   the best score among the cited files. Unscored files are kept: there is
-   no evidence to drop them on. **Answer-bearing files are exempt** (#234):
-   when the answer is given, a file with a passage containing one of the
-   answer's *anchors* is kept whatever its score, because the answer
-   demonstrably used it. A multi-document answer's second file routinely
-   scores well under the first (the question is mostly about one of them),
-   and the margin alone dropped it.
+5. **Keep only files the answer used.** The first file is always kept, so
+   an answer always has a citation (a keyword-only hit can legitimately
+   carry a low cosine score). When the answer has *anchors* (below), every
+   other file is cited exactly when one of its passages contains one,
+   whatever its score: the answer demonstrably used it (#234: a
+   multi-document answer's second file routinely scores well under the
+   first), and a near neighbour that holds none of the answer's facts was
+   not used, however close its score (#284: a packing list at 0.60 beside
+   the trip plan at 0.67 for "where am I staying in Kyoto?"). When there is
+   no answer or it has no anchors, the score rule decides: a file is
+   dropped when its best score is below ``RETRIEVAL_MIN_SCORE`` *or* more
+   than ``CITATION_SCORE_MARGIN`` under the best score among the cited
+   files, and unscored files are kept, as there is no evidence to drop
+   them on.
 
 An anchor is a specific token of the answer that the question did not
 already contain: a number of two or more characters (``400``, ``15.1``,
-``N4``), a joined identifier (``restart-worker``, ``api_v2``), or a
+``N4``) other than a bare year (``2027`` alone heads too many notes;
+#284), a joined identifier (``restart-worker``, ``api_v2``), or a
 capitalised word of three or more letters that does not start a sentence
 (``Narita``). A month or weekday counts only together with its number
-(``3 April``, ``May 2027``): alone it heads too many notes. Filler words
+(``3 April``, ``May 2027``): alone it heads too many notes, and so does a
+year. Filler words
 are never anchors, so a bystander that merely shares vocabulary with the
 answer is still held to the score rule, and nothing here calls the model
 or lets it name a source.
@@ -149,6 +154,9 @@ _CALENDAR_WORDS = frozenset(
     "monday tuesday wednesday thursday friday saturday sunday "
     "mon tue tues wed thu thur thurs fri sat sun".split()
 )
+# A bare year: "2027" heads trip notes, goals and logs alike, so on its own
+# it does not show that the answer used a file (#284). "May 2027" still does.
+_YEAR = re.compile(r"(?:19|20)\d\d")
 _BULLET = re.compile(r"(?:^|\n)\s*(?:[-+]|\d+[.)])$")
 
 
@@ -168,6 +176,8 @@ def _starts_sentence(answer: str, start: int) -> bool:
 
 def _anchor_for(token: str, answer: str, start: int) -> _Anchor | None:
     """Classify one answer token (module docstring); ``None`` if not specific."""
+    if _YEAR.fullmatch(token):
+        return None  # only inside a date; see _date_anchor (#284)
     if any(ch.isdigit() for ch in token):
         return _Anchor(token, False) if len(token) >= 2 else None
     if any(ch in "-_/" for ch in token):
@@ -261,9 +271,11 @@ def citations_from_documents(
     best_score = max(scores, default=None)
     anchors = answer_anchors(answer, question) if answer else []
     first, *rest = citations
-    kept = [
-        c
-        for c in rest
-        if _is_strong_enough(c.source.score, best_score) or _bears_answer(c, anchors)
-    ]
+    if anchors:
+        # The answer names its facts: a further file is cited only when it
+        # holds one, whatever its score (#284). A near neighbour inside the
+        # margin that holds none of them was not used.
+        kept = [c for c in rest if _bears_answer(c, anchors)]
+    else:
+        kept = [c for c in rest if _is_strong_enough(c.source.score, best_score)]
     return [first.source, *(c.source for c in kept)]
