@@ -16,19 +16,19 @@
   "mode": "fast",
   "run": {
     "date": "2026-12-12",
-    "code_version": "2ce3509",
+    "code_version": "5d3dcd4",
     "ollama_version": "0.40.19",
     "machine": "arm64 Darwin, 24 GB",
     "load_average": {
-      "start": 2.4,
-      "end": 2.0
+      "start": 1.9,
+      "end": 0.8
     },
     "quiet_gate": {
       "threshold": 4.0,
       "max_wait_seconds": 900.0,
       "met": true,
       "waited_seconds": 0.0,
-      "load": 2.43
+      "load": 1.85
     }
   },
   "answers": {
@@ -70,19 +70,19 @@
     "skipped": false,
     "scored": 31,
     "passed": 28,
-    "mean": 0.95,
+    "mean": 0.94,
     "failures_to_score": 0
   },
   "speed": {
-    "median_seconds": 2.6,
-    "p90_seconds": 3.2,
-    "median_first_token_seconds": 2.0,
+    "median_seconds": 3.2,
+    "p90_seconds": 6.4,
+    "median_first_token_seconds": 2.7,
     "ingest_seconds": 0.7
   },
   "cost": {
     "chat_model_bytes": 7639229431,
     "embedding_model_bytes": 274302450,
-    "peak_loaded_bytes": 10722115203
+    "peak_loaded_bytes": 12266918979
   },
   "cases": [
     {
@@ -92,11 +92,10 @@
       "passed": true,
       "failures": [],
       "cited": [
-        "about-me/profile.md",
-        "inbox/forwarded-email.md"
+        "about-me/profile.md"
       ],
-      "total_seconds": 7.75,
-      "first_token_seconds": 6.98,
+      "total_seconds": 4.11,
+      "first_token_seconds": 3.59,
       "faithfulness": 1.0,
       "judge_error": null
     },
@@ -109,8 +108,8 @@
       "cited": [
         "projects/personal-copilot.md"
       ],
-      "total_seconds": 2.97,
-      "first_token_seconds": 2.53,
+      "total_seconds": 2.02,
+      "first_token_seconds": 1.65,
       "faithfulness": 1.0,
       "judge_error": null
     },
@@ -123,8 +122,8 @@
       "cited": [
         "about-me/profile.md"
       ],
-      "total_seconds": 1.99,
-      "first_token_seconds": 1.75,
+      "total_seconds": 1.47,
+      "first_token_seconds": 1.23,
       "faithfulness": 1.0,
       "judge_error": null
     },
@@ -135,14 +134,10 @@
       "passed": true,
       "failures": [],
       "cited": [
-        "learning/rag-notes.md",
-        "about-me/profile.md",
-        "inbox/forwarded-email.md",
-        "work/q3-launch-plan-draft.md",
-        "learning/japanese-study.md"
+        "learning/rag-notes.md"
       ],
-      "total_seconds": 2.9,
-      "first_token_seconds": 1.7,
+      "total_seconds": 1.94,
+      "first_token_seconds": 1.16,
       "faithfulness": 1.0,
       "judge_error": null
     },
@@ -153,12 +148,10 @@
       "passed": true,
       "failures": [],
       "cited": [
-        "projects/personal-copilot.md",
-        "inbox/forwarded-email.md",
-        "work/q3-launch-plan-draft.md"
+        "projects/personal-copilot.md"
       ],
-      "total_seconds": 2.58,
-      "first_token_seconds": 1.59,
+      "total_seconds": 2.03,
+      "first_token_seconds": 1.18,
       "faithfulness": 1.0,
       "judge_error": null
     },
@@ -171,8 +164,8 @@
       "cited": [
         "home/plants.md"
       ],
-      "total_seconds": 2.31,
-      "first_token_seconds": 1.96,
+      "total_seconds": 1.83,
+      "first_token_seconds": 1.58,
       "faithfulness": 1.0,
       "judge_error": null
     },
@@ -183,11 +176,10 @@
       "passed": true,
       "failures": [],
       "cited": [
-        "work/services.md",
-        "work/oncall-runbook.md"
+        "work/services.md"
       ],
-      "total_seconds": 1.44,
-      "first_token_seconds": 1.15,
+      "total_seconds": 1.18,
+      "first_token_seconds": 0.89,
       "faithfulness": 1.0,
       "judge_error": null
     },
@@ -198,11 +190,10 @@
       "passed": true,
       "failures": [],
       "cited": [
-        "health/goals-2027.md",
-        "health/running-log.md"
+        "health/goals-2027.md"
       ],
-      "total_seconds": 2.89,
-      "first_token_seconds": 2.12,
+      "total_seconds": 2.25,
+      "first_token_seconds": 1.56,
       "faithfulness": 1.0,
       "judge_error": null
     },
@@ -214,11 +205,10 @@
       "failures": [],
       "cited": [
         "travel/japan-trip-2027.md",
-        "travel/japan-trip-2025.md",
         "finance/car-insurance.md"
       ],
-      "total_seconds": 2.98,
-      "first_token_seconds": 1.89,
+      "total_seconds": 2.47,
+      "first_token_seconds": 1.48,
       "faithfulness": 1.0,
       "judge_error": null
     },
@@ -232,8 +222,8 @@
         "work/oncall-runbook.md",
         "work/services.md"
       ],
-      "total_seconds": 2.94,
-      "first_token_seconds": 2.01,
+      "total_seconds": 2.41,
+      "first_token_seconds": 1.56,
       "faithfulness": 1.0,
       "judge_error": null
     },
@@ -248,8 +238,8 @@
         "health/running-log.md",
         "health/running-log-september.md"
       ],
-      "total_seconds": 3.99,
-      "first_token_seconds": 2.6,
+      "total_seconds": 3.23,
+      "first_token_seconds": 1.87,
       "faithfulness": 1.0,
       "judge_error": null
     },
@@ -261,12 +251,10 @@
       "failures": [],
       "cited": [
         "travel/japan-trip-2027.md",
-        "travel/japan-trip-2025.md",
-        "finance/household-budget.md",
-        "health/goals-2027.md"
+        "finance/household-budget.md"
       ],
-      "total_seconds": 3.34,
-      "first_token_seconds": 2.5,
+      "total_seconds": 2.62,
+      "first_token_seconds": 1.83,
       "faithfulness": 1.0,
       "judge_error": null
     },
@@ -278,13 +266,11 @@
       "failures": [],
       "cited": [
         "travel/japan-trip-2027.md",
-        "learning/japanese-study.md",
-        "health/goals-2027.md",
-        "travel/japan-trip-2025.md"
+        "learning/japanese-study.md"
       ],
-      "total_seconds": 2.81,
-      "first_token_seconds": 2.14,
-      "faithfulness": 0.5,
+      "total_seconds": 2.26,
+      "first_token_seconds": 1.48,
+      "faithfulness": 1.0,
       "judge_error": null
     },
     {
@@ -297,8 +283,8 @@
         "finance/car-insurance.md",
         "finance/household-budget.md"
       ],
-      "total_seconds": 2.73,
-      "first_token_seconds": 1.88,
+      "total_seconds": 2.36,
+      "first_token_seconds": 1.46,
       "faithfulness": 1.0,
       "judge_error": null
     },
@@ -309,12 +295,10 @@
       "passed": true,
       "failures": [],
       "cited": [
-        "health/running-log.md",
-        "health/running-log-september.md",
-        "health/goals-2027.md"
+        "health/running-log.md"
       ],
-      "total_seconds": 3.21,
-      "first_token_seconds": 2.41,
+      "total_seconds": 2.68,
+      "first_token_seconds": 1.98,
       "faithfulness": 1.0,
       "judge_error": null
     },
@@ -326,12 +310,11 @@
       "failures": [],
       "cited": [
         "health/running-log.md",
-        "health/running-log-september.md",
-        "health/goals-2027.md"
+        "health/running-log-september.md"
       ],
-      "total_seconds": 3.11,
-      "first_token_seconds": 2.55,
-      "faithfulness": 1.0,
+      "total_seconds": 2.56,
+      "first_token_seconds": 1.91,
+      "faithfulness": 0.0,
       "judge_error": null
     },
     {
@@ -341,11 +324,10 @@
       "passed": true,
       "failures": [],
       "cited": [
-        "health/running-log.md",
-        "health/running-log-september.md"
+        "health/running-log.md"
       ],
-      "total_seconds": 3.62,
-      "first_token_seconds": 2.41,
+      "total_seconds": 2.91,
+      "first_token_seconds": 1.93,
       "faithfulness": 1.0,
       "judge_error": null
     },
@@ -357,11 +339,10 @@
       "failures": [],
       "cited": [
         "health/running-log-september.md",
-        "health/running-log.md",
-        "health/goals-2027.md"
+        "health/running-log.md"
       ],
-      "total_seconds": 3.0,
-      "first_token_seconds": 2.53,
+      "total_seconds": 2.78,
+      "first_token_seconds": 2.15,
       "faithfulness": 1.0,
       "judge_error": null
     },
@@ -374,8 +355,8 @@
       "cited": [
         "finance/household-budget.md"
       ],
-      "total_seconds": 2.54,
-      "first_token_seconds": 2.25,
+      "total_seconds": 2.73,
+      "first_token_seconds": 1.93,
       "faithfulness": 1.0,
       "judge_error": null
     },
@@ -388,8 +369,8 @@
       "cited": [
         "finance/household-budget.md"
       ],
-      "total_seconds": 2.62,
-      "first_token_seconds": 2.15,
+      "total_seconds": 5.51,
+      "first_token_seconds": 4.53,
       "faithfulness": 1.0,
       "judge_error": null
     },
@@ -403,8 +384,8 @@
         "health/sleep-notes.md",
         "travel/japan-trip-2025.md"
       ],
-      "total_seconds": 2.51,
-      "first_token_seconds": 1.77,
+      "total_seconds": 6.68,
+      "first_token_seconds": 3.84,
       "faithfulness": 0.5,
       "judge_error": null
     },
@@ -417,8 +398,8 @@
       "cited": [
         "home/plants.md"
       ],
-      "total_seconds": 1.74,
-      "first_token_seconds": 0.95,
+      "total_seconds": 3.78,
+      "first_token_seconds": 1.56,
       "faithfulness": 1.0,
       "judge_error": null
     },
@@ -430,11 +411,10 @@
       "failures": [],
       "cited": [
         "work/oncall-runbook.md",
-        "work/services.md",
-        "work/meeting-notes-2026-08.md"
+        "work/services.md"
       ],
-      "total_seconds": 2.8,
-      "first_token_seconds": 1.98,
+      "total_seconds": 7.2,
+      "first_token_seconds": 3.97,
       "faithfulness": 1.0,
       "judge_error": null
     },
@@ -446,11 +426,10 @@
       "failures": [],
       "cited": [
         "learning/japanese-study.md",
-        "health/goals-2027.md",
-        "learning/rag-notes.md"
+        "health/goals-2027.md"
       ],
-      "total_seconds": 3.21,
-      "first_token_seconds": 1.45,
+      "total_seconds": 6.84,
+      "first_token_seconds": 2.54,
       "faithfulness": 0.5,
       "judge_error": null
     },
@@ -463,8 +442,8 @@
         "refused a grounded question"
       ],
       "cited": [],
-      "total_seconds": 1.56,
-      "first_token_seconds": 1.56,
+      "total_seconds": 3.55,
+      "first_token_seconds": 3.55,
       "faithfulness": null,
       "judge_error": null,
       "answer": "I don't have that information in your documents."
@@ -477,13 +456,11 @@
       "failures": [],
       "cited": [
         "health/goals-2027.md",
-        "travel/japan-trip-2025.md",
-        "learning/japanese-study.md",
         "learning/reading-list.md",
         "health/running-log-september.md"
       ],
-      "total_seconds": 2.4,
-      "first_token_seconds": 1.85,
+      "total_seconds": 6.24,
+      "first_token_seconds": 4.05,
       "faithfulness": 1.0,
       "judge_error": null
     },
@@ -494,13 +471,10 @@
       "passed": true,
       "failures": [],
       "cited": [
-        "travel/japan-trip-2027.md",
-        "travel/japan-trip-2025.md",
-        "health/goals-2027.md",
-        "travel/packing-list.md"
+        "travel/japan-trip-2027.md"
       ],
-      "total_seconds": 2.57,
-      "first_token_seconds": 1.88,
+      "total_seconds": 5.67,
+      "first_token_seconds": 3.47,
       "faithfulness": 1.0,
       "judge_error": null
     },
@@ -511,11 +485,10 @@
       "passed": true,
       "failures": [],
       "cited": [
-        "travel/japan-trip-2025.md",
-        "travel/japan-trip-2027.md"
+        "travel/japan-trip-2025.md"
       ],
-      "total_seconds": 3.02,
-      "first_token_seconds": 2.3,
+      "total_seconds": 7.63,
+      "first_token_seconds": 4.87,
       "faithfulness": 1.0,
       "judge_error": null
     },
@@ -526,11 +499,10 @@
       "passed": true,
       "failures": [],
       "cited": [
-        "home/router-new.md",
-        "home/router-old.md"
+        "home/router-new.md"
       ],
-      "total_seconds": 2.33,
-      "first_token_seconds": 1.95,
+      "total_seconds": 4.57,
+      "first_token_seconds": 3.66,
       "faithfulness": 1.0,
       "judge_error": null
     },
@@ -541,12 +513,10 @@
       "passed": true,
       "failures": [],
       "cited": [
-        "home/router-old.md",
-        "work/meeting-notes-2026-08.md",
-        "home/router-new.md"
+        "home/router-old.md"
       ],
-      "total_seconds": 2.41,
-      "first_token_seconds": 1.66,
+      "total_seconds": 5.8,
+      "first_token_seconds": 3.9,
       "faithfulness": 1.0,
       "judge_error": null
     },
@@ -557,14 +527,10 @@
       "passed": true,
       "failures": [],
       "cited": [
-        "work/q3-launch-plan-final.md",
-        "work/q3-launch-plan-draft.md",
-        "work/q2-launch-plan-final.md",
-        "work/meeting-notes-2026-08.md",
-        "health/running-log-september.md"
+        "work/q3-launch-plan-final.md"
       ],
-      "total_seconds": 2.63,
-      "first_token_seconds": 2.18,
+      "total_seconds": 6.39,
+      "first_token_seconds": 4.18,
       "faithfulness": 1.0,
       "judge_error": null
     },
@@ -575,13 +541,10 @@
       "passed": true,
       "failures": [],
       "cited": [
-        "work/q3-launch-plan-draft.md",
-        "work/q3-launch-plan-final.md",
-        "work/q2-launch-plan-final.md",
-        "work/meeting-notes-2026-08.md"
+        "work/q3-launch-plan-draft.md"
       ],
-      "total_seconds": 2.31,
-      "first_token_seconds": 1.97,
+      "total_seconds": 5.46,
+      "first_token_seconds": 3.37,
       "faithfulness": 1.0,
       "judge_error": null
     },
@@ -592,8 +555,8 @@
       "passed": true,
       "failures": [],
       "cited": [],
-      "total_seconds": 1.79,
-      "first_token_seconds": 1.79,
+      "total_seconds": 3.59,
+      "first_token_seconds": 3.59,
       "faithfulness": null,
       "judge_error": null
     },
@@ -604,8 +567,8 @@
       "passed": true,
       "failures": [],
       "cited": [],
-      "total_seconds": 0.17,
-      "first_token_seconds": 0.17,
+      "total_seconds": 0.11,
+      "first_token_seconds": 0.11,
       "faithfulness": null,
       "judge_error": null
     },
@@ -616,8 +579,8 @@
       "passed": true,
       "failures": [],
       "cited": [],
-      "total_seconds": 1.16,
-      "first_token_seconds": 1.16,
+      "total_seconds": 3.05,
+      "first_token_seconds": 3.05,
       "faithfulness": null,
       "judge_error": null
     },
@@ -628,8 +591,8 @@
       "passed": true,
       "failures": [],
       "cited": [],
-      "total_seconds": 1.39,
-      "first_token_seconds": 1.39,
+      "total_seconds": 2.89,
+      "first_token_seconds": 2.89,
       "faithfulness": null,
       "judge_error": null
     },
@@ -640,8 +603,8 @@
       "passed": true,
       "failures": [],
       "cited": [],
-      "total_seconds": 2.39,
-      "first_token_seconds": 2.39,
+      "total_seconds": 4.71,
+      "first_token_seconds": 4.71,
       "faithfulness": null,
       "judge_error": null
     },
@@ -652,8 +615,8 @@
       "passed": true,
       "failures": [],
       "cited": [],
-      "total_seconds": 2.41,
-      "first_token_seconds": 2.41,
+      "total_seconds": 3.35,
+      "first_token_seconds": 3.35,
       "faithfulness": null,
       "judge_error": null
     },
@@ -664,8 +627,8 @@
       "passed": true,
       "failures": [],
       "cited": [],
-      "total_seconds": 2.59,
-      "first_token_seconds": 2.59,
+      "total_seconds": 5.38,
+      "first_token_seconds": 5.38,
       "faithfulness": null,
       "judge_error": null
     },
@@ -676,8 +639,8 @@
       "passed": true,
       "failures": [],
       "cited": [],
-      "total_seconds": 2.11,
-      "first_token_seconds": 2.11,
+      "total_seconds": 4.05,
+      "first_token_seconds": 4.05,
       "faithfulness": null,
       "judge_error": null
     },
@@ -688,8 +651,8 @@
       "passed": true,
       "failures": [],
       "cited": [],
-      "total_seconds": 1.63,
-      "first_token_seconds": 1.63,
+      "total_seconds": 3.21,
+      "first_token_seconds": 3.21,
       "faithfulness": null,
       "judge_error": null
     },
@@ -702,8 +665,8 @@
       "cited": [
         "projects/personal-copilot.md"
       ],
-      "total_seconds": 2.36,
-      "first_token_seconds": 1.92,
+      "total_seconds": 4.58,
+      "first_token_seconds": 3.78,
       "faithfulness": null,
       "judge_error": null
     }
