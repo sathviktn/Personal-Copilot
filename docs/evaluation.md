@@ -493,6 +493,35 @@ failure is `jlpt-level-and-arrival-airport`, the judge false negative recorded
 above (0.5, "the context does not say where the flight lands"); its citation
 and keyword checks pass.
 
+### Extra citations on single-file answers (#284), 2026-12-12
+
+#234 kept a weak file when one of its passages held a fact the answer
+states. Two leaks let unrelated files through: a bare year (`2027`) counted
+as such a fact, and a near neighbour inside `CITATION_SCORE_MARGIN` was kept
+on score alone although it held none of the answer's facts. Now, when the
+answer has specific facts, a file after the first is cited exactly when it
+holds one; a bare year is not one on its own (it still counts in a date such
+as `May 2027`). An answer without specific facts keeps the margin rule.
+
+Measured on the ten sample documents (`examples/sample-documents/`), fresh
+index, Medium, `qwen3:14b`, through `RagService`:
+
+| Question | Cited before (the issue) | Cited after |
+|---|---|---|
+| When does my car insurance renew? | car-insurance 0.70, japan-trip-2027 0.49 | car-insurance 0.70 |
+| Where am I staying in Kyoto? | japan-trip-2027 0.67, packing-list 0.60, goals-2027 0.54 | japan-trip-2027 0.67 |
+| When is my flight to Tokyo? | japan-trip-2027 0.74, packing-list 0.61, goals-2027 0.57 | japan-trip-2027 0.74 |
+| When is the Q3 launch? | q3-launch-plan-final 0.78, router-new 0.51 | q3-launch-plan-final 0.78 |
+| What time is lights out on weeknights? | sleep-notes 0.64, router-new 0.57 | sleep-notes 0.63 |
+| Car insurance renewal and the Kyoto hotel (two files) | not asked | japan-trip-2027 0.66, car-insurance 0.65 |
+| Goal race and longest October run (two files) | not asked | running-log 0.75, goals-2027 0.70 |
+
+Every answer was right before and after; only the cards changed. The five
+questions are gated in `backend/tests/test_citations.py` against the sample
+documents' real text, beside the #234 cases. The golden set checks that the
+expected files are cited, not that no other file is; a "cites only these
+files" expectation belongs with #297, which grows that set.
+
 ### Run time
 
 | Run | Cases (judged) | Judge | Wall clock |
