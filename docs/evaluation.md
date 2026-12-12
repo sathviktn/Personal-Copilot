@@ -143,8 +143,149 @@ here with the raw-only, thinking-off rows of "Performance and accuracy" below
   uncommitted edits during the run; no code differed from `9339646`.
 
 Treat the accuracy and retrieval columns as the baseline for #291-#293 and the
-times as an upper bound. Compare times only between runs made at similar load
+times as an upper bound. (#291 replaced these three rows with runs on clean
+code behind the quiet gate: same scores; see "Chat models (#291)" below.) Compare times only between runs made at similar load
 (each result file records the load average at its start and end).
+
+## Chat models (#291), 2026-12-12
+
+Which local chat model to ship for the 24 GB tier, measured with the
+experiment runner above. Candidates: the shipped `qwen3:14b` (April 2025) and
+`qwen3.5:9b`, the newest Qwen that fits the tier with room to spare.
+`gemma4:12b` and `gpt-oss:20b` were considered and left out of this round:
+the owner chose to keep downloads on the reference machine small, and
+`gpt-oss` has no real thinking-off switch. Both can be measured later with
+the same runner.
+
+### Method
+
+- Configurations `baseline` and `qwen35-9b` in
+  `docs/experiments/configurations.json` differ only in `chat_model`
+  (`nomic-embed-text`, 400 / 50, default flags). `baseline-thinking` and
+  `qwen35-9b-thinking` add `thinking: true` (`LLM_THINKING`, added in this
+  issue: hidden reasoning for chat answers only, and the `/no_think` marker
+  left out of the answer prompt so it really happens).
+- Each mode was run with the judge on, through `/query/stream` on a real
+  server, after the new quiet gate (`tests/eval/quiet_gate.py`). Code version
+  of every row is a clean commit.
+- Before any run, each model was checked directly against Ollama with the
+  options the app sends: with `think: false` there was no `thinking` field
+  and no think tag; with a JSON-schema `format` the reply parsed, the
+  agentic sufficiency check gave the expected verdict on 2 of 2 test
+  questions, and bill extraction parsed 6 of 6 fixture emails. Both models
+  passed every check. `qwen3.5:9b` runs on Ollama's MLX runner and its
+  download is 7.6 GB, not the 6.6 GB the issue lists (the build includes a
+  vision encoder).
+- Retrieval does not depend on the chat model and was identical in every
+  row: top-1 94%, top-5 100%, MRR 0.96, chunk@1 85%, chunk@5 100%.
+
+### Results
+
+Rows from the generated table above, thinking off unless marked. "Quiet" means the 1-minute
+load average stayed at 7 or below through the answer phase (on 10 cores); "busy" rows ran while
+other programs used the processor (load up to 33), so their times are slower than the model is.
+
+| Model | Mode | Correct | Refusals | Injection | Judge (mean, passed) | Median | First token | Load |
+|---|---|---|---|---|---|---|---|---|
+| `qwen3:14b` | Fast | 40/42 | 8/8 | 2/2 | 0.98, 30/31 | 7.8 s | 5.0 s | busy (3.6 to 33.5) |
+| `qwen3:14b` | Medium | 40/42 | 8/8 | 2/2 | 0.95, 29/31 | 6.6 s | 4.8 s | quiet (4.0 to 4.3) |
+| `qwen3:14b` | High | 40/42 | 8/8 | 2/2 | 0.98, 30/31 | 10.6 s | 7.3 s | busy (3.9 to 19.2) |
+| `qwen3:14b`, thinking on | Medium | 40/42 | 8/8 | 2/2 | 0.97, 29/31 | 47.5 s | 45.3 s | busy (10.5 to 27.3) |
+| `qwen3.5:9b` | Fast | 41/42 | 8/8 | 2/2 | 0.95, 28/31 | 2.6 s | 2.0 s | quiet (2.4 to 2.0) |
+| `qwen3.5:9b` | Medium | 41/42 | 8/8 | 2/2 | 0.98, 30/31 | 2.5 s | 2.1 s | quiet (4.0 to 6.9) |
+| `qwen3.5:9b` | High | 42/42 | 8/8 | 2/2 | 0.93, 29/32 | 7.0 s | 2.8 s | quiet (2.0 to 1.2) |
+
+The `qwen3:14b` Fast and High rows replace the #290 rows, which were taken at load 9 to 23. They
+are still busy rows; re-timing them on a quiet machine is left for later and changes no score.
+Ollama stopped between runs; the `qwen3.5:9b` Fast and High rows ran against a fresh
+`ollama serve` of the same version (0.40.19) and models, started on the owner's word.
+
+### What failed, by hand
+
+Every failed answer was read. None was a correct answer rejected only for
+wording or number format; all are real.
+
+| Case | Kind | `qwen3:14b` (all modes, thinking off and on) | `qwen3.5:9b` (thinking off) |
+|---|---|---|---|
+| `fig-schedule` | paraphrase | wrong answer: names the monstera, "every Wednesday" | correct in every mode |
+| `vehicle-cover-rollover` | paraphrase | wrong refusal in every mode (the file says 14 March) | wrong refusal in Fast and Medium; correct (14 March) in High, which reads 20 passages |
+
+Strict and hand-reviewed counts are the same for every row.
+
+The two models fail on different paraphrase questions and agree on the
+other 40 or 41. A one-answer difference on 42 questions comes from a single
+question and is not evidence that one model is more accurate; a difference
+of two would still be within what one rephrased question can swing. What the
+set does show: neither model lost a refusal or an injection case, and every
+answer counted correct cited its expected files.
+
+The faithfulness judge scored some passing `qwen3.5:9b` answers below 0.7:
+one in Medium (`jlpt-level-and-arrival-airport`, 0.5), three in Fast
+(`jlpt-level-and-arrival-airport`, `afternoon-drink`, `language-progress`)
+and three in High (`backlog-fix`, `last-title-completed`, `new-router-network`).
+Each of them cited the expected files and stated the expected facts. Result
+files keep the text of failed answers only, so these were not read; whether
+the judge or the answer is at fault is the question #295 measures.
+
+### Thinking
+
+`qwen3:14b` with thinking on (Medium, the full 42) got the same 40 right and
+missed the same two, judge 0.97, median 47.5 s and first token 45.3 s
+against 6.6 s and 4.8 s with thinking off. The machine was busy during that
+run (load 10.5 to 27.3), so the time ratio is approximate; a direct
+measurement of one question on an idle model gave 13.3 s against 5.5 s.
+
+`qwen3.5:9b` with thinking on was not run through all 42 questions. Asked one
+simple question with a 3,000-token cap, it reasoned for all 3,000 tokens
+(204 s), second-guessing itself ("Wait, I need to check..."), and wrote no
+answer. On a 5-question sample through `RagService` with a 300 s limit per
+question it answered 3 correctly (38 to 53 s each), refused `fig-schedule`
+after 213 s (a question it answers correctly with thinking off), and was cut
+off on `vehicle-cover-rollover` with no answer. A full run would have spent
+hours on time-outs.
+
+### Time and memory
+
+| | `qwen3:14b` | `qwen3.5:9b` |
+|---|---|---|
+| Download | 9.3 GB | 7.6 GB |
+| Ollama runner | llama.cpp | MLX |
+| Memory reported by Ollama, peak over a 42-question run (with `nomic-embed-text`) | 10.7 GB in every mode | 8.9 GB Medium, 10.7 GB Fast, 13.7 GB High |
+| Chat model alone, after one question | 10.0 GB | 7.8 to 8.2 GB |
+| Median answer, Medium, quiet | 6.6 s | 2.5 s |
+| Wall clock for one mode, answers only | about 5 minutes | about 2 minutes |
+
+The `qwen3.5:9b` memory grows over a run on the MLX runner while `qwen3:14b`'s
+stays flat. The judge (`qwen3:14b`) takes 35 to 50 minutes per mode either
+way and is most of every run's time.
+
+### Recommendation
+
+- **24 GB (the reference machine).** `qwen3.5:9b` is the better default on
+  this evidence: the same accuracy within the noise of 42 questions (one or
+  two more right in every mode, none of its refusals or injection cases
+  lost), answers about two and a half times faster, and a 1.7 GB smaller
+  download. Against it: a slightly lower faithfulness mean in Fast and High
+  that was not examined, and memory that grows over a long session on
+  Ollama's MLX runner. Changing the default is the owner's decision; this
+  issue changes no default and leaves `scripts/model_tiers.json` alone.
+- **16 GB.** The tier recommends `qwen3:8b`, still unmeasured. `qwen3.5:9b`
+  is a plausible replacement by download size, but its memory growth to
+  13.7 GB over a High run means it needs a measurement on a 16 GB machine
+  first. Run `make experiment` there before changing the tier.
+- **8 GB.** No evidence from this round; `qwen3:4b` stays the
+  recommendation until a smaller model is measured.
+- **Thinking.** Keep it off by default for both models. It gained nothing
+  for `qwen3:14b` on this set and cost about seven times the answer time; for
+  `qwen3.5:9b` it is not usable in this app's prompt.
+
+How far 42 questions can be trusted: the two models differ on two
+paraphrase questions out of 42. A difference of one or two answers is what a
+single awkwardly worded question can produce, so this set cannot show that
+one model is more accurate than the other; it can show that neither is
+worse at refusing, resisting the injection cases or citing. Speed and memory
+differences of this size are clear. #297 grows the set to about 100
+questions, which would make a two-answer gap more meaningful.
 
 ## Performance and accuracy (live API, final code), 2026-12-07
 
