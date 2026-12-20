@@ -15,10 +15,10 @@ the promises that keep it that way can:
 * every demo clip is on the page, and the "stays current" caption names the
   edit the clip cannot show;
 * the plain results table (mode, correct answers, typical wait) carries the
-  same numbers as the raw-only rows of the measured table in
-  ``docs/evaluation.md`` it is taken from (moved here from
-  ``test_docs_consistency.py`` when the README table lost its technical
-  columns).
+  same numbers as the generated Experiments table in ``docs/evaluation.md``,
+  in the rows of the default chat model with thinking off (#304: it followed
+  the live-API table of ``qwen3:14b`` until the default changed), and the
+  README names that model.
 
 Consistency checks that span the README and other documents (test counts,
 absolute claims) live in ``test_docs_consistency.py``.
@@ -182,23 +182,43 @@ def _table_rows(text: str, first_cell: str) -> list[list[str]]:
     return rows
 
 
-def test_readme_results_match_the_measured_rows() -> None:
-    """Each plain row equals its raw-only row in ``docs/evaluation.md``.
+def _default_chat_model() -> str:
+    """The chat model a fresh install runs: the ``llm_model`` field default."""
+    from app.core.config import Settings
 
-    README: ``| Fast | 40 of 42 | 4.7 s |``. Source: ``| raw only | Fast |
-    off | 40/42 | 4.7 s | ... |`` (index, mode, thinking, correct, median
-    total). Correct answers and the typical wait (median total) must be the
+    return str(Settings.model_fields["llm_model"].default)
+
+
+def test_readme_results_match_the_default_models_experiment_rows() -> None:
+    """Each plain row equals the default model's row in the Experiments table.
+
+    README: ``| Fast | 41 of 42 | 3.2 s |``. Source, the generated table:
+    ``| qwen35-9b | qwen3.5:9b | off | nomic-embed-text | 400 / 50 | Fast |
+    41/42 | ... |`` (config, chat model, thinking, embedding, chunk, mode,
+    correct; median is column 18). Rows are picked by the chat model the
+    settings default to, so changing the default without the README fails
+    here (#304). Correct answers and the typical wait (median) must be the
     same numbers, for all three modes.
     """
+    model = _default_chat_model()
     source = {
-        row[1]: (row[3].replace("/", " of "), row[4])
-        for row in _table_rows(EVALUATION.read_text(), "raw only")
-        if row[2] == "off"
+        row[5]: (row[6].replace("/", " of "), row[17])
+        for row in _table_rows(EVALUATION.read_text(), r"[a-z0-9-]+")
+        if len(row) > 17 and row[1] == model and row[2] == "off"
     }
+    assert set(source) == {"Fast", "Medium", "High"}, f"no full row set for {model}"
     readme = _table_rows(_readme(), "Fast|Medium|High")
     assert [row[0] for row in readme] == ["Fast", "Medium", "High"]
     for mode, correct, wait in readme:
         assert (correct, wait) == source[mode], f"{mode} row drifted"
+
+
+def test_readme_names_the_default_chat_model_only() -> None:
+    """The README names the default model and never calls another one the default."""
+    text = _readme()
+    assert f"`{_default_chat_model()}`" in text
+    assert "`qwen3:14b` (the default)" not in text
+    assert "qwen3:14b via Ollama" not in text
 
 
 @pytest.mark.parametrize("clip", sorted(json.loads(CLIPS_JSON.read_text())["clips"]))
