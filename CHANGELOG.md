@@ -6,6 +6,11 @@ this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+- **The default chat model is `qwen3.5:9b`** (#304), for the 24 GB tier and in `config.py`, `make setup`, the dev script and CI. On the 42-question golden set it scored 41 / 41 / 42 in Fast / Medium / High against 40 in every mode for `qwen3:14b`, answered about 2.5 times faster, kept every refusal, obeyed fewer planted instructions in the injection set (0 / 0 / 2 against 1 / 1 / 2) and held bill extraction (recall 0.92 against 0.88, no false reminders). Memory while answering is 8 to 14 GB. Numbers and sources: `docs/evaluation.md`, "Default switched to qwen3.5:9b (#304)". The 16 GB and 8 GB tiers are unchanged. The faithfulness judge of the eval tiers stays `qwen3:14b` and is skipped with a warning when that model is missing.
+  **Upgrading:** an env file that sets `LLM_MODEL` keeps that model; one without the line now gets `qwen3.5:9b`. To move to the new default, run `ollama pull qwen3.5:9b` (and set `LLM_MODEL=qwen3.5:9b` if your env file names the old one); to stay on the old model, keep `LLM_MODEL=qwen3:14b` in your env file. Run `ollama pull qwen3:14b` as well if you run the judged eval tiers.
+  **Known limit:** with `qwen3.5:9b` the chat's Thinking switch often reasons for minutes without an answer; leave it off (`docs/choosing-a-model.md`).
+
 ## [1.0.1] - 2026-12-08
 
 Getting the repository ready to be read by others: sample documents to try it with, short clips of the real app on the front page, a README that reads in a minute, and the files a public project is expected to have. No behaviour change in the app: the HTTP API, settings, schema and MCP tools are the same as in 1.0.0.

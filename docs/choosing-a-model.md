@@ -89,6 +89,12 @@ on one question was still reasoning when the 5-minute limit ended it. Asked alon
 question produced 3,000 tokens of reasoning in 204 seconds and no answer. Keep thinking off with
 `qwen3.5:9b`.
 
+**A known limit of the default.** Since `qwen3.5:9b` became the default (#304), the Thinking
+switch is still in the chat and still works the same way: nothing about it changed. Turning it on
+with the default model means a wait of minutes per question, and often no answer at the end. Leave
+it off, or set `LLM_MODEL=qwen3:14b` if you want thinking. Whether the chat should hide or disable
+the switch for models like this is an open decision, not yet made.
+
 ## Smaller machines
 
 Only the 24 GB tier has been measured. `make setup` recommends `qwen3:8b` for 16 GB and
