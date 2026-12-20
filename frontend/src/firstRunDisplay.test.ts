@@ -81,6 +81,59 @@ describe("readinessRows", () => {
     expect(rows[2].state).toBe("checking");
     expect(rows[3].state).toBe("checking");
   });
+
+  it("keeps the Ollama chat row when the chat object names Ollama", () => {
+    const rows = readinessRows({
+      ...READY,
+      chat: { provider: "ollama", is_local: true, host: null, model: "qwen3:14b", model_present: true },
+    });
+    expect(rows[3]).toMatchObject({ state: "ready", status: "Pulled" });
+  });
+});
+
+describe("readinessRows with another chat provider (ADR-011)", () => {
+  const OTHER: HealthResponse = {
+    ...READY,
+    models: [{ role: "embedding", name: "nomic-embed-text", present: true }],
+    chat: {
+      provider: "openai_compatible",
+      is_local: true,
+      host: null,
+      model: "local-model-7b",
+      model_present: true,
+    },
+  };
+  const chatRow = (health: HealthResponse) => readinessRows(health)[3];
+
+  it("says the provider is reachable and the model found", () => {
+    expect(chatRow(OTHER)).toMatchObject({
+      id: "chat",
+      label: "Chat model",
+      state: "ready",
+      command: null,
+    });
+    expect(chatRow(OTHER).detail).toBe("Provider reachable, model found: local-model-7b.");
+  });
+
+  it("names a model the server does not have, with no ollama command", () => {
+    const row = chatRow({ ...OTHER, chat: { ...OTHER.chat!, model_present: false } });
+    expect(row.state).toBe("not_ready");
+    expect(row.detail).toBe("Model local-model-7b not found on the server.");
+    expect(row.command).toBeNull();
+  });
+
+  it("says it could not check when the server lists no models", () => {
+    const row = chatRow({ ...OTHER, chat: { ...OTHER.chat!, model_present: null } });
+    expect(row.state).toBe("checking");
+    expect(row.status).toBe("Could not check");
+    expect(row.command).toBeNull();
+  });
+
+  it("does not wait on Ollama for a model Ollama does not serve", () => {
+    const rows = readinessRows({ ...OTHER, ollama: false });
+    expect(rows[1].command).toBe("ollama serve"); // still needed for embeddings
+    expect(rows[3].state).toBe("ready");
+  });
 });
 
 describe("ingestProgressLine", () => {

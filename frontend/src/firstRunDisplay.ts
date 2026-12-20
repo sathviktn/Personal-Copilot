@@ -10,6 +10,8 @@
  *   answer is not known yet. Unknown is never reported as missing: a model
  *   can't be checked while Ollama is down, and an older backend without the
  *   `models` field simply leaves those rows unknown.
+ *   With another chat provider (ADR-011) the chat row comes from
+ *   `/health`'s `chat` object instead and never offers an `ollama` command.
  * - `ingestProgressLine` is the one-line indexing state for step 2. The
  *   full per-file progress stays in the Artifacts pane's `IngestPanel`;
  *   the guide only mirrors its status.
@@ -20,6 +22,7 @@
  * `make dev-be`) and the Ollama CLI, the same commands the README uses.
  */
 import type {
+  ChatStatus,
   HealthResponse,
   IngestStatus,
   KnowledgeFile,
@@ -77,6 +80,21 @@ function modelRow(
 }
 
 /**
+ * Chat row for a provider other than Ollama (ADR-011). It is not gated on
+ * Ollama, which serves only embeddings then, and offers no `ollama pull`.
+ */
+function otherProviderChatRow(chat: ChatStatus): ReadinessRow {
+  const base = { id: "chat" as const, label: "Chat model", command: null };
+  if (chat.model_present === null) {
+    return { ...base, state: "checking", status: "Could not check", detail: "Could not check: the chat server lists no models." };
+  }
+  if (chat.model_present) {
+    return { ...base, state: "ready", status: "Found", detail: `Provider reachable, model found: ${chat.model}.` };
+  }
+  return { ...base, state: "not_ready", status: "Not found", detail: `Model ${chat.model} not found on the server.` };
+}
+
+/**
  * Turn `/health` into the four readiness rows of step 1.
  *
  * Args:
@@ -129,7 +147,9 @@ export function readinessRows(health: HealthResponse | null): ReadinessRow[] {
         }
       : { id: "ollama", label: "Ollama", state: "not_ready", status: "Not running", detail: "Ollama runs the local models. Start it:", command: "ollama serve" },
     modelRow("embedding", "Embedding model", model("embedding"), health.ollama),
-    modelRow("chat", "Chat model", model("chat"), health.ollama),
+    health.chat && health.chat.provider !== "ollama"
+      ? otherProviderChatRow(health.chat)
+      : modelRow("chat", "Chat model", model("chat"), health.ollama),
   ];
 }
 
