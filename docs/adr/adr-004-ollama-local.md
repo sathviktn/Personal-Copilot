@@ -50,8 +50,9 @@ The decision above (local models through Ollama) stands. The generation model it
 longer the default: since #304 a fresh install runs `qwen3.5:9b` (7.6 GB download, Ollama's MLX
 runner), chosen on the measurements in `docs/evaluation.md` ("Chat models (#291)" and "Default
 switched to qwen3.5:9b (#304)"). `qwen3:14b` remains supported with `LLM_MODEL=qwen3:14b` and is
-still the faithfulness judge of the eval tiers. The `/no_think` and context notes above apply to
-both models; the hidden reasoning is turned off through Ollama's `think` option (#155).
+still the faithfulness judge of the eval tiers. The context and `/no_think` notes above were written
+for `qwen3:14b` and were not re-checked for `qwen3.5:9b`; what #291 did check is that, with Ollama's
+`think` option off (#155), neither model returns a thinking field or a think tag.
 
 ## Related
 - [ADR-001: pgvector](adr-001-pgvector.md) — the 768-dim vector column shape is set by this ADR's embedding choice

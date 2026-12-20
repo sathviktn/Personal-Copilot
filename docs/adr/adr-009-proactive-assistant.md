@@ -171,7 +171,7 @@ from the panel (#146 → PR #149). What remains:
 Bill extraction uses the chat model (`LLM_MODEL`), which is `qwen3.5:9b` by default since #304;
 the decision text above names `qwen3:14b`, the default when it was written. The extractor version
 is derived from the model name, so facts extracted by the new model carry a new version. Re-measured
-on the 30-email golden set: field accuracy unchanged, no false high-confidence reminders, bill
+on the 30-email golden set: amount, currency and due date unchanged at 1.00, payee 0.95 → 1.00, no false high-confidence reminders, bill
 recall 0.92 against 0.88 (`docs/evaluation.md`, "Default switched to qwen3.5:9b (#304)").
 
 ## Related
