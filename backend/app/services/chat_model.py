@@ -1,4 +1,4 @@
-"""The one place a local chat model is built (#255).
+"""The one entry point for a chat model (#255, ADR-011).
 
 Every call to ``LLM_MODEL`` (answers, HyDE, wiki compile, contextual
 retrieval, bill extraction, the agentic sufficiency check) gets its
@@ -21,9 +21,13 @@ their signatures; only :class:`app.services.rag_service.OllamaAnswerer`
 reads it, through :func:`answer_thinking_enabled`. Every other call keeps
 ``reasoning=False``.
 
-``tests/test_llm_reasoning_off.py`` fails if anything else in ``app/``
-names ``ChatOllama``. ``ChatOllama`` is looked up from this module when the
-model is built, so tests replace that one name to record or fake every call.
+Since ADR-011 (#308) the model comes from the active provider in
+:mod:`app.services.chat_provider` (``LLM_PROVIDER``); the Ollama adapter
+there builds ``ChatOllama`` with exactly the arguments described above.
+``tests/test_llm_reasoning_off.py`` fails if anything but ``chat_provider.py``
+names ``ChatOllama``; tests replace ``chat_provider.ChatOllama`` to record or
+fake every call. :func:`require_json_replies` is the capability check of the
+features that need a fixed reply shape (ADR-011 D10).
 """
 
 from collections.abc import Iterator
@@ -31,9 +35,21 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Any
 
-from langchain_ollama import ChatOllama
-
 from app.core.config import settings
+from app.services.chat_provider import (
+    JsonRepliesUnsupported,
+    OllamaProvider,
+    active_provider,
+    ollama_provider,
+)
+
+#: What each feature that needs a fixed reply shape says when the chat
+#: server cannot promise one (ADR-011, "Capability gaps").
+CONTEXT_NEEDS_JSON = "contextual lines need JSON replies; indexed as plain passages"
+BILLS_NEED_JSON = "bill reading needs a local model that supports JSON replies"
+CHECK_NEEDS_JSON = (
+    "search again skipped: the chat model server cannot return JSON replies"
+)
 
 # One request's choice for its chat answer; ``None`` = follow LLM_THINKING.
 _ANSWER_THINKING: ContextVar[bool | None] = ContextVar("answer_thinking", default=None)
@@ -71,30 +87,47 @@ def local_chat_model(
     chat_model: Any = None,
     thinking: bool = False,
 ) -> Any:
-    """Build the configured local chat model with the shared settings.
+    """Build the configured chat model with the shared settings.
+
+    A thin call into the active provider (ADR-011): with Ollama the same
+    ``ChatOllama`` as before (``tests/test_llm_call_snapshot.py``); else an
+    ``OpenAICompatibleChatModel`` with the same ``ainvoke`` / ``astream``.
 
     Args:
         temperature: Sampling temperature; 0 (deterministic) for everything
             except HyDE's hypothetical passage.
-        json_schema: When given, sent as Ollama's ``format=`` so the reply
-            can only be JSON of that shape.
+        json_schema: When given, the reply can only be JSON of that shape
+            (Ollama's ``format=``). Callers check :func:`require_json_replies`
+            first, since not every server can promise it.
         chat_model: A ``ChatOllama`` stand-in some services accept for
-            tests; ``None`` means ``ChatOllama`` itself.
+            tests; it always takes the Ollama path.
         thinking: Let the model reason before it answers. Only the chat
             answer passes ``True`` (from :func:`answer_thinking_enabled`).
 
     Returns:
-        A ``ChatOllama`` (or the stand-in) for ``LLM_MODEL`` at
-        ``OLLAMA_BASE_URL``, thinking as asked (off unless told), context
-        size ``LLM_NUM_CTX``.
+        A LangChain-style chat model for ``LLM_MODEL``.
     """
-    kwargs: dict[str, Any] = {
-        "model": settings.llm_model,
-        "base_url": settings.ollama_base_url,
-        "temperature": temperature,
-        "num_ctx": settings.llm_num_ctx,  # one size for every call (#158)
-        "reasoning": thinking,  # the API switch, not /no_think (#155, #291)
-    }
-    if json_schema is not None:
-        kwargs["format"] = json_schema
-    return (chat_model or ChatOllama)(**kwargs)
+    provider = active_provider()
+    if chat_model is not None or isinstance(provider, OllamaProvider):
+        # A test's ChatOllama stand-in always takes the Ollama path.
+        ollama = provider if isinstance(provider, OllamaProvider) else ollama_provider()
+        return ollama.build(
+            temperature=temperature,
+            thinking=thinking,
+            json_schema=json_schema,
+            stand_in=chat_model,
+        )
+    return provider.build(
+        temperature=temperature, thinking=thinking, json_schema=json_schema
+    )
+
+
+def require_json_replies(needs: str) -> None:
+    """Raise :class:`JsonRepliesUnsupported` unless JSON replies are known to work.
+
+    Args:
+        needs: The plain sentence the feature shows when they are not, e.g.
+            :data:`BILLS_NEED_JSON` (ADR-011, "Capability gaps").
+    """
+    if not active_provider().supports_json_schema():
+        raise JsonRepliesUnsupported(needs)

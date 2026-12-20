@@ -21,7 +21,7 @@ from fastapi.testclient import TestClient
 from langchain_core.documents import Document
 
 from app.core.config import settings
-from app.services import chat_model
+from app.services import chat_provider
 from app.services.chat_model import answer_thinking, answer_thinking_enabled
 from app.services.rag_service import OllamaAnswerer
 from tests.llm_call_sites import CALL_SITES, record_chat_models
@@ -140,7 +140,7 @@ def test_request_flag_reaches_the_answer_model(
     from app.main import app
 
     seen: list[dict[str, Any]] = []
-    monkeypatch.setattr(chat_model, "ChatOllama", _recording_model(seen))
+    monkeypatch.setattr(chat_provider, "ChatOllama", _recording_model(seen))
     monkeypatch.setattr("app.services.rag_service.RetrievalService", _OneChunkRetrieval)
     body = {"question": "Where does Robin live?", "thinking": thinking}
 

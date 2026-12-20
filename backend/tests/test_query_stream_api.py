@@ -20,7 +20,7 @@ from app.services.rag_service import REFUSAL
 
 # monkeypatch targets: the production wiring builds these (#255).
 RETRIEVAL_TARGET = "app.services.rag_service.RetrievalService"
-CHAT_MODEL_TARGET = "app.services.chat_model.ChatOllama"
+CHAT_MODEL_TARGET = "app.services.chat_provider.ChatOllama"
 
 
 class _FakeRetrieval:

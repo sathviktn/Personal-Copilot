@@ -184,6 +184,23 @@ class ModelStatus(BaseModel):
     present: bool | None
 
 
+class ChatStatus(BaseModel):
+    """Which server answers chat calls, and whether it has the model (ADR-011).
+
+    ``model_present`` is ``None`` when the server could not be asked or
+    could not list its models; the first-run guide then says "could not
+    check" instead of offering a fix. ``host`` names a cloud provider only
+    (ADR-011 step c), so it is always ``None`` today. Never a key, never the
+    full address of a local server.
+    """
+
+    provider: Literal["ollama", "openai_compatible"]
+    is_local: bool
+    host: str | None = None
+    model: str
+    model_present: bool | None
+
+
 class FeatureFlags(BaseModel):
     """Optional features that are switched on (#256).
 
@@ -216,6 +233,10 @@ class HealthResponse(BaseModel):
 
     ``llm_model`` / ``llm_num_ctx`` (#206) echo the configured chat model and
     its context size, so the UI can show which hardware tier is in use.
+
+    ``chat`` (ADR-011, #308) names the chat model's provider and whether it
+    has the model. With a provider other than Ollama, ``models`` lists only
+    the embedding model: Ollama serves nothing else then.
     """
 
     status: str
@@ -230,6 +251,7 @@ class HealthResponse(BaseModel):
     last_background_error: BackgroundErrorInfo | None = None
     degraded: bool = False
     models: list[ModelStatus] = Field(default_factory=list)
+    chat: ChatStatus | None = None
     # Which optional features exist on this server (#256).
     features: FeatureFlags = Field(default_factory=FeatureFlags)
 

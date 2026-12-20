@@ -1,8 +1,9 @@
 """Every local chat-model call site, for the one-setting tests (#155, #158, #255).
 
 All of them build their model through
-:func:`app.services.chat_model.local_chat_model`, which resolves
-``ChatOllama`` from its own module at call time. :func:`record_chat_models`
+:func:`app.services.chat_model.local_chat_model`; with the Ollama provider
+that resolves ``ChatOllama`` from :mod:`app.services.chat_provider` at call
+time (ADR-011). :func:`record_chat_models`
 replaces that one name with a stand-in that records constructor kwargs, so
 a test can run every site in :data:`CALL_SITES` and check what each one
 would have sent to Ollama, without Ollama.
@@ -18,7 +19,7 @@ import pytest
 from langchain_core.documents import Document
 from langchain_core.messages import HumanMessage
 
-from app.services import chat_model
+from app.services import chat_provider
 from app.services.agentic_retrieval import OllamaSufficiencyJudge
 from app.services.chunk_context import OllamaContextLLM
 from app.services.fact_extractor import OllamaFactLLM
@@ -63,5 +64,5 @@ def record_chat_models(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
         async def astream(self, _messages: Any) -> AsyncIterator[_Response]:
             yield _Response()
 
-    monkeypatch.setattr(chat_model, "ChatOllama", _RecordingChatModel)
+    monkeypatch.setattr(chat_provider, "ChatOllama", _RecordingChatModel)
     return constructed

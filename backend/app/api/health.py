@@ -6,7 +6,9 @@ polls this every 30 s to drive the sidebar health dot.
 
 It also reports *degraded* states (#32) kept by :mod:`app.core.health_state`:
 the hybrid-search full-text leg falling back to vector-only, and the last
-background-job error. Importing this module installs the logging handler
+background-job error. Since ADR-011 (#308) it also reports the chat
+model's provider (``chat``): Ollama, or an OpenAI-style server asked for its
+model list. Importing this module installs the logging handler
 that captures those errors (``app.main`` always imports it).
 """
 
@@ -19,14 +21,16 @@ from fastapi import APIRouter, Request
 from sqlalchemy import text
 
 from app.core import health_state
-from app.core.config import APP_VERSION, settings
+from app.core.config import APP_VERSION, is_local_address, settings
 from app.core.database import AsyncSessionLocal
 from app.models.schemas import (
     BackgroundErrorInfo,
+    ChatStatus,
     FeatureFlags,
     HealthResponse,
     ModelStatus,
 )
+from app.services.chat_provider import OpenAICompatibleProvider, active_provider
 
 logger = logging.getLogger(__name__)
 
@@ -102,17 +106,51 @@ def _is_pulled(name: str, pulled: set[str]) -> bool:
 
 
 async def _model_statuses(client: httpx.AsyncClient) -> list[ModelStatus]:
-    """Whether the configured embedding and chat models are pulled (#207)."""
+    """Whether the configured embedding and chat models are pulled (#207).
+
+    The chat row only while Ollama is the chat provider: with another one
+    Ollama serves embeddings only (ADR-011), and ``chat`` reports the model.
+    """
     pulled = await _pulled_models(client)
 
     def status(role: Literal["embedding", "chat"], name: str) -> ModelStatus:
         present = None if pulled is None else _is_pulled(name, pulled)
         return ModelStatus(role=role, name=name, present=present)
 
-    return [
-        status("embedding", settings.embed_model),
-        status("chat", settings.llm_model),
-    ]
+    statuses = [status("embedding", settings.embed_model)]
+    if settings.llm_provider == "ollama":
+        statuses.append(status("chat", settings.llm_model))
+    return statuses
+
+
+async def _listed_chat_models(
+    provider: OpenAICompatibleProvider | None,
+) -> list[str] | None:
+    """The OpenAI-style server's model list; ``None`` for Ollama or unknown."""
+    return None if provider is None else await provider.list_models()
+
+
+async def _model_report(
+    client: httpx.AsyncClient,
+) -> tuple[list[ModelStatus], ChatStatus]:
+    """``models`` and the ADR-011 ``chat`` object, probed concurrently."""
+    provider = active_provider()
+    other = provider if isinstance(provider, OpenAICompatibleProvider) else None
+    models, listed = await asyncio.gather(
+        _model_statuses(client), _listed_chat_models(other)
+    )
+    if other is None:
+        row = next((m for m in models if m.role == "chat"), None)
+        present = row.present if row else None
+    else:
+        present = None if listed is None else settings.llm_model in listed
+    chat = ChatStatus(
+        provider=provider.kind,
+        is_local=is_local_address(provider.base_url),
+        model=settings.llm_model,
+        model_present=present,
+    )
+    return models, chat
 
 
 async def _probe_ollama(client: httpx.AsyncClient) -> tuple[bool, str | None]:
@@ -153,9 +191,11 @@ async def health(request: Request) -> HealthResponse:
         # use the shared client from app.state; this fallback keeps the endpoint
         # robust.
         async with httpx.AsyncClient(timeout=2) as transient_client:
-            (ollama, ollama_version), models = await _probe_all(transient_client)
+            (ollama, ollama_version), (models, chat) = await _probe_all(
+                transient_client
+            )
     else:
-        (ollama, ollama_version), models = await _probe_all(http_client)
+        (ollama, ollama_version), (models, chat) = await _probe_all(http_client)
 
     return HealthResponse(
         status="ok",
@@ -164,6 +204,7 @@ async def health(request: Request) -> HealthResponse:
         ollama_version=ollama_version,
         db=await _db_healthy(),
         models=models,
+        chat=chat,
         # The configured model, not a probe: the hardware tier in use (#206).
         llm_model=settings.llm_model,
         llm_num_ctx=settings.llm_num_ctx,
@@ -177,9 +218,9 @@ async def health(request: Request) -> HealthResponse:
 
 async def _probe_all(
     client: httpx.AsyncClient,
-) -> tuple[tuple[bool, str | None], list[ModelStatus]]:
+) -> tuple[tuple[bool, str | None], tuple[list[ModelStatus], ChatStatus]]:
     """Run the Ollama probes and the model check concurrently (one ~2 s budget)."""
-    return await asyncio.gather(_probe_ollama(client), _model_statuses(client))
+    return await asyncio.gather(_probe_ollama(client), _model_report(client))
 
 
 def _degraded_fields() -> dict:
