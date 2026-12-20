@@ -278,9 +278,10 @@ class Settings(BaseSettings):
 
     # Generation model for answers, the wiki compiler, agentic checks and bill
     # extraction. qwen3.5:9b since #304: on the 42-question golden set it
-    # matched or beat qwen3:14b in every mode at about 2.5x the speed
-    # (docs/evaluation.md, "Chat models (#291)"). The prompts were written
-    # against qwen3:14b; other models may need prompt tweaks.
+    # matched or beat qwen3:14b in every mode at 1.5 to 3.3 times the speed,
+    # depending on the mode (docs/evaluation.md, "Chat models (#291)"). The
+    # prompts were written against qwen3:14b; other models may need prompt
+    # tweaks.
     llm_model: str = Field(
         default="qwen3.5:9b",
         validation_alias=AliasChoices("LLM_MODEL", "llm_model"),

@@ -208,9 +208,14 @@ other programs used the processor (load up to 33), so their times are slower tha
 | `qwen3.5:9b` | High | 42/42 | 8/8 | 2/2 | 0.93, 29/32 | 7.0 s | 2.8 s | quiet (2.0 to 1.2) |
 
 This table is as #291 recorded it. #304 later re-ran two rows on the #284
-citation rule, and the generated table above holds those: `qwen3:14b` Medium
-40/42, judge 0.98 (30/31), median 8.3 s; `qwen3.5:9b` Fast 41/42, judge 0.94
-(28/31), median 3.2 s. Scores did not change.
+citation rule, and the committed result files and the generated table above
+hold those: `qwen3:14b` Medium 40/42, judge 0.98 (30/31), median 8.3 s, first
+token 6.3 s; `qwen3.5:9b` Fast 41/42, judge 0.94 (28/31), median 3.2 s, first
+token 2.7 s. Scores did not change. Both runs of each row are real
+measurements of the same configuration; the #291 result files (6.6 s and
+2.6 s) are in git history at the #300 merge commit, `83350ac`
+(`docs/experiments/runs/baseline-medium.json`, `qwen35-9b-fast.json`). The
+6.6 s below in "Thinking" and "Time and memory" is the #291 run.
 
 The `qwen3:14b` Fast and High rows replace the #290 rows, which were taken at load 9 to 23. They
 are still busy rows; re-timing them on a quiet machine is left for later and changes no score.
@@ -269,7 +274,7 @@ hours on time-outs.
 | Ollama runner | llama.cpp | MLX |
 | Memory reported by Ollama, peak over a 42-question run (with `nomic-embed-text`) | 10.7 GB in every mode | 8.9 GB Medium, 10.7 GB Fast, 13.7 GB High |
 | Chat model alone, after one question | 10.0 GB | 7.8 to 8.2 GB |
-| Median answer, Medium, quiet | 6.6 s | 2.5 s |
+| Median answer, Medium, quiet | 6.6 s (#291 run; 8.3 s in the #304 re-run) | 2.5 s |
 | Wall clock for one mode, answers only | about 5 minutes | about 2 minutes |
 
 The `qwen3.5:9b` memory grows over a run on the MLX runner while `qwen3:14b`'s
@@ -426,7 +431,10 @@ models like this is an open owner decision.
 ### What a 24 GB user should expect
 
 The same or better answers than with `qwen3:14b` (one or two more of 42
-correct, every refusal kept), answers about two and a half times faster, a
+correct, every refusal kept), answers 1.5 to 3.3 times faster depending on
+the mode (median Fast 7.8 → 3.2 s, Medium 8.3 → 2.5 s, High 10.6 → 7.0 s in
+the generated table; the `qwen3:14b` Fast and High rows ran on a busy
+machine, so those two ratios lean high), a
 1.7 GB smaller download, and memory between 8 and 14 GB while answering.
 
 ## Performance and accuracy (live API, final code), 2026-12-07

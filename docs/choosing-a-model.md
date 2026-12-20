@@ -13,11 +13,11 @@ that fits your machine. How the numbers were taken is in
 | Correct answers, thinking off (Fast / Medium / High) | 40 / 40 / 40 of 42 | 41 / 41 / 42 of 42 |
 | Wrongly refused questions the documents answer | 1 | 1 |
 | Refused all 8 questions the documents cannot answer | yes | yes |
-| Median time to a full answer, Medium (quiet machine) | 6.6 s | 2.5 s |
-| Median time to the first word, Medium (quiet machine) | 4.8 s | 2.1 s |
+| Median time to a full answer, Medium (quiet machine) | 6.6 to 8.3 s across two runs | 2.5 s |
+| Median time to the first word, Medium (quiet machine) | 4.8 to 6.3 s across two runs | 2.1 s |
 | Works with thinking on | yes, about 7 times slower, no extra correct answers | no: it often reasons for minutes and gives no answer |
 
-On a 24 GB Mac either model fits. `qwen3.5:9b` answered about two and a half times faster and
+On a 24 GB Mac either model fits. `qwen3.5:9b` answered 1.5 to 3.3 times faster, depending on the mode, and
 got one or two more questions right. One or two questions in 42 is within the noise of a set this
 small (see "How far to trust this" below), so read the two as equally accurate on this test, with
 `qwen3.5:9b` clearly the faster. On this evidence the owner made `qwen3.5:9b` the default for 24 GB machines (#304, 2026-12-12). To stay on the old model, set `LLM_MODEL=qwen3:14b` in your env file and `ollama pull qwen3:14b`.
@@ -62,6 +62,11 @@ Thinking off, the way the app ships:
 | `qwen3.5:9b` | Fast | 41/42 | 0.95 | 2.6 s | 2.0 s | quiet |
 | `qwen3.5:9b` | Medium | 41/42 | 0.98 | 2.5 s | 2.1 s | quiet |
 | `qwen3.5:9b` | High | 42/42 | 0.93 | 7.0 s | 2.8 s | quiet |
+
+These rows, and the thinking table below, are the #291 runs. Two rows were run again for #304 on
+the current citation rule, with the same scores: `qwen3:14b` Medium at 8.3 s (first word 6.3 s)
+and `qwen3.5:9b` Fast at 3.2 s (first word 2.7 s). The re-runs are in the generated table in
+[evaluation.md](evaluation.md#experiments-290).
 
 "Load" says whether other programs were using the processor while the questions were answered.
 Times from a busy machine are slower than the model really is: `qwen3:14b` in Fast mode should be

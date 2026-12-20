@@ -75,7 +75,7 @@ It was tested on 42 questions with known answers, including 8 that the documents
 
 Measured on an Apple M5 MacBook with 24 GB of memory, running `qwen3.5:9b`. Fast, Medium and High trade speed for how many passages it reads; Medium is the default. Each mode was timed in a separate run, and the wait varies by about a second between runs, so Medium can show a shorter wait than Fast. All 8 unanswerable questions got the refusal. The [full evaluation](docs/evaluation.md) has every run, the method, the question it missed, and how long the slowest answers took and how soon the first words appeared. The test badges at the top link to the automated test runs.
 
-Two chat models have been measured on the same test: `qwen3.5:9b`, the default, and `qwen3:14b`, the earlier default, which got 40 of 42 in every mode and took about two and a half times as long. [Choosing a chat model](docs/choosing-a-model.md) compares them in every mode, with thinking on and off, and says what each needs in memory.
+Two chat models have been measured on the same test: `qwen3.5:9b`, the default, and `qwen3:14b`, the earlier default, which got 40 of 42 in every mode and took 1.5 to 3.3 times as long, depending on the mode. [Choosing a chat model](docs/choosing-a-model.md) compares them in every mode, with thinking on and off, and says what each needs in memory.
 
 ## Try it
 

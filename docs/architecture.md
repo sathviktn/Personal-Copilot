@@ -247,7 +247,7 @@ The short version of the table below, as the README used to show it (#280).
 | Backend | Python 3.11 · FastAPI (async) · SQLAlchemy 2 + asyncpg | Async-native, typed, auto-OpenAPI |
 | Orchestration | LangChain 1.x — *text splitter + Ollama clients only*; document loaders are hand-rolled | Retrieval SQL is hand-written to keep typed columns ([ADR-003](adr/adr-003-langchain-scoped.md)) |
 | Embeddings | `nomic-embed-text` (768-dim) via local Ollama | Free, private, strong MTEB quality ([ADR-004](adr/adr-004-ollama-local.md)) |
-| LLM | `qwen3.5:9b` via local Ollama (since #304; was `qwen3:14b`) | Measured against `qwen3:14b` on the golden set: same or better accuracy, about 2.5x faster ([choosing-a-model.md](choosing-a-model.md)) |
+| LLM | `qwen3.5:9b` via local Ollama (since #304; was `qwen3:14b`) | Measured against `qwen3:14b` on the golden set: same or better accuracy, 1.5 to 3.3 times faster depending on the mode ([choosing-a-model.md](choosing-a-model.md)) |
 | Vector store | PostgreSQL 16 + pgvector | One DB for vectors, metadata, and conversations ([ADR-001](adr/adr-001-pgvector.md)) |
 | Frontend | React 19 · TypeScript · Vite · Tailwind v4 | Thin shell + feature hooks; no god-components |
 | Packaging | `uv` (Python) · npm (frontend) | Fast, lockfile-reproducible |
