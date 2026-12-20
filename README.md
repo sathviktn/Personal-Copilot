@@ -69,13 +69,13 @@ It was tested on 42 questions with known answers, including 8 that the documents
 
 | Mode | Correct answers | Typical wait |
 |---|---|---|
-| Fast | 40 of 42 | 4.7 s |
-| Medium | 40 of 42 | 6.9 s |
-| High | 40 of 42 | 9.4 s |
+| Fast | 41 of 42 | 3.2 s |
+| Medium | 41 of 42 | 2.5 s |
+| High | 42 of 42 | 7.0 s |
 
-Measured on an Apple M5 MacBook with 24 GB of memory, running `qwen3:14b`. Fast, Medium and High trade speed for how many passages it reads; Medium is the default. All 8 unanswerable questions got the refusal. The [full evaluation](docs/evaluation.md) has every run, the method, the two questions it missed, and how long the slowest answers took and how soon the first words appeared. The test badges at the top link to the automated test runs.
+Measured on an Apple M5 MacBook with 24 GB of memory, running `qwen3.5:9b`. Fast, Medium and High trade speed for how many passages it reads; Medium is the default. Each mode was timed in a separate run, and the wait varies by about a second between runs, so Medium can show a shorter wait than Fast. All 8 unanswerable questions got the refusal. The [full evaluation](docs/evaluation.md) has every run, the method, the question it missed, and how long the slowest answers took and how soon the first words appeared. The test badges at the top link to the automated test runs.
 
-Two chat models have been measured on the same test: `qwen3:14b` (the default) and `qwen3.5:9b`, which matched its accuracy and answered about two and a half times faster. [Choosing a chat model](docs/choosing-a-model.md) compares them in every mode, with thinking on and off, and says what each needs in memory.
+Two chat models have been measured on the same test: `qwen3.5:9b`, the default, and `qwen3:14b`, the earlier default, which got 40 of 42 in every mode and took 1.5 to 3.3 times as long, depending on the mode. [Choosing a chat model](docs/choosing-a-model.md) compares them in every mode, with thinking on and off, and says what each needs in memory.
 
 ## Try it
 
@@ -95,7 +95,7 @@ Dev servers, troubleshooting and every setting: [development guide](docs/develop
 
 ## For engineers
 
-A small modular monolith: FastAPI, PostgreSQL with pgvector, and a React 19 + TypeScript UI. Ollama serves `qwen3:14b` and `nomic-embed-text` on the host. Retrieval is hybrid (pgvector cosine plus Postgres full-text, fused with RRF), wiki-first with a raw-chunk fallback, and the refusal is enforced in the prompt and in code.
+A small modular monolith: FastAPI, PostgreSQL with pgvector, and a React 19 + TypeScript UI. Ollama serves `qwen3.5:9b` and `nomic-embed-text` on the host. Retrieval is hybrid (pgvector cosine plus Postgres full-text, fused with RRF), wiki-first with a raw-chunk fallback, and the refusal is enforced in the prompt and in code.
 
 ```mermaid
 flowchart LR
@@ -105,7 +105,7 @@ flowchart LR
     W --> DB
     Q[React chat] -->|question| R[RagService<br/>hybrid search · wiki first]
     R --> DB
-    R --> L[qwen3:14b via Ollama<br/>grounded prompt]
+    R --> L[qwen3.5:9b via Ollama<br/>grounded prompt]
     L -->|streamed answer + citations| Q
 ```
 
@@ -134,9 +134,9 @@ A cloud assistant connected this way receives the passages it asks for. Setup an
 
 - **Mac only today.** It is built and tested on Apple Silicon Macs; Linux and Windows are planned ([#282](https://github.com/sathviktn/personal-copilot/issues/282)).
 - **A hostile document can still steer an answer sometimes.** Instructions hidden in a document are fenced off, but in a live re-check one planted note was still obeyed in 1 of 9 answers ([security](docs/security.md)).
-- **It is not always right.** It missed 2 of the 42 test questions, both asked in different words from the document ([evaluation](docs/evaluation.md)).
+- **It is not always right.** It missed 1 of the 42 test questions in Fast and Medium mode, one asked in different words from the document ([evaluation](docs/evaluation.md)).
 - **Gmail bill reminders and Google Drive are experimental** and off by default ([bill reminders](docs/proactive-assistant.md)).
-- **Answers take time.** Typically 5 to 10 seconds on the reference machine, and longer on the first question while the model loads.
+- **Answers take time.** Typically 3 to 7 seconds on the reference machine, and longer on the first question while the model loads.
 
 ## License
 

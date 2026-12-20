@@ -34,9 +34,11 @@ unavailable, so CI ignores them. Run locally, from ``backend/``:
     uv run pytest -m eval tests/eval/test_golden_set.py -v
 """
 
+import functools
 import json
 import os
 import time
+import warnings
 from pathlib import Path
 
 import pytest
@@ -145,8 +147,32 @@ def _record(row: dict) -> None:
 
 
 def _judge_enabled() -> bool:
-    """False when ``GOLDEN_SET_JUDGE=off``: deterministic checks only (#252)."""
-    return os.environ.get("GOLDEN_SET_JUDGE", "on").strip().lower() != "off"
+    """False when ``GOLDEN_SET_JUDGE=off`` (#252) or the judge is not pulled (#304).
+
+    The judge is :data:`tests.eval.experiment_results.JUDGE_MODEL`, not the
+    app's chat model, so a machine may lack it. Then the deterministic checks
+    still run and the judge is skipped with one warning naming the fix.
+    """
+    if os.environ.get("GOLDEN_SET_JUDGE", "on").strip().lower() == "off":
+        return False
+    return _judge_missing() is None
+
+
+@functools.cache
+def _judge_missing() -> str | None:
+    """The judge-missing message, checked once per session; ``None`` if pulled."""
+    import httpx
+
+    from app.core.config import settings
+    from tests.eval.experiment_results import JUDGE_MODEL
+    from tests.eval.ollama_judge import judge_missing_message
+
+    url = f"{settings.ollama_base_url.rstrip('/')}/api/tags"
+    pulled = [m["name"] for m in httpx.get(url, timeout=10).json().get("models", [])]
+    message = judge_missing_message(JUDGE_MODEL, pulled)
+    if message:
+        warnings.warn(f"faithfulness judge skipped: {message}", stacklevel=2)
+    return message
 
 
 @pytest.mark.parametrize("case", REFUSAL_CASES, ids=lambda c: c["id"])

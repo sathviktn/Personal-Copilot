@@ -405,7 +405,7 @@ def model_sizes(data: dict) -> Dict[str, float]:
 
 
 def describe(model: str, sizes: Dict[str, float]) -> str:
-    """``qwen3:14b (~9.3 GB)``, or just the name when the size is unknown."""
+    """``qwen3.5:9b (~7.6 GB)``, or just the name when the size is unknown."""
     return f"{model} (~{sizes[model]} GB)" if model in sizes else model
 
 

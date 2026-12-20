@@ -2,9 +2,10 @@
 
 Pipeline position (docs/proactive-assistant.md §4): the Gmail sync (#73)
 decodes a message, the pre-filter (#75) keeps candidates, and this module
-asks ``qwen3:14b`` (via Ollama, temperature 0) for a structured fact, then
-lets the deterministic validators in :mod:`app.services.fact_validators`
-decide what is stored and with which confidence.
+asks the chat model (``LLM_MODEL``, via Ollama, temperature 0) for a
+structured fact, then lets the deterministic validators in
+:mod:`app.services.fact_validators` decide what is stored and with which
+confidence.
 
 Load-bearing decisions:
 

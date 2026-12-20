@@ -44,6 +44,16 @@ Wiring:
 - **Cold-start latency.** First request after Ollama boot pays the model-load cost (~5 s for qwen3:14b on M5). Subsequent requests are instant. Tests work around this by running ingestion (which warms the embedding model) before query tests.
 - **qwen3:14b's `/no_think` directive is model-specific.** Our system prompt opens with `/no_think` to suppress qwen's reasoning trace. Swapping to a non-qwen model means revisiting the prompt. Documented inline in `main.py`.
 
+## Note, 2026-12-20: default chat model is now `qwen3.5:9b` (#304)
+
+The decision above (local models through Ollama) stands. The generation model it names is no
+longer the default: since #304 a fresh install runs `qwen3.5:9b` (7.6 GB download, Ollama's MLX
+runner), chosen on the measurements in `docs/evaluation.md` ("Chat models (#291)" and "Default
+switched to qwen3.5:9b (#304)"). `qwen3:14b` remains supported with `LLM_MODEL=qwen3:14b` and is
+still the faithfulness judge of the eval tiers. The context and `/no_think` notes above were written
+for `qwen3:14b` and were not re-checked for `qwen3.5:9b`; what #291 did check is that, with Ollama's
+`think` option off (#155), neither model returns a thinking field or a think tag.
+
 ## Related
 - [ADR-001: pgvector](adr-001-pgvector.md) — the 768-dim vector column shape is set by this ADR's embedding choice
 - `backend/app/services/ingestion.py::get_embeddings` — the shared factory

@@ -80,5 +80,5 @@ jobs:
           CHUNK_SIZE: "400"
           CHUNK_OVERLAP: "50"
           EMBEDDING_MODEL: nomic-embed-text
-          LLM_MODEL: qwen3:14b
+          LLM_MODEL: qwen3.5:9b
         run: uv run pytest tests/ -v

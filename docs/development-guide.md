@@ -153,7 +153,7 @@ values the backend loaded (`llm_model`, `llm_num_ctx`).
 
 | Memory | `LLM_MODEL` | `LLM_NUM_CTX` | Download | Status |
 |---|---|---|---|---|
-| 24 GB or more | `qwen3:14b` | `8192` | ~9.3 GB | measured |
+| 24 GB or more | `qwen3.5:9b` | `8192` | ~7.6 GB | measured |
 | 16 GB | `qwen3:8b` | `8192` | ~5.2 GB | recommended, not yet measured |
 | 8 GB | `qwen3:4b` | `4096` | ~2.5 GB | recommended, not yet measured |
 
@@ -209,7 +209,7 @@ cd backend && uv run pytest -m eval tests/eval/test_golden_set.py -v --no-cov
 
 # Bill-extraction golden set (proactive layer, 30 synthetic emails).
 # Fast gates run by default with the rest of tests/eval (~4 s, no Ollama);
-# the real qwen3:14b tier is one LLM call per email, ~5 minutes, no Postgres needed.
+# the real-model tier is one LLM call per email (~2.5 minutes on qwen3.5:9b), no Postgres needed.
 # Latest recorded numbers: docs/proactive-assistant.md, "Evaluation results".
 cd backend && uv run pytest tests/eval -q
 cd backend && uv run pytest tests/eval/test_extraction_real.py -m eval -q
@@ -351,7 +351,7 @@ backend/
     models/       ORM (chunks, conversations, sources, email facts, reminders,
                   Gmail sync state) + Pydantic schemas
     migrations/   Alembic revisions, applied on startup
-  tests/          1,801 backend tests, plus tests/eval/ golden and injection
+  tests/          1,817 backend tests, plus tests/eval/ golden and injection
                   sets (pytest -m eval)
 frontend/
   src/            thin App shell + hooks/ (useChat, useHealth, …) + components/

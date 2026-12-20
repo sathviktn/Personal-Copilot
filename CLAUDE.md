@@ -39,7 +39,7 @@ Design: `docs/proactive-assistant.md`.
 | Embeddings | `nomic-embed-text` (v1.5, 768-dim) via Ollama | Free, local, private; `vector(768)` column is tied to this model |
 | Vector DB | PostgreSQL 16 + pgvector (`pgvector/pgvector:0.8.7-pg16`) | One DB for chunks, conversations, sources; full-text + vector in one place |
 | Migrations | Alembic (`app/migrations`, `upgrade head` on startup) | Versioned, reversible schema changes without wiping data (ADR-008) |
-| LLM | qwen3:14b via Ollama (local, free) | Instruction-following + reasoning at 24GB; $0 cost |
+| LLM | qwen3.5:9b via Ollama (local, free; default since #304, was qwen3:14b) | Matched or beat qwen3:14b on the 42-question golden set at ~2.5x the speed (#291); $0 cost |
 | MCP | Official MCP Python SDK (`mcp` 2.3, `MCPServer`), stdio transport only | Read-only tools for Claude Desktop / Claude Code over the existing services; no network listener (#172, `docs/mcp.md`) |
 | Testing | Pytest (+ pytest-asyncio, 90% coverage gate) + a small DeepEval golden set; Vitest + Testing Library on the frontend | TDD + lightweight LLM-as-judge eval |
 | Frontend | React 19 + TypeScript + Vite + Tailwind 4 | Production-grade; industry standard in AU |
@@ -160,7 +160,7 @@ personal-copilot/
 │   │       ├── answer_trace.py      ← one answer trace per question; passages as references; cascades with its conversation (#184)
 │   │       ├── ownership.py         ← UserOwnedMixin: user_confirmed_at / user_edited_at stamps on email_facts + reminders (#145)
 │   │       └── schemas.py           ← Pydantic request/response models
-│   └── tests/                       ← 1,801 backend tests (+ 98 `-m eval`); require_db / require_ollama skip-gates;
+│   └── tests/                       ← 1,817 backend tests (+ 98 `-m eval`); require_db / require_ollama skip-gates;
 │                                       tests/eval/ = two golden sets + one injection set. RAG: 42 cases over a 24-file
 │                                       synthetic corpus (golden_set.py, golden_corpus.py, answer_keywords.py) in three
 │                                       tiers: fast gate (default, no Ollama), retrieval metrics (`-m eval`, embeddings
@@ -249,7 +249,7 @@ All loaded from `.env` via Pydantic Settings in `backend/app/core/config.py`.
 
 ```env
 # LLM (all local — there is no OpenAI key anywhere in this project)
-LLM_MODEL=qwen3:14b
+LLM_MODEL=qwen3.5:9b        # default since #304; qwen3:14b stays the eval judge (tests/eval/experiment_results.JUDGE_MODEL)
 LLM_NUM_CTX=8192            # one context size for every qwen3 call; a per-call size reloads the model (#158)
 LLM_THINKING=false          # hidden reasoning for chat answers only; the chat's Thinking switch overrides it per
                             # question (#291). ~7x slower on qwen3:14b; qwen3.5:9b does not finish with it on
@@ -404,7 +404,7 @@ workspace/ docs
     → embed (nomic-embed-text, local Ollama)
     → store in pgvector with metadata (file_path, page_number, chunk_index, namespace, file_hash, timestamp)
     → query: embed question → cosine similarity → top-5 chunks (default; mode-dependent)
-    → grounded prompt → qwen3:14b via Ollama → answer + citations
+    → grounded prompt → qwen3.5:9b via Ollama → answer + citations
 ```
 
 ### Layer 2 — LLM Wiki (Phase 2, compile mode)
@@ -443,7 +443,7 @@ check ends the loop. Medium and High only. Each check is a round on its tier in 
 Gmail (gmail.readonly)
     → GmailSyncService (full sync 60 d, then history.list every 15 min; cursor in gmail_sync_state)
     → bill_prefilter (pure regex gate; recall-first)
-    → FactExtractor (qwen3:14b, JSON-schema output, email fenced as untrusted data)
+    → FactExtractor (chat model, qwen3.5:9b by default; JSON-schema output, email fenced as untrusted data)
     → fact_validators (evidence must be verbatim; compute stored high/low confidence)
     → email_facts → ReminderPlanner (dedupe key; remind_at 09:00 Melbourne the day before, stored UTC)
     → reminders → ReminderScheduler (60 s tick: scheduled/snoozed → due)
@@ -488,8 +488,8 @@ Cut deliberately (ADR-007): Terraform, Qdrant/BGE-M3 swap, ElevenLabs TTS
 (cloud TTS contradicts local-first; any future voice must be local-only).
 Kubernetes is not a phase — at most a small optional portfolio demo later.
 In progress: **M12 · Measured model choices** on `phase-9`: a committed experiment runner and one generated
-results table (#290), then chat models (#291), embedding models (#292) and chunk sizes (#293) compared on the
-42-question golden set, one configuration at a time.
+results table (#290), then chat models (#291) compared on the 42-question golden set, and `qwen3.5:9b` made the
+default (#304). Embedding models (#292) and chunk sizes (#293) are parked.
 Released: **v1.0.1 (2026-12-08): M11 · Public launch** on `phase-8`: sample documents and recorded demo clips
 (#279), the README rewrite with detail moved into `docs/` (#280), and the files a public repository is expected
 to have, with the internal working notes removed and the example person in fixtures made fictional (#281). No
@@ -516,7 +516,7 @@ The repository is still private; going public is a separate owner decision.
 ## How to Run (Quick Reference)
 
 Prerequisites: Docker, `uv`, Node 26 LTS (`frontend/.nvmrc`: CI reads it; a test keeps the Dockerfile's `node:` major in sync), Ollama on the host with `nomic-embed-text` and
-`qwen3:14b` pulled (or the smaller tier `make setup` recommends; `scripts/model_tiers.json`). Ollama always runs on the host, never in Compose.
+`qwen3.5:9b` pulled (or the smaller tier `make setup` recommends; `scripts/model_tiers.json`); the eval judge also needs `qwen3:14b`. Ollama always runs on the host, never in Compose.
 
 ```bash
 # First run on a new machine: checks prerequisites, recommends a model tier,
@@ -618,8 +618,13 @@ and the generated "Experiments" table in `docs/evaluation.md` (a fast test fails
 baseline rows (`qwen3:14b`, `nomic-embed-text`, 400 / 50; Fast, Medium, High). #291 adds a quiet-machine
 gate and a Load column, opt-in thinking (`LLM_THINKING`, a Thinking switch in the chat), and the chat-model
 comparison: `qwen3.5:9b` scored 41 / 41 / 42 of 42 against `qwen3:14b`'s 40 in every mode, about 2.5× faster,
-thinking on gained nothing (`docs/evaluation.md` "Chat models (#291)", `docs/choosing-a-model.md`). No default
-changed: that is the owner's call. #292 and #293 run one at a time on the owner's machine.
+thinking on gained nothing (`docs/evaluation.md` "Chat models (#291)", `docs/choosing-a-model.md`). #304 makes
+`qwen3.5:9b` the default for the 24 GB tier (owner decision); re-measured with it: injection set obeyed 0 / 0 / 2
+(was 1 / 1 / 2), bill extraction recall 0.92 (was 0.88) with no false reminders, wiki-compiled 41/42 as before;
+the judge stays `qwen3:14b`. Known limit, open owner decision: with `qwen3.5:9b` the Thinking switch often reasons
+for minutes without an answer. The embedding and chunk-size comparisons (#292, #293) are parked (owner decision,
+2026-12-20: no more long measurement runs for now). Local gate for #304: 1,817 backend tests (96.31% coverage,
+0 skipped with Ollama running), 575 Vitest tests, 20 Playwright tests.
 
 **M11 — Public launch: shipped as v1.0.1 (2026-12-08).** Sample documents in
 `examples/sample-documents/` and front-page clips recorded against the real app by `make demo-media` (#279);

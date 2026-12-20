@@ -6,21 +6,21 @@ speed, memory and download size. This page gives the measured numbers so you can
 that fits your machine. How the numbers were taken is in
 [evaluation.md](evaluation.md#chat-models-291-2026-12-12).
 
-| | `qwen3:14b` (the default) | `qwen3.5:9b` |
+| | `qwen3:14b` (the default until #304) | `qwen3.5:9b` (the default since #304) |
 |---|---|---|
 | Download | 9.3 GB | 7.6 GB |
 | Memory while answering (with the embedding model) | 10.7 GB, steady | 8.1 to 8.5 GB for one question; Ollama reported up to 13.7 GB by the end of a 42-question High run |
 | Correct answers, thinking off (Fast / Medium / High) | 40 / 40 / 40 of 42 | 41 / 41 / 42 of 42 |
 | Wrongly refused questions the documents answer | 1 | 1 |
 | Refused all 8 questions the documents cannot answer | yes | yes |
-| Median time to a full answer, Medium (quiet machine) | 6.6 s | 2.5 s |
-| Median time to the first word, Medium (quiet machine) | 4.8 s | 2.1 s |
+| Median time to a full answer, Medium (quiet machine) | 6.6 to 8.3 s across two runs | 2.5 s |
+| Median time to the first word, Medium (quiet machine) | 4.8 to 6.3 s across two runs | 2.1 s |
 | Works with thinking on | yes, about 7 times slower, no extra correct answers | no: it often reasons for minutes and gives no answer |
 
-On a 24 GB Mac either model fits. `qwen3.5:9b` answered about two and a half times faster and
+On a 24 GB Mac either model fits. `qwen3.5:9b` answered 1.5 to 3.3 times faster, depending on the mode, and
 got one or two more questions right. One or two questions in 42 is within the noise of a set this
 small (see "How far to trust this" below), so read the two as equally accurate on this test, with
-`qwen3.5:9b` clearly the faster. The default stays `qwen3:14b` until the owner decides otherwise.
+`qwen3.5:9b` clearly the faster. On this evidence the owner made `qwen3.5:9b` the default for 24 GB machines (#304, 2026-12-12). To stay on the old model, set `LLM_MODEL=qwen3:14b` in your env file and `ollama pull qwen3:14b`.
 
 ## What was tested
 
@@ -63,6 +63,11 @@ Thinking off, the way the app ships:
 | `qwen3.5:9b` | Medium | 41/42 | 0.98 | 2.5 s | 2.1 s | quiet |
 | `qwen3.5:9b` | High | 42/42 | 0.93 | 7.0 s | 2.8 s | quiet |
 
+These rows, and the thinking table below, are the #291 runs. Two rows were run again for #304 on
+the current citation rule, with the same scores: `qwen3:14b` Medium at 8.3 s (first word 6.3 s)
+and `qwen3.5:9b` Fast at 3.2 s (first word 2.7 s). The re-runs are in the generated table in
+[evaluation.md](evaluation.md#experiments-290).
+
 "Load" says whether other programs were using the processor while the questions were answered.
 Times from a busy machine are slower than the model really is: `qwen3:14b` in Fast mode should be
 faster than in Medium, and it was only on a quiet machine. Compare times only between quiet rows.
@@ -88,6 +93,12 @@ answer took about seven times longer. With `qwen3.5:9b`, thinking made answers w
 on one question was still reasoning when the 5-minute limit ended it. Asked alone, one simple
 question produced 3,000 tokens of reasoning in 204 seconds and no answer. Keep thinking off with
 `qwen3.5:9b`.
+
+**A known limit of the default.** Since `qwen3.5:9b` became the default (#304), the Thinking
+switch is still in the chat and still works the same way: nothing about it changed. Turning it on
+with the default model means a wait of minutes per question, and often no answer at the end. Leave
+it off, or set `LLM_MODEL=qwen3:14b` if you want thinking. Whether the chat should hide or disable
+the switch for models like this is an open decision, not yet made.
 
 ## Smaller machines
 

@@ -36,7 +36,7 @@ EXAMPLE_ENV_NAME = LOCAL_ENV_NAME + ".example"
 
 EXAMPLE_ENV_TEXT = (
     "# LLM\n"
-    "LLM_MODEL=qwen3:14b\n"
+    "LLM_MODEL=qwen3.5:9b\n"
     "LLM_PROVIDER=ollama\n"
     "LLM_NUM_CTX=8192            # one context size for every qwen3 call\n"
     "OLLAMA_BASE_URL=http://localhost:11434\n"
@@ -76,7 +76,7 @@ class FakeSystem:
         self.node_version = state.get("node_version", "v26.3.1")
         self.ollama_up = state.get("ollama_up", True)
         self.models = list(
-            state.get("models", ["qwen3:14b", "nomic-embed-text:latest"])  # type: ignore[call-overload]
+            state.get("models", ["qwen3.5:9b", "nomic-embed-text:latest"])  # type: ignore[call-overload]
         )
         self.memory_gb = state.get("memory_gb", 24)
         self.busy_ports = set(state.get("busy_ports", ()))  # type: ignore[call-overload]
@@ -230,8 +230,16 @@ def test_ready_machine_check_mode_is_all_green_and_exits_zero(repo: Path) -> Non
         ({"tools": {"docker", "uv", "node", "ollama"}}, "npm", "Node 26"),
         ({"tools": {"docker", "uv", "node", "npm"}}, "Ollama", "ollama.com/download"),
         ({"ollama_up": False}, "not reachable", "ollama serve"),
-        ({"models": ["nomic-embed-text:latest"]}, "qwen3:14b", "ollama pull qwen3:14b"),
-        ({"models": ["qwen3:14b"]}, "nomic-embed-text", "ollama pull nomic-embed-text"),
+        (
+            {"models": ["nomic-embed-text:latest"]},
+            "qwen3.5:9b",
+            "ollama pull qwen3.5:9b",
+        ),
+        (
+            {"models": ["qwen3.5:9b"]},
+            "nomic-embed-text",
+            "ollama pull nomic-embed-text",
+        ),
     ],
     ids=[
         "docker-missing",
@@ -277,7 +285,7 @@ def test_failed_model_pull_fails_setup(repo: Path) -> None:
     code, output, _ = _run(repo, models=["nomic-embed-text:latest"], pull_rc=1)
 
     assert code == 1, output
-    assert "ollama pull qwen3:14b" in output
+    assert "ollama pull qwen3.5:9b" in output
 
 
 # -- check-only mode changes nothing ----------------------------------------
@@ -302,7 +310,7 @@ def test_check_mode_reports_missing_models_without_pulling(repo: Path) -> None:
 
     assert code == 1
     assert _mutating_calls(fake) == []
-    assert "~9.3 GB" in output  # says how big the download would be
+    assert "~7.6 GB" in output  # says how big the download would be
 
 
 # -- setup mode -------------------------------------------------------------
@@ -315,10 +323,10 @@ def test_setup_on_fresh_clone_installs_and_prints_downloads_first(repo: Path) ->
     assert ["uv", "sync", "--locked"] in fake.calls
     assert ["npm", "ci"] in fake.calls
     pulls = [c[2] for c in fake.calls if c[:2] == ["ollama", "pull"]]
-    assert pulls == ["nomic-embed-text", "qwen3:14b"]
+    assert pulls == ["nomic-embed-text", "qwen3.5:9b"]
     # The download list is printed before the first pull starts.
     assert "Will download" in fake.output_at_pull[0]
-    assert "qwen3:14b (~9.3 GB)" in fake.output_at_pull[0]
+    assert "qwen3.5:9b (~7.6 GB)" in fake.output_at_pull[0]
     assert output.rstrip().splitlines()[-1].strip() == "Next: make compose-up"
 
 
@@ -353,7 +361,7 @@ def test_existing_env_file_is_left_untouched(repo: Path) -> None:
     # The configured model, not the tier's, is the one that must be present.
     assert not [c for c in fake.calls if c[:2] == ["ollama", "pull"]]
     assert "left unchanged" in output
-    assert "LLM_MODEL=qwen3:14b" in output  # the tier recommendation is shown
+    assert "LLM_MODEL=qwen3.5:9b" in output  # the tier recommendation is shown
 
 
 def test_new_env_file_gets_the_recommended_tier_settings(repo: Path) -> None:
@@ -376,7 +384,7 @@ def test_unknown_memory_warns_and_uses_the_measured_default(repo: Path) -> None:
 
     assert code == 0, output
     assert "[warn] Memory" in output
-    assert "LLM_MODEL=qwen3:14b" in output
+    assert "LLM_MODEL=qwen3.5:9b" in output
 
 
 def test_recommendation_prints_both_settings_and_measured_status(repo: Path) -> None:
@@ -394,9 +402,9 @@ def test_recommendation_prints_both_settings_and_measured_status(repo: Path) -> 
 @pytest.mark.parametrize(
     ("memory_gb", "model"),
     [
-        (64, "qwen3:14b"),
-        (24, "qwen3:14b"),
-        (23.0, "qwen3:14b"),  # Linux reports a little under the nominal size
+        (64, "qwen3.5:9b"),
+        (24, "qwen3.5:9b"),
+        (23.0, "qwen3.5:9b"),  # Linux reports a little under the nominal size
         (22.9, "qwen3:8b"),
         (16, "qwen3:8b"),
         (15.0, "qwen3:8b"),
@@ -404,7 +412,7 @@ def test_recommendation_prints_both_settings_and_measured_status(repo: Path) -> 
         (8, "qwen3:4b"),
         (7.0, "qwen3:4b"),
         (4, "qwen3:4b"),  # below every tier: smallest, with a warning
-        (None, "qwen3:14b"),  # unknown: the measured default
+        (None, "qwen3.5:9b"),  # unknown: the measured default
     ],
 )
 def test_select_tier_boundaries(memory_gb: float | None, model: str) -> None:
@@ -416,7 +424,7 @@ def test_below_smallest_tier_warns(repo: Path) -> None:
     _make_ready(repo)
 
     code, output, _ = _run(
-        repo, "--check", memory_gb=4, models=["nomic-embed-text:latest", "qwen3:14b"]
+        repo, "--check", memory_gb=4, models=["nomic-embed-text:latest", "qwen3.5:9b"]
     )
 
     assert "[warn] Memory" in output and "below" in output
@@ -440,6 +448,35 @@ def test_tier_data_is_consistent_with_config_defaults() -> None:
         assert tier["llm_num_ctx"] >= 2048  # config.py's lower bound
     mins = [t["min_memory_gb"] for t in data["tiers"]]
     assert mins == sorted(mins, reverse=True), "tiers must be largest first"
+
+
+def test_default_chat_model_is_the_measured_24gb_choice() -> None:
+    """#304: qwen3.5:9b is the default after the #291 comparison.
+
+    The config default, the 24 GB tier, the dev script's first-run hint and the
+    CI environment must all name the same model, so a fresh clone pulls the
+    model the app asks for.
+    """
+    from app.core.config import Settings
+
+    default = Settings.model_fields["llm_model"].default
+    assert default == "qwen3.5:9b"
+    tiers = json.loads(TIERS_FILE.read_text())["tiers"]
+    assert tiers[0]["llm_model"] == default
+    assert tiers[0]["download_gb"] == 7.6
+    dev_script = (REPO_ROOT / "scripts" / "dev-backend.sh").read_text()
+    assert f"ollama pull {default}" in dev_script
+    ci = (REPO_ROOT / ".github" / "workflows" / "ci-backend.yml").read_text()
+    assert f"LLM_MODEL: {default}" in ci
+
+
+def test_smaller_tiers_keep_their_unmeasured_recommendations() -> None:
+    """#304 changes the 24 GB tier only; nothing is claimed for unmeasured hardware."""
+    tiers = json.loads(TIERS_FILE.read_text())["tiers"]
+    assert [(t["llm_model"], t["status"]) for t in tiers[1:]] == [
+        ("qwen3:8b", "recommended, not yet measured"),
+        ("qwen3:4b", "recommended, not yet measured"),
+    ]
 
 
 def _assert_tier_table(doc: Path) -> None:

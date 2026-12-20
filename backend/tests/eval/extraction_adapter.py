@@ -1,7 +1,7 @@
 """Map golden-set fixtures onto the real extractor's input/output (#76).
 
 Shared by the fast stub tier (``test_extractor_fast.py``) and the real
-``qwen3:14b`` tier (``test_extraction_real.py``) so both feed the extractor
+real-model tier (``test_extraction_real.py``) so both feed the extractor
 exactly the same :class:`~app.services.fact_extractor.ExtractionInput` the
 Gmail sync (#73) will build from a ``GmailMessage``.
 """

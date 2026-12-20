@@ -116,6 +116,16 @@ async def _retrieval_report() -> dict:
     return rm.build_report(results, meta={})
 
 
+def _skip_unless_judge_pulled() -> None:
+    """Skip the run, before indexing, when the judge model is not pulled (#304)."""
+    from tests.eval.ollama_judge import judge_missing_message
+
+    pulled = [m["name"] for m in _ollama("/api/tags").get("models", [])]
+    message = judge_missing_message(er.JUDGE_MODEL, pulled)
+    if message:
+        pytest.skip(message)
+
+
 @pytest_asyncio.fixture(scope="session")
 async def experiment_index(require_db, require_ollama) -> dict:
     """Configuration checked, clean index built and scored, once per run."""
@@ -124,6 +134,8 @@ async def experiment_index(require_db, require_ollama) -> dict:
     config = _config()
     mismatches = settings_mismatches(config, settings)
     assert not mismatches, f"settings did not take the configuration: {mismatches}"
+    if _judge_on():
+        _skip_unless_judge_pulled()
     ingest_seconds = await _clean_index()
     report = await _retrieval_report()
     return {

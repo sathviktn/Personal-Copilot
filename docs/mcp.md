@@ -15,7 +15,7 @@ Three tools, all read-only:
 | Tool | Input | Returns |
 |---|---|---|
 | `search_documents` | `query`, optional `top_k` | The best passages of your documents: `file_path`, `page_number`, `chunk_index`, `score` (cosine similarity), `text`, `truncated`. Same hybrid search as the chat (pgvector + full-text, RRF), over your own files only (not generated wiki pages) |
-| `ask_documents` | `question`, optional `mode` (`fast`, `medium`, `high`) | `answer`, `refused`, `sources` (one per cited file), `trace_id`. The exact answer path of `POST /query`: wiki first, then raw passages, the local model (`qwen3:14b`), the strict refusal sentence when your documents don't hold the answer, and an answer trace |
+| `ask_documents` | `question`, optional `mode` (`fast`, `medium`, `high`) | `answer`, `refused`, `sources` (one per cited file), `trace_id`. The exact answer path of `POST /query`: wiki first, then raw passages, the local model (`qwen3.5:9b` by default), the strict refusal sentence when your documents don't hold the answer, and an answer trace |
 | `list_sources` | none | Your connected folders: label, path, status, document and passage counts (what `GET /sources` returns) |
 
 There is no tool that writes, ingests, deletes, reads files outside the index,

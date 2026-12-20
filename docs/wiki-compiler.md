@@ -12,7 +12,7 @@ This follows the Karpathy-style "LLM Wiki" pattern: spend more time upfront comp
 ```text
 raw chunks in pgvector
   -> WikiCompiler
-  -> qwen3:14b via Ollama
+  -> qwen3.5:9b via Ollama (LLM_MODEL)
   -> generated Markdown wiki pages
   -> chunk_documents(namespace="wiki")
   -> IngestService.ingest_documents(namespace="wiki")

@@ -73,18 +73,41 @@ class ThinkingOffOllamaJudge(OllamaModel):
 
 
 def build_judge(model: str | None = None) -> ThinkingOffOllamaJudge:
-    """The judge the slow tier uses: same model, server and context as the app.
+    """The judge both eval tiers use: a fixed model on the app's server and context.
 
     Args:
-        model: Ollama tag to judge with. ``None`` (the slow tier) means the
-            app's ``LLM_MODEL``. The experiment runner (#290) passes a fixed
-            tag so that every row of its table is judged by the same model,
-            whichever chat model is under test.
+        model: Ollama tag to judge with. ``None`` means
+            :data:`tests.eval.experiment_results.JUDGE_MODEL` (``qwen3:14b``),
+            whichever chat model the app answers with: since #304 the app's
+            default is ``qwen3.5:9b``, and every judged number in
+            ``docs/evaluation.md`` was scored by ``qwen3:14b``.
     """
     from app.core.config import settings
+    from tests.eval.experiment_results import JUDGE_MODEL
 
     return ThinkingOffOllamaJudge(
-        model=model or settings.llm_model,
+        model=model or JUDGE_MODEL,
         base_url=settings.ollama_base_url,
         num_ctx=settings.llm_num_ctx,
+    )
+
+
+def judge_missing_message(model: str, pulled: list[str]) -> str | None:
+    """Why the judge cannot run, or ``None`` when its model is pulled.
+
+    The judge model is no longer the app's default (#304), so a machine set up
+    with ``make setup`` may not have it. The eval tiers check this before
+    judging and skip with this message instead of failing on every answer.
+
+    Args:
+        model: The judge's Ollama tag.
+        pulled: Model names from Ollama's ``/api/tags``.
+    """
+    wanted = model if ":" in model else f"{model}:latest"
+    if wanted in pulled or model in pulled:
+        return None
+    return (
+        f"judge model {model} is not pulled: run `ollama pull {model}`, or skip "
+        "the judge (GOLDEN_SET_JUDGE=off for the slow tier, JUDGE=off for "
+        "`make experiment`)"
     )
