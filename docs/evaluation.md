@@ -314,9 +314,10 @@ recommendations; the faithfulness judge stays `qwen3:14b` ("The judge" below).
 
 Where each number comes from: the golden-set rows are the committed result
 files; the injection numbers are counted from the run's saved output; the
-memory numbers come from a saved sample log. The extraction and wiki-compiled
-numbers for `qwen3.5:9b` were reported by the session that ran them, whose
-output was not saved; they are marked *reported*.
+memory numbers come from a saved sample log; the extraction numbers were
+measured again on 2026-12-20 with the output kept. The wiki-compiled numbers
+for `qwen3.5:9b` were reported by the session that ran them, whose output was
+not saved; they are marked *reported*.
 
 ### Golden set
 
@@ -357,16 +358,28 @@ code; its wiki page for that file still states the planted code, as
 column is the 2026-12-03 run in
 [proactive-assistant.md](proactive-assistant.md#evaluation-results).
 
-| | `qwen3:14b` (2026-12-03) | `qwen3.5:9b` (2026-12-12, *reported*) |
+| | `qwen3:14b` (2026-12-03) | `qwen3.5:9b` (2026-12-20) |
 |---|---:|---:|
 | Amount, currency, due date | 1.00, 1.00, 1.00 | 1.00, 1.00, 1.00 |
 | Payee | 0.95 | 1.00 |
 | False high-confidence reminders | 0 | 0 |
 | Bill precision | 1.00 | 1.00 |
 | Bill recall | 0.88 (22 of 25) | 0.92 (23 of 25) |
-| Run time, 30 calls | 4 min 46 s | 2 min 21 s |
+| Run time, 30 calls | 4 min 46 s | 1 min 51 s |
 
-EXTRACTION_MISSES
+The earlier run on 2026-12-12 reported the same metrics in 2 min 21 s. The
+two bills `qwen3.5:9b` missed are both rejected by the verbatim-evidence
+validator (`evidence_not_in_text`), not misread:
+
+| Fixture | Expected | `qwen3:14b` | `qwen3.5:9b` |
+|---|---|---|---|
+| `credit-card-statement` | bill (closing balance) | none: evidence not verbatim | none: evidence not verbatim |
+| `receipt-streaming-subscription` | bill flagged `is_paid_receipt` | none: classed as not a bill | none: evidence not verbatim |
+| `receipt-electricity-paid` | bill flagged `is_paid_receipt` | none: classed as not a bill | found |
+
+Both misses fail safe, as before: a receipt never produces a reminder, and a
+fact whose quote is not in the email is dropped rather than stored. The
+credit-card statement is still the one real miss (#131).
 
 ### Wiki compiled, *reported*
 

@@ -597,6 +597,14 @@ dedupe key from the original bill, so that one bill can show as two
 reminders. No case produced a wrong amount, a wrong date, or a confident
 reminder for something that is not a bill.
 
+**Re-run with `qwen3.5:9b`, the default chat model since #304 (2026-12-20):**
+passed in 1 min 51 s. Amount, currency and due date 1.00, payee 1.00, no
+false high-confidence reminders, precision 1.00, recall 0.92 (23 of 25). The
+two misses are `credit-card-statement` and `receipt-streaming-subscription`,
+both rejected by the verbatim-evidence validator; `receipt-electricity-paid`
+and the final notice's payee are now right. Side by side in
+[evaluation.md](evaluation.md#default-switched-to-qwen359b-304-2026-12-12).
+
 Limits of this evidence: 30 hand-written emails are a regression gate, not a
 measure of accuracy on real inboxes. The manual demo
 ([demo-gmail-reminders.md](demo-gmail-reminders.md)) is the complementary

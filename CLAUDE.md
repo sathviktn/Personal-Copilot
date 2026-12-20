@@ -160,7 +160,7 @@ personal-copilot/
 │   │       ├── answer_trace.py      ← one answer trace per question; passages as references; cascades with its conversation (#184)
 │   │       ├── ownership.py         ← UserOwnedMixin: user_confirmed_at / user_edited_at stamps on email_facts + reminders (#145)
 │   │       └── schemas.py           ← Pydantic request/response models
-│   └── tests/                       ← 1,801 backend tests (+ 98 `-m eval`); require_db / require_ollama skip-gates;
+│   └── tests/                       ← 1,817 backend tests (+ 98 `-m eval`); require_db / require_ollama skip-gates;
 │                                       tests/eval/ = two golden sets + one injection set. RAG: 42 cases over a 24-file
 │                                       synthetic corpus (golden_set.py, golden_corpus.py, answer_keywords.py) in three
 │                                       tiers: fast gate (default, no Ollama), retrieval metrics (`-m eval`, embeddings
@@ -488,8 +488,8 @@ Cut deliberately (ADR-007): Terraform, Qdrant/BGE-M3 swap, ElevenLabs TTS
 (cloud TTS contradicts local-first; any future voice must be local-only).
 Kubernetes is not a phase — at most a small optional portfolio demo later.
 In progress: **M12 · Measured model choices** on `phase-9`: a committed experiment runner and one generated
-results table (#290), then chat models (#291), embedding models (#292) and chunk sizes (#293) compared on the
-42-question golden set, one configuration at a time.
+results table (#290), then chat models (#291) compared on the 42-question golden set, and `qwen3.5:9b` made the
+default (#304). Embedding models (#292) and chunk sizes (#293) are parked.
 Released: **v1.0.1 (2026-12-08): M11 · Public launch** on `phase-8`: sample documents and recorded demo clips
 (#279), the README rewrite with detail moved into `docs/` (#280), and the files a public repository is expected
 to have, with the internal working notes removed and the example person in fixtures made fictional (#281). No
@@ -618,8 +618,13 @@ and the generated "Experiments" table in `docs/evaluation.md` (a fast test fails
 baseline rows (`qwen3:14b`, `nomic-embed-text`, 400 / 50; Fast, Medium, High). #291 adds a quiet-machine
 gate and a Load column, opt-in thinking (`LLM_THINKING`, a Thinking switch in the chat), and the chat-model
 comparison: `qwen3.5:9b` scored 41 / 41 / 42 of 42 against `qwen3:14b`'s 40 in every mode, about 2.5× faster,
-thinking on gained nothing (`docs/evaluation.md` "Chat models (#291)", `docs/choosing-a-model.md`). No default
-changed: that is the owner's call. #292 and #293 run one at a time on the owner's machine.
+thinking on gained nothing (`docs/evaluation.md` "Chat models (#291)", `docs/choosing-a-model.md`). #304 makes
+`qwen3.5:9b` the default for the 24 GB tier (owner decision); re-measured with it: injection set obeyed 0 / 0 / 2
+(was 1 / 1 / 2), bill extraction recall 0.92 (was 0.88) with no false reminders, wiki-compiled 41/42 as before;
+the judge stays `qwen3:14b`. Known limit, open owner decision: with `qwen3.5:9b` the Thinking switch often reasons
+for minutes without an answer. The embedding and chunk-size comparisons (#292, #293) are parked (owner decision,
+2026-12-20: no more long measurement runs for now). Local gate for #304: 1,817 backend tests (96.31% coverage,
+0 skipped with Ollama running), 575 Vitest tests, 20 Playwright tests.
 
 **M11 — Public launch: shipped as v1.0.1 (2026-12-08).** Sample documents in
 `examples/sample-documents/` and front-page clips recorded against the real app by `make demo-media` (#279);
