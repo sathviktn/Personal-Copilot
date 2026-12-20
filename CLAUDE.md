@@ -252,9 +252,11 @@ All loaded from `.env` via Pydantic Settings in `backend/app/core/config.py`.
 
 ```env
 # LLM (all local — there is no OpenAI key anywhere in this project)
-LLM_PROVIDER=ollama         # ollama | openai_compatible (ADR-011, #308); any other value stops startup
-LLM_BASE_URL=               # chat server address; empty with ollama = OLLAMA_BASE_URL. Local hosts only
-                            # (localhost, 127.0.0.1, [::1], host.docker.internal): cloud is not available yet
+# Chat-model server (ADR-011, #308): ollama | openai_compatible; any other value stops startup
+LLM_PROVIDER=ollama
+# Its address; empty with ollama = OLLAMA_BASE_URL. Local hosts only (localhost, 127.0.0.1,
+# [::1], host.docker.internal): any other host stops startup, cloud is not available yet
+LLM_BASE_URL=
 LLM_MODEL=qwen3.5:9b        # default since #304; qwen3:14b stays the eval judge (tests/eval/experiment_results.JUDGE_MODEL)
 LLM_NUM_CTX=8192            # one context size for every qwen3 call; a per-call size reloads the model (#158)
 LLM_THINKING=false          # hidden reasoning for chat answers only; the chat's Thinking switch overrides it per

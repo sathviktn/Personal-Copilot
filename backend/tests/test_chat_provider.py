@@ -223,14 +223,14 @@ async def test_ainvoke_shim_uses_the_schema_bound_at_build() -> None:
 
 @pytest.mark.parametrize("status", [401, 403])
 async def test_refused_key_raises_auth_refused(status: int) -> None:
-    server = _Recorder(lambda _r: httpx.Response(status, text="secret prompt echo"))
+    server = _Recorder(lambda _r: httpx.Response(status, text="echoed prompt"))
     model = _provider(server).chat_model(temperature=0, thinking=False)
 
     with pytest.raises(ChatAuthRefused) as caught:
         await model.answer(MESSAGES)
 
     assert caught.value.status == status
-    assert "secret prompt echo" not in str(caught.value)  # never the body (#254)
+    assert "echoed prompt" not in str(caught.value)  # never the body (#254)
 
 
 async def test_missing_model_raises_model_not_found() -> None:

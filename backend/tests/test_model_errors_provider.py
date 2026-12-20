@@ -16,7 +16,7 @@ from app.services.chat_provider import (
     ChatServerUnavailable,
 )
 from app.services.model_errors import (
-    CHAT_SERVER_REFUSED_KEY,
+    CHAT_SERVER_REFUSED_AUTH,
     CHAT_SERVER_UNAVAILABLE,
     MODEL_UNAVAILABLE,
     failure_message,
@@ -34,8 +34,8 @@ def openai_style(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_refused_key(status: int) -> None:
     exc = ChatAuthRefused("refused", status)
 
-    assert failure_message(exc) == CHAT_SERVER_REFUSED_KEY
-    assert "refused the API key" in CHAT_SERVER_REFUSED_KEY
+    assert failure_message(exc) == CHAT_SERVER_REFUSED_AUTH
+    assert "refused the API key" in CHAT_SERVER_REFUSED_AUTH
 
 
 def test_missing_model_names_it_without_an_ollama_command() -> None:

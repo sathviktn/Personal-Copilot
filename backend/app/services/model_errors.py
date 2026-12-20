@@ -29,7 +29,7 @@ MODEL_UNAVAILABLE = (
     "Please ensure Ollama is running."
 )
 #: An OpenAI-style chat server answered 401 or 403 (ADR-011).
-CHAT_SERVER_REFUSED_KEY = (
+CHAT_SERVER_REFUSED_AUTH = (
     "The chat model server refused the API key. Check the key it expects, "
     "then ask again."
 )
@@ -46,7 +46,7 @@ OLLAMA_MODEL_NOT_FOUND = 404
 def _chat_server_message(exc: ChatProviderError) -> str:
     """The sentence for one of the OpenAI-style adapter's typed errors."""
     if isinstance(exc, ChatAuthRefused):
-        return CHAT_SERVER_REFUSED_KEY
+        return CHAT_SERVER_REFUSED_AUTH
     if isinstance(exc, ChatModelNotFound):
         return (
             f"The chat model server has no model named {exc.model}. Load it "
