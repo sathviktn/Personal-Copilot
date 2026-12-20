@@ -122,9 +122,12 @@ personal-copilot/
 │   │   │   ├── retrieval.py         ← namespace-aware pgvector cosine search
 │   │   │   ├── citations.py         ← chunks → one citation per file, further files cited only when they hold a fact the answer states (bare years excluded), score margin when the answer states none, wiki → original path (#157, #234, #284)
 │   │   │   ├── rag_service.py       ← wiki-first routing + refusal contract; query() and stream() share one tier walk (and one trace, #184); production_rag_service() = the one wiring for /query, its stream and MCP (#255)
-│   │   │   ├── chat_model.py        ← local_chat_model(): the only ChatOllama construction; reasoning=False + LLM_NUM_CTX for every call (#155, #158, #255);
-│   │   │   │                           answer_thinking(): opt-in thinking for chat answers only (LLM_THINKING or the request's `thinking`, #291)
-│   │   │   ├── model_errors.py      ← failure_message(): model failure → what the user should do; shared by /query and MCP (#204, #255)
+│   │   │   ├── chat_model.py        ← local_chat_model(): the one entry point, calls the active provider; reasoning=False + LLM_NUM_CTX on Ollama (#155, #158, #255);
+│   │   │   │                           answer_thinking(): opt-in thinking for chat answers only (LLM_THINKING or the request's `thinking`, #291);
+│   │   │   │                           require_json_replies(): the capability check of the agentic check, contextual retrieval and bill extraction (#308)
+│   │   │   ├── chat_provider.py     ← ADR-011 (#308): ChatModel/ChatProvider interface, capabilities, OllamaProvider (the only ChatOllama construction)
+│   │   │   │                           and OpenAICompatibleProvider (plain httpx: /chat/completions, SSE stream, /models; no redirects; bodies never logged)
+│   │   │   ├── model_errors.py      ← failure_message(): model failure → what the user should do; Ollama pull hint or the OpenAI-style server's refused key / missing model / not answering; shared by /query and MCP (#204, #255, #308)
 │   │   │   ├── agentic_retrieval.py ← #171 loop pieces: structured sufficiency check, round/time budget, query cleaning, context merge; off by default
 │   │   │   ├── prompt_fence.py      ← <context>/<document>/<conversation> fencing shared by the answer and the agentic check (#27, #171); tag_escaper() also used by chunk_context + fact_extractor (#255)
 │   │   │   ├── answer_trace.py      ← in-memory TraceRecorder: exclusive stage timings, tiers, passage references, outcome (#184)
@@ -160,7 +163,7 @@ personal-copilot/
 │   │       ├── answer_trace.py      ← one answer trace per question; passages as references; cascades with its conversation (#184)
 │   │       ├── ownership.py         ← UserOwnedMixin: user_confirmed_at / user_edited_at stamps on email_facts + reminders (#145)
 │   │       └── schemas.py           ← Pydantic request/response models
-│   └── tests/                       ← 1,817 backend tests (+ 98 `-m eval`); require_db / require_ollama skip-gates;
+│   └── tests/                       ← 1,911 backend tests (+ 98 `-m eval`); require_db / require_ollama skip-gates;
 │                                       tests/eval/ = two golden sets + one injection set. RAG: 42 cases over a 24-file
 │                                       synthetic corpus (golden_set.py, golden_corpus.py, answer_keywords.py) in three
 │                                       tiers: fast gate (default, no Ollama), retrieval metrics (`-m eval`, embeddings
@@ -214,7 +217,7 @@ personal-copilot/
 │       ├── firstRunDisplay.ts       ← pure helpers for FirstRunGuide (readiness rows + fix commands from /health, example prompts)
 │       ├── adminDisplay.ts          ← pure helpers for the admin page (probe wording, action copy, raw↔wiki pairing, tier walk)
 │       ├── statusDisplay.ts         ← pure helpers for StatusBar; conversationState.ts ← pure chat-state helpers shared by the shell and tests
-│       ├── *.test.ts(x)             ← 575 Vitest tests (Testing Library), colocated with source
+│       ├── *.test.ts(x)             ← 580 Vitest tests (Testing Library), colocated with source
 │       └── api/client.ts            ← typed fetch wrapper; api/queryStream.ts reads the SSE answer stream (#167); api/admin.ts is the only module that may name an /admin route (#185)
 │   └── e2e/                         ← 20 Playwright tests in 7 specs against a fake backend (fakeBackend.ts, page.route); frontend/README.md lists them
 │   └── demo/                        ← clips.demo.ts + clip.ts: the Playwright spec `make demo-media` runs against the real app (playwright.demo.config.ts; never in CI; #279)
@@ -249,6 +252,11 @@ All loaded from `.env` via Pydantic Settings in `backend/app/core/config.py`.
 
 ```env
 # LLM (all local — there is no OpenAI key anywhere in this project)
+# Chat-model server (ADR-011, #308): ollama | openai_compatible; any other value stops startup
+LLM_PROVIDER=ollama
+# Its address; empty with ollama = OLLAMA_BASE_URL. Local hosts only (localhost, 127.0.0.1,
+# [::1], host.docker.internal): any other host stops startup, cloud is not available yet
+LLM_BASE_URL=
 LLM_MODEL=qwen3.5:9b        # default since #304; qwen3:14b stays the eval judge (tests/eval/experiment_results.JUDGE_MODEL)
 LLM_NUM_CTX=8192            # one context size for every qwen3 call; a per-call size reloads the model (#158)
 LLM_THINKING=false          # hidden reasoning for chat answers only; the chat's Thinking switch overrides it per
@@ -625,6 +633,14 @@ the judge stays `qwen3:14b`. Known limit, open owner decision: with `qwen3.5:9b`
 for minutes without an answer. The embedding and chunk-size comparisons (#292, #293) are parked (owner decision,
 2026-12-20: no more long measurement runs for now). Local gate for #304: 1,817 backend tests (96.31% coverage,
 0 skipped with Ollama running), 575 Vitest tests, 20 Playwright tests.
+
+**M14 — Bring your own model: in progress on `phase-9`** ([ADR-011](docs/adr/adr-011-bring-your-own-model.md),
+accepted 2026-12-20; built in three issues). Step (a), #308: `chat_provider.py` with the chat-model interface,
+the Ollama adapter (unchanged call, pinned by a keyword-argument snapshot) and an OpenAI-style adapter over
+plain `httpx`; `LLM_PROVIDER` / `LLM_BASE_URL`, local addresses only; `/health` `chat` object and the first-run
+row. Fast run with `qwen35-9b` after the change: 41/42, same miss as the recorded row. Local gate: 1,911 backend
+tests (96.41% coverage, 0 skipped), 580 Vitest tests, 20 Playwright tests. Next: #309 (in-app settings and key
+storage, merged by the owner), then #310 (cloud opt-in).
 
 **M11 — Public launch: shipped as v1.0.1 (2026-12-08).** Sample documents in
 `examples/sample-documents/` and front-page clips recorded against the real app by `make demo-media` (#279);

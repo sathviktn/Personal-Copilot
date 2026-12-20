@@ -35,6 +35,7 @@ decisions:
 """
 
 import asyncio
+import logging
 import re
 import time
 from collections.abc import Callable
@@ -45,8 +46,15 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from pydantic import BaseModel
 
 from app.core.config import settings
-from app.services.chat_model import local_chat_model
+from app.services.chat_model import (
+    CHECK_NEEDS_JSON,
+    local_chat_model,
+    require_json_replies,
+)
+from app.services.chat_provider import JsonRepliesUnsupported
 from app.services.prompt_fence import context_block, conversation_context_prompt
+
+logger = logging.getLogger(__name__)
 
 #: Longest rewritten query kept, in characters.
 MAX_QUERY_CHARS: Final = 300
@@ -100,7 +108,29 @@ def loop_enabled(mode: str) -> bool:
         settings.agentic_retrieval_enabled
         and mode in settings.agentic_retrieval_modes
         and settings.agentic_max_rounds > 1
+        and _json_replies_available()
     )
+
+
+_skip_logged = False
+
+
+def _json_replies_available() -> bool:
+    """Whether the chat server can give the check its fixed reply shape.
+
+    When it cannot (ADR-011 D10), the "search again" step is skipped and
+    the answer is written from the first search, as with the loop off. One
+    log line per process says why, not one per question.
+    """
+    global _skip_logged
+    try:
+        require_json_replies(CHECK_NEEDS_JSON)
+    except JsonRepliesUnsupported as exc:
+        if not _skip_logged:
+            logger.warning("%s", exc)
+            _skip_logged = True
+        return False
+    return True
 
 
 class RoundBudget:
@@ -244,7 +274,12 @@ class OllamaSufficiencyJudge:
         docs: list[Document],
         conversation_context: str | None = None,
     ) -> Verdict:
-        """Ask ``LLM_MODEL`` for a :class:`Verdict` with the chat settings."""
+        """Ask ``LLM_MODEL`` for a :class:`Verdict` with the chat settings.
+
+        Raises :class:`JsonRepliesUnsupported` before any request when the
+        chat server cannot promise the verdict's JSON shape (ADR-011 D10).
+        """
+        require_json_replies(CHECK_NEEDS_JSON)
         llm = local_chat_model(
             json_schema=CHECK_JSON_SCHEMA, chat_model=self.chat_model
         )

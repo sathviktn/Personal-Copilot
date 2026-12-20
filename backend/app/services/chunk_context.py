@@ -45,7 +45,12 @@ from typing import Final, Protocol
 from langchain_core.messages import HumanMessage, SystemMessage
 from pydantic import BaseModel
 
-from app.services.chat_model import local_chat_model
+from app.services.chat_model import (
+    CONTEXT_NEEDS_JSON,
+    local_chat_model,
+    require_json_replies,
+)
+from app.services.chat_provider import JsonRepliesUnsupported
 from app.services.prompt_fence import tag_escaper
 
 logger = logging.getLogger(__name__)
@@ -146,7 +151,12 @@ class OllamaContextLLM:
     """Schema-constrained, deterministic call to the local chat model."""
 
     async def generate(self, system: str, user: str) -> str:
-        """Call ``settings.llm_model`` with the shared context size, thinking off."""
+        """Call ``settings.llm_model`` with the shared context size, thinking off.
+
+        Raises :class:`JsonRepliesUnsupported` before any request when the
+        chat server cannot promise the JSON shape (ADR-011 D10).
+        """
+        require_json_replies(CONTEXT_NEEDS_JSON)
         llm = local_chat_model(json_schema=CONTEXT_JSON_SCHEMA)
         response = await llm.ainvoke(
             [SystemMessage(content=system), HumanMessage(content=user)]
@@ -195,6 +205,10 @@ async def situate_chunks(
         for start in range(0, len(passages), BATCH_SIZE):
             batch = passages[start : start + BATCH_SIZE]
             lines.extend(await _situate_batch(file_path, document_text, batch, llm))
+    except JsonRepliesUnsupported as exc:
+        # Our own sentence (ADR-011): no document text, so it is logged whole.
+        logger.warning("%s: %s", file_path, exc)
+        return [None] * len(passages)
     except Exception as exc:  # noqa: BLE001 - timeout, bad reply, or client error
         # Every failure means "plain chunks", never a failed ingest. Log the
         # path and the error type only: the reply may echo document text.

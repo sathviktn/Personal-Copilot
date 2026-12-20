@@ -16,6 +16,8 @@ and the development guide in the front-page rewrite (#280).
 | `DATABASE_URL` | `postgresql://copilot:copilot@localhost:5432/copilot` | Async driver coerced at runtime |
 | `OLLAMA_BASE_URL` | `http://127.0.0.1:11434` | Where Ollama serves |
 | `EMBEDDING_MODEL` | `nomic-embed-text` | 768-dim; must match across ingest + query |
+| `LLM_PROVIDER` | `ollama` | Which kind of server answers chat calls: `ollama`, or `openai_compatible` for a server that speaks the OpenAI-style chat protocol (LM Studio, llama.cpp's server, vLLM). Any other value stops startup. Embeddings always stay on Ollama ([ADR-011](adr/adr-011-bring-your-own-model.md)) |
+| `LLM_BASE_URL` | *(empty → `OLLAMA_BASE_URL`)* | Address of the chat server, for example `http://127.0.0.1:1234/v1`; required with `openai_compatible`. Only `localhost`, `127.0.0.1`, `[::1]` or `host.docker.internal`: any other host stops startup, because cloud chat models are not available yet. With an OpenAI-style server, JSON-schema replies are treated as unsupported for now, so the agentic check is skipped, contextual retrieval indexes plain passages, and bill reading refuses; nothing about answer quality is measured for other servers |
 | `LLM_MODEL` | `qwen3.5:9b` | Chat model; `make setup` recommends one for your memory ([model tiers](development-guide.md#model-tiers)); measured alternatives in [choosing-a-model.md](choosing-a-model.md) |
 | `LLM_THINKING` | `false` | Hidden reasoning before each chat answer; the chat's Thinking switch overrides it per question. About 7 times slower with `qwen3:14b`. With `qwen3.5:9b`, the default, thinking often runs for minutes without an answer: leave it off (the switch is still shown; [choosing-a-model.md](choosing-a-model.md#thinking)) |
 | `LLM_NUM_CTX` | `8192` | One context size for every chat-model call; lower on small machines |
@@ -46,6 +48,7 @@ and the development guide in the front-page rewrite (#280).
 | `ollama_base_url` | `http://localhost:11434` | Local Ollama daemon — **minimum version 0.23** (tested; check with `ollama --version` or `ollama_version` in `GET /health`) |
 | `embed_model` | `nomic-embed-text` | Pulled via `ollama pull nomic-embed-text` (768-dim) |
 | `llm_model` | `qwen3.5:9b` | Pulled via `ollama pull qwen3.5:9b` (default since #304; set `LLM_MODEL=qwen3:14b` to keep the old one). A reasoning model: every call site passes `reasoning=False` (Ollama's `think` parameter) so it answers directly; the `/no_think` prompt marker alone is ignored by current Ollama and costs ~20 s per answer (#155) |
+| `llm_provider` / `llm_base_url` | `ollama` / empty | ADR-011 (#308). `chat_base_url` is the address chat calls use (`llm_base_url`, else `ollama_base_url`); a non-local `llm_base_url` fails validation, so the API and the MCP server stop at startup. Only `chat_provider.py` talks to that address |
 | `llm_num_ctx` | `8192` | One context size for every chat-model call (#158); the model tiers above lower it on small machines |
 | `postgres_dsn` | `postgresql://copilot:copilot@localhost:5432/copilot` | Docker-compose default |
 | `hybrid_search_enabled` | `true` | Fuse pgvector + Postgres full-text rankings with RRF |

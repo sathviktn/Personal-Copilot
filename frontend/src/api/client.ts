@@ -44,6 +44,19 @@ export interface ModelStatus {
   present: boolean | null;
 }
 
+/**
+ * Which server answers chat calls (ADR-011, #308). `model_present` is `null`
+ * when the server could not be asked or lists no models. Never a key or a
+ * local address; `host` names a cloud provider only (not available yet).
+ */
+export interface ChatStatus {
+  provider: "ollama" | "openai_compatible";
+  is_local: boolean;
+  host: string | null;
+  model: string;
+  model_present: boolean | null;
+}
+
 /** Response body of `GET /health`. */
 export interface HealthResponse {
   /** Always "ok" if the API process is running. */
@@ -73,6 +86,11 @@ export interface HealthResponse {
    * Optional so an older backend without the field still type-checks.
    */
   models?: ModelStatus[];
+  /**
+   * The chat model's provider (ADR-011). Optional so an older backend, or
+   * the e2e fake, still type-checks; absent means Ollama, as before.
+   */
+  chat?: ChatStatus | null;
   /**
    * Which optional integrations the backend has switched on (#256). The shell
    * makes no `/gmail/*`, `/reminders` or `/google-drive/*` request while the

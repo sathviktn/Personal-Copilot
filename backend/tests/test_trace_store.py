@@ -35,7 +35,7 @@ from app.services.trace_store import TracePruner, TraceWriter, prune_traces
 
 # monkeypatch targets: the production wiring builds these (#255).
 RETRIEVAL_TARGET = "app.services.rag_service.RetrievalService"
-CHAT_MODEL_TARGET = "app.services.chat_model.ChatOllama"
+CHAT_MODEL_TARGET = "app.services.chat_provider.ChatOllama"
 
 
 UTC = timezone.utc

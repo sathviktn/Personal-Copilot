@@ -29,6 +29,7 @@ import tomllib
 from datetime import time
 from pathlib import Path
 from typing import Literal, Self
+from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import AliasChoices, Field, field_validator, model_validator
@@ -37,6 +38,32 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 #: Chat modes the agentic retrieval loop may run in (#171); never ``fast``.
 AgenticMode = Literal["medium", "high"]
 AGENTIC_MODES: tuple[AgenticMode, ...] = ("medium", "high")
+
+#: Kinds of chat-model server the app can talk to (ADR-011).
+LlmProvider = Literal["ollama", "openai_compatible"]
+LLM_PROVIDERS: tuple[LlmProvider, ...] = ("ollama", "openai_compatible")
+
+#: Host names that count as "this computer" for a chat-model address
+#: (ADR-011, "What counts as local"). ``host.docker.internal`` is how the
+#: Compose stack reaches the host. Another computer on the home network is
+#: *not* local: passages would cross the network (resolved question 2).
+LOCAL_CHAT_HOSTS: frozenset[str] = frozenset(
+    {"localhost", "127.0.0.1", "::1", "host.docker.internal"}
+)
+
+
+def is_local_address(url: str) -> bool:
+    """Whether ``url``'s host is one of :data:`LOCAL_CHAT_HOSTS`.
+
+    ``urlsplit`` lowercases the host and strips IPv6 brackets, so
+    ``http://[::1]:1234`` and ``http://LOCALHOST`` both match. Anything that
+    does not parse to a host (``not a url``) is not local.
+    """
+    try:
+        host = urlsplit(url.strip()).hostname
+    except ValueError:  # e.g. an unbalanced IPv6 bracket
+        return False
+    return host in LOCAL_CHAT_HOSTS
 
 
 def _read_project_version() -> str:
@@ -285,6 +312,25 @@ class Settings(BaseSettings):
     llm_model: str = Field(
         default="qwen3.5:9b",
         validation_alias=AliasChoices("LLM_MODEL", "llm_model"),
+    )
+
+    # Which kind of server answers chat calls (ADR-011, #308). ``ollama``
+    # keeps every call exactly as before; ``openai_compatible`` speaks the
+    # OpenAI-style chat protocol (LM Studio, llama.cpp's server, vLLM).
+    # Strict: any other value stops startup, so an old ``LLM_PROVIDER=openai``
+    # line never quietly picks a provider. Embeddings stay on Ollama always.
+    llm_provider: LlmProvider = Field(
+        default="ollama",
+        validation_alias=AliasChoices("LLM_PROVIDER", "llm_provider"),
+    )
+
+    # Address of the chat-model server. Empty with ``ollama`` means
+    # ``OLLAMA_BASE_URL``; ``openai_compatible`` needs one (for example
+    # ``http://127.0.0.1:1234/v1``). Local hosts only until ADR-011 step (c)
+    # adds the cloud opt-in: anything else stops startup.
+    llm_base_url: str = Field(
+        default="",
+        validation_alias=AliasChoices("LLM_BASE_URL", "llm_base_url"),
     )
 
     # Hidden model "thinking" for chat answers (#291). Off by default: it
@@ -574,6 +620,18 @@ class Settings(BaseSettings):
         """Accept ``debug`` / `` Info `` the way the logging module spells them."""
         return value.strip().upper() if isinstance(value, str) else value
 
+    @field_validator("llm_provider", mode="before")
+    @classmethod
+    def _validate_llm_provider(cls, value: object) -> object:
+        """Fail at startup on any provider but the two, naming both (ADR-011)."""
+        chosen = value.strip().lower() if isinstance(value, str) else value
+        if chosen not in LLM_PROVIDERS:
+            raise ValueError(
+                f"LLM_PROVIDER={value!r} is not supported: use "
+                + " or ".join(LLM_PROVIDERS)
+            )
+        return chosen
+
     @field_validator("reminder_timezone")
     @classmethod
     def _validate_reminder_timezone(cls, value: str) -> str:
@@ -590,6 +648,31 @@ class Settings(BaseSettings):
         if self.chunk_overlap >= self.chunk_size:
             raise ValueError("chunk_overlap must be smaller than chunk_size")
         return self
+
+    @model_validator(mode="after")
+    def _validate_chat_address(self) -> Self:
+        """Refuse a chat-model address off this computer (ADR-011 step a).
+
+        Only ``LLM_BASE_URL`` is checked: ``OLLAMA_BASE_URL`` keeps working
+        as before (the Ollama path does not change in step a).
+        """
+        if self.llm_provider == "openai_compatible" and not self.llm_base_url:
+            raise ValueError(
+                "LLM_PROVIDER=openai_compatible needs LLM_BASE_URL, the "
+                "server's address (for example http://127.0.0.1:1234/v1)"
+            )
+        if self.llm_base_url and not is_local_address(self.llm_base_url):
+            raise ValueError(
+                f"LLM_BASE_URL={self.llm_base_url!r} is not on this computer; "
+                "cloud chat models are not available yet. Use localhost, "
+                "127.0.0.1, [::1] or host.docker.internal."
+            )
+        return self
+
+    @property
+    def chat_base_url(self) -> str:
+        """Where chat calls go: ``LLM_BASE_URL``, else ``OLLAMA_BASE_URL``."""
+        return self.llm_base_url or self.ollama_base_url
 
 
 # Module-level singleton. Importing ``settings`` from anywhere in the app

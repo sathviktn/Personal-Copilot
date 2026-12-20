@@ -59,7 +59,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.models.email_fact import EmailFactRecord
-from app.services.chat_model import local_chat_model
+from app.services.chat_model import (
+    BILLS_NEED_JSON,
+    local_chat_model,
+    require_json_replies,
+)
 from app.services.fact_validators import Confidence, validate_bill
 from app.services.prompt_fence import tag_escaper
 
@@ -222,7 +226,13 @@ class OllamaFactLLM:
     """Schema-constrained, deterministic extraction call against local Ollama."""
 
     async def generate(self, system: str, user: str) -> str:
-        """Call ``settings.llm_model`` with ``format=FACT_JSON_SCHEMA``."""
+        """Call ``settings.llm_model`` with ``format=FACT_JSON_SCHEMA``.
+
+        Raises :class:`app.services.chat_provider.JsonRepliesUnsupported`
+        before any request when the chat server cannot promise the JSON
+        shape (ADR-011 D10): bill reading needs a model that can.
+        """
+        require_json_replies(BILLS_NEED_JSON)
         llm = local_chat_model(json_schema=FACT_JSON_SCHEMA)
         response = await llm.ainvoke(
             [SystemMessage(content=system), HumanMessage(content=user)]
