@@ -40,6 +40,13 @@ Liveness + dependency probe. Always returns `200`; the body's bool fields say wh
     { "role": "embedding", "name": "nomic-embed-text", "present": true },
     { "role": "chat", "name": "qwen3.5:9b", "present": false }
   ],
+  "chat": {
+    "provider": "ollama",
+    "is_local": true,
+    "host": null,
+    "model": "qwen3.5:9b",
+    "model_present": false
+  },
   "features": { "gmail": false, "google_drive": false }
 }
 ```
@@ -49,6 +56,8 @@ Liveness + dependency probe. Always returns `200`; the body's bool fields say wh
 `ollama_version` comes from Ollama's `/api/version` and is `null` when Ollama is unreachable. The minimum supported Ollama is **0.23**.
 
 `models` (#207) says whether the configured `EMBEDDING_MODEL` and `LLM_MODEL` are pulled, from Ollama's `/api/tags`. An untagged name counts as `:latest`. `present` is `null` when Ollama could not be asked (down, or an unexpected answer), so it never claims a model is missing when it simply could not check. The first-run guide shows a missing model as its `ollama pull <name>` fix.
+
+`chat` (ADR-011, #308) names the chat model's provider: `provider` is `LLM_PROVIDER` (`ollama` or `openai_compatible`), `is_local` whether its address is on this machine, `model` is `LLM_MODEL`, and `model_present` whether the server has it (`null` when it could not be asked or lists no models; an OpenAI-style server is asked through its `GET /models`). `host` names a cloud provider only, so it is `null` until cloud chat models exist; the body never carries a key or the address of a local server. With a provider other than Ollama, `models` lists only the embedding model, since Ollama then serves embeddings only, and the first-run guide's "Chat model" row reads `chat` and offers no `ollama pull`. An older backend leaves `chat` out.
 
 `llm_model` and `llm_num_ctx` echo the configured chat model and context size (`LLM_MODEL`, `LLM_NUM_CTX`), so a smaller hardware tier chosen by `make setup` is visible (#206). They are configuration, not a probe: a model that is not pulled still shows here.
 
