@@ -11,7 +11,7 @@ Not a test module (no ``test_`` prefix): ``test_llm_reasoning_off.py`` and
 ``test_llm_context_size.py`` import it.
 """
 
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any
 
 import pytest
@@ -59,6 +59,9 @@ def record_chat_models(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
 
         async def ainvoke(self, _messages: Any) -> _Response:
             return _Response()
+
+        async def astream(self, _messages: Any) -> AsyncIterator[_Response]:
+            yield _Response()
 
     monkeypatch.setattr(chat_model, "ChatOllama", _RecordingChatModel)
     return constructed
