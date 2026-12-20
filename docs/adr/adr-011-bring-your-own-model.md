@@ -1,6 +1,6 @@
 # ADR-011: Bring your own chat model
 
-Status: Proposed | Date: 2026-12-20 | Issue: [#306](https://github.com/sathviktn/personal-copilot/issues/306) · Milestone M14
+Status: Accepted | Date: 2026-12-20 | Issue: [#306](https://github.com/sathviktn/personal-copilot/issues/306) · Milestone M14
 
 ## Context
 
@@ -10,7 +10,7 @@ models now arrive every few months, often first on servers other than Ollama. Th
 chat model to be the user's choice: another local server, or a cloud model for people who accept
 that trade-off.
 
-#306 asks for the design only. This record is that design; nothing here changes code.
+#306 asks for the design only. This record is that design; nothing here changes code. The owner accepted it on 2026-12-20, including the three design rules and the four resolved questions at the end.
 
 ### Where the app depends on Ollama today
 
@@ -60,10 +60,10 @@ The owner and the coordinator agreed these on 2026-12-20. They are recorded as d
 | D13 | **The README promise changes** from "nothing leaves your computer" to "local by default, cloud only when you turn it on" (wording below). | The old sentence would be untrue once cloud exists. |
 | D14 | **Built in three issues** (listed at the end). The pull request that handles the key is merged by the owner himself. | Small, reviewable steps; the key path gets the owner's own review. |
 
-### Design rules this record adds
+### Design rules
 
-Reading the code turned up three places where the agreed decisions need a rule to hold. They are
-part of the design, and the first is also open question 1.
+Reading the code turned up three places where the agreed decisions need a rule to hold. The owner
+accepted all three on 2026-12-20; they are decided, like D1 to D14.
 
 | # | Rule | Why |
 |---|---|---|
@@ -84,7 +84,7 @@ part of the design, and the first is also open question 1.
 | One context size | every call (#158) | `num_ctx=` |
 | Say what it supports | Test connection, `/health`, the features in D10 | none today |
 
-### Proposed module and types
+### Module and types
 
 A new module `backend/app/services/chat_provider.py` holds the interface and the two adapters.
 `chat_model.py` stays the one entry point every caller uses, so no caller changes.
@@ -160,7 +160,7 @@ What is installed today: `httpx` is a runtime dependency (`pyproject.toml`). The
 in `uv.lock` (2.36.0), but only because the dev-only `deepeval` pulls it in. `langchain-openai` is
 not in the lock at all.
 
-**Proposal: plain `httpx`, no new dependency.** The adapter needs three calls: one request, one
+**Choice: plain `httpx`, no new dependency.** The adapter needs three calls: one request, one
 streamed request (server-sent events, one `data:` line per piece), and one model list. That is a
 small amount of code, and on a path that carries an API key it keeps every header and log line in
 our hands. It is also the same reason LiteLLM was rejected (below).
@@ -285,7 +285,7 @@ api.openai.com. The passages used are sent to api.openai.com." It cannot be dism
 An address is local only if its host is `localhost`, `127.0.0.1`, `[::1]`, or `host.docker.internal`
 (the Compose stack reaches host Ollama that way: `infra/docker/docker-compose.yml`). Everything else
 is non-local, including another computer on the home network, because the passages then cross the
-network. That is open question 2.
+network (resolved question 2).
 
 ### Changes to the threat model (`docs/security.md`)
 
@@ -304,7 +304,7 @@ network. That is open question 2.
 Today (`README.md`): "Nothing leaves your computer unless you switch on an integration (Gmail or
 Google Drive) or connect an outside assistant to it."
 
-Proposed, from issue (c) on:
+New wording, from issue (c) on:
 
 > Everything runs on your computer by default. Your documents leave it only if you turn on something
 > that sends them: a cloud chat model, Gmail or Google Drive, or an outside assistant connected to it.
@@ -323,8 +323,8 @@ ADR-004's "no data leaves the machine" gets a one-line note pointing here.
 3. One short live run: `make experiment CONFIG=baseline MODES=fast JUDGE=off` (about 4 minutes),
    compared with the recorded Fast row for `qwen3.5:9b` in `docs/evaluation.md`.
 
-A full three-mode run with the judge (about 40 minutes) is open question 3, because the owner paused
-long measurement runs on 2026-12-20.
+The full three-mode run with the judge (about 40 minutes) runs once, at the end of M14 (resolved
+question 3), because the owner paused long measurement runs on 2026-12-20.
 
 **Other providers: nothing is claimed.** No answer quality, speed, refusal rate or injection
 resistance is measured for any non-Ollama model. The docs and the Settings page say so. Anyone can
@@ -399,17 +399,13 @@ Three issues, built in order. None is filed by this record.
 - **Accepted when:** all of the above and the full local gate.
 - **Merged by:** the coordinator after review, unless the owner wants this one too.
 
-## Open questions for the owner
+## Resolved questions
 
-1. **Should wiki compile and contextual retrieval be allowed on a cloud model?** Each would send
-   whole documents. *Recommendation: no (R1).* They stay local-only, so "the whole collection is
-   never sent" stays true. If wanted later, add a second, separate opt-in.
-2. **Is a model server on another computer at home "local"?** *Recommendation: no.* It needs the
-   cloud steps and shows the label, because passages cross the network. If you want it, add a
-   `LLM_LOCAL_HOSTS` list the user fills in themselves.
-3. **What proves issue (a) left Ollama unchanged: the 4-minute Fast run, or the full 40-minute run
-   with the judge?** *Recommendation: the snapshot test plus the 4-minute Fast run for (a); the full
-   run once at the end of M14.*
-4. **Where should the in-app choice live: a file in `.local/` or a database table?**
-   *Recommendation: the file.* A database reset should not reset the model, and the MCP server reads
-   it without the database.
+The owner decided all four on 2026-12-20, accepting the recommendation on each.
+
+| # | Question | Decision |
+|---|---|---|
+| 1 | Should wiki compile and contextual retrieval be allowed on a cloud model? Each would send whole documents. | No. They stay local-only (R1), so "the whole collection is never sent" stays true. Allowing them later would need a second, separate opt-in and a new decision. |
+| 2 | Is a model server on another computer at home "local"? | No. It needs the cloud steps and shows the label, because passages cross the network. A user-filled `LLM_LOCAL_HOSTS` list would need a new decision. |
+| 3 | What proves issue (a) left Ollama unchanged? | The keyword-argument snapshot test plus the 4-minute Fast run for issue (a). The full three-mode run with the judge runs once, at the end of M14. |
+| 4 | Where does the in-app choice live? | In a file under `.local/` (`LLM_SETTINGS_PATH`), not a database table. A database reset does not reset the model, and the MCP server reads it without the database. |
