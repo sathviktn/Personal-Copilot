@@ -3,7 +3,7 @@ services:
     platform: linux/arm64
     # pgvector release in the tag (#258): `pg16` alone follows every pgvector
     # release; Dependabot (docker-compose ecosystem) proposes the bumps.
-    image: pgvector/pgvector:0.8.7-pg16
+    image: pgvector/pgvector:1.0.0-pg16
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-copilot}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-copilot}
