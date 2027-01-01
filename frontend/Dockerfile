@@ -1,6 +1,6 @@
 # Keep the major in sync with frontend/.nvmrc (enforced by backend/tests/test_node_version.py).
 # Minor in the tag (#258) so a rebuild cannot pick up a new Node minor unannounced.
-FROM --platform=linux/arm64 node:26.14-alpine AS build
+FROM --platform=linux/arm64 node:26.15-alpine AS build
 
 WORKDIR /app
 
